@@ -1,9 +1,10 @@
 /// <reference types="vitest" />
 
 import { defineConfig } from 'vite';
-__TAILWIND_IMPORT__import analog from '@analogjs/platform';
+import analog from '@analogjs/platform';
 import angular from '@analogjs/vite-plugin-angular';
-__NITRO_IMPORT__
+import nitro from '@analogjs/vite-plugin-nitro';
+
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => ({
   build: {
@@ -12,10 +13,7 @@ export default defineConfig(({ mode }) => ({
   resolve: {
     mainFields: ['module'],
   },
-  plugins: [
-    analog(__ANALOG_OPTIONS__),
-    angular(),
-__NITRO_PLUGIN____TAILWIND_PLUGIN__  ],
+  plugins: [analog(), angular(), nitro()],
   test: {
     globals: true,
     environment: 'jsdom',
