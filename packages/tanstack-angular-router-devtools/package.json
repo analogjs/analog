@@ -1,0 +1,59 @@
+{
+  "name": "tanstack-angular-router-devtools-experimental",
+  "version": "0.1.2",
+  "description": "Modern and scalable routing for Angular applications",
+  "author": "Brandon Roberts",
+  "contributors": [
+    "Chau Tran"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/analogjs/analog.git",
+    "directory": "packages/tanstack-angular-router-devtools"
+  },
+  "homepage": "https://analogjs.org",
+  "funding": {
+    "type": "github",
+    "url": "https://github.com/sponsors/brandonroberts"
+  },
+  "keywords": [
+    "angular",
+    "router",
+    "routing",
+    "async",
+    "async router",
+    "typescript"
+  ],
+  "peerDependencies": {
+    "@angular/common": ">=20.0.0",
+    "@angular/core": ">=20.0.0",
+    "tanstack-angular-router-experimental": "*",
+    "rxjs": "^7.8.0"
+  },
+  "dependencies": {
+    "@tanstack/router-devtools-core": "*",
+    "solid-js": "^1.9.5",
+    "tslib": "^2.3.0"
+  },
+  "devDependencies": {
+    "@analogjs/vite-plugin-angular": "3.0.0-alpha.19",
+    "@analogjs/vitest-angular": "3.0.0-alpha.19",
+    "ng-packagr": "^20.0.0",
+    "premove": "^4.0.0",
+    "typescript": "~5.8.0"
+  },
+  "sideEffects": false,
+  "type": "module",
+  "types": "./types/index.d.ts",
+  "module": "./fesm2022/analogjs-tanstack-angular-router-devtools.mjs",
+  "exports": {
+    "./package.json": {
+      "default": "./package.json"
+    },
+    ".": {
+      "types": "./types/index.d.ts",
+      "default": "./fesm2022/analogjs-tanstack-angular-router-devtools.mjs"
+    }
+  }
+}
