@@ -8,11 +8,8 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { routerState$ } from './router-state';
 
 import type { Signal } from '@angular/core';
-import type {
-  AnyRouter,
-  RegisteredRouter,
-  RouterState,
-} from '@tanstack/router-core';
+import type { AnyRouter, RouterState } from '@tanstack/router-core';
+import type { RegisteredRouter } from './register';
 import type { Observable } from 'rxjs';
 
 export interface LocationBaseOptions<TRouter extends AnyRouter, TSelected> {

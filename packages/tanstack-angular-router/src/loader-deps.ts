@@ -10,11 +10,11 @@ import { match$ } from './match';
 import type { Signal } from '@angular/core';
 import type {
   AnyRouter,
-  RegisteredRouter,
   ResolveUseLoaderDeps,
   StrictOrFrom,
   UseLoaderDepsResult,
 } from '@tanstack/router-core';
+import type { RegisteredRouter } from './register';
 import type { Observable } from 'rxjs';
 
 export interface LoaderDepsBaseOptions<

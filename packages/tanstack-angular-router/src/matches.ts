@@ -21,9 +21,9 @@ import { Transitioner } from './transitioner';
 import type {
   AnyRouter,
   MakeRouteMatchUnion,
-  RegisteredRouter,
   RouterState,
 } from '@tanstack/router-core';
+import type { RegisteredRouter } from './register';
 import type { Observable, Subscription } from 'rxjs';
 import type { ComponentRef, Signal } from '@angular/core';
 

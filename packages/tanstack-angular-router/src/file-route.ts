@@ -16,7 +16,6 @@ import type {
   FileBaseRouteOptions,
   FileRoutesByPath,
   LazyRouteOptions,
-  RegisteredRouter,
   ResolveParams,
   RouteById,
   RouteConstraints,
@@ -24,6 +23,7 @@ import type {
   RouteLoaderFn,
   UpdatableRouteOptions,
 } from '@tanstack/router-core';
+import type { RegisteredRouter } from './register';
 import type { LoaderDataRoute } from './loader-data';
 import type { LoaderDepsRoute } from './loader-deps';
 import type { MatchRoute } from './match';

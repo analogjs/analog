@@ -35,7 +35,7 @@ import type {
   LinkDirectiveObjectInput,
   LinkDirectiveOutput,
   RegisteredRouter,
-} from './index';
+} from './register';
 
 @Directive({
   selector: 'a[link]',

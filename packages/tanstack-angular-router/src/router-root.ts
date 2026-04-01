@@ -9,12 +9,8 @@ import { Matches } from './matches';
 import { injectRouter } from './router';
 
 import type { Provider } from '@angular/core';
-import type {
-  AnyRoute,
-  AnyRouter,
-  RegisteredRouter,
-  RouterOptions,
-} from '@tanstack/router-core';
+import type { AnyRoute, AnyRouter, RouterOptions } from '@tanstack/router-core';
+import type { RegisteredRouter } from './register';
 import type { NgRouter } from './router';
 
 export type RouterRootOptions<

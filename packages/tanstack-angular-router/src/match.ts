@@ -16,11 +16,11 @@ import type {
   AnyRouter,
   MakeRouteMatch,
   MakeRouteMatchUnion,
-  RegisteredRouter,
   StrictOrFrom,
   ThrowConstraint,
   ThrowOrOptional,
 } from '@tanstack/router-core';
+import type { RegisteredRouter } from './register';
 import type { Observable } from 'rxjs';
 import type { Signal } from '@angular/core';
 

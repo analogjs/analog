@@ -10,13 +10,13 @@ import { match$ } from './match';
 import type { Signal } from '@angular/core';
 import type {
   AnyRouter,
-  RegisteredRouter,
   ResolveUseParams,
   StrictOrFrom,
   ThrowConstraint,
   ThrowOrOptional,
   UseParamsResult,
 } from '@tanstack/router-core';
+import type { RegisteredRouter } from './register';
 import type { Observable } from 'rxjs';
 
 export interface ParamsBaseOptions<

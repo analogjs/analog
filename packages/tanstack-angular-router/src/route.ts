@@ -16,7 +16,6 @@ import type {
   ErrorComponentProps,
   NotFoundRouteProps,
   Register,
-  RegisteredRouter,
   ResolveFullPath,
   ResolveId,
   ResolveParams,
@@ -26,6 +25,7 @@ import type {
   RouteIds,
   RouteOptions,
 } from '@tanstack/router-core';
+import type { RegisteredRouter } from './register';
 import type { LoaderDataRoute } from './loader-data';
 import type { LoaderDepsRoute } from './loader-deps';
 import type { MatchRoute } from './match';

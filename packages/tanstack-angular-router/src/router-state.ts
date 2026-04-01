@@ -11,11 +11,8 @@ import { injectRouterState } from './router';
 import type { Observable } from 'rxjs';
 
 import type { Signal, ValueEqualityFn } from '@angular/core';
-import type {
-  AnyRouter,
-  RegisteredRouter,
-  RouterState,
-} from '@tanstack/router-core';
+import type { AnyRouter, RouterState } from '@tanstack/router-core';
+import type { RegisteredRouter } from './register';
 
 export type RouterStateResult<
   TRouter extends AnyRouter,

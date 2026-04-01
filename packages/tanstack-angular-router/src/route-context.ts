@@ -10,11 +10,11 @@ import { match$ } from './match';
 import type { Signal } from '@angular/core';
 import type {
   AnyRouter,
-  RegisteredRouter,
   UseRouteContextBaseOptions,
   UseRouteContextOptions,
   UseRouteContextResult,
 } from '@tanstack/router-core';
+import type { RegisteredRouter } from './register';
 import type { Observable } from 'rxjs';
 
 export type RouteContextRoute<TObservable extends boolean, out TFrom> = <
