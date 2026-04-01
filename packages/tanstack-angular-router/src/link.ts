@@ -29,8 +29,13 @@ import type {
   InferMaskTo,
   InferTo,
   LinkOptions,
-  RegisteredRouter,
 } from '@tanstack/router-core';
+import type {
+  LinkDirectiveInput,
+  LinkDirectiveObjectInput,
+  LinkDirectiveOutput,
+  RegisteredRouter,
+} from './index';
 
 @Directive({
   selector: 'a[link]',
@@ -56,17 +61,10 @@ import type {
 export class Link {
   linkOptions = input.required({
     alias: 'link',
-    transform: (
-      value:
-        | (Omit<LinkOptions, 'activeOptions'> & {
-            activeOptions?: LinkOptions['activeOptions'] & { class?: string };
-          })
-        | NonNullable<LinkOptions['to']>,
-    ) => {
-      return (typeof value === 'object' ? value : { to: value }) as Omit<
-        LinkOptions,
-        'activeOptions'
-      > & { activeOptions?: LinkOptions['activeOptions'] & { class?: string } };
+    transform: (value: LinkDirectiveInput): LinkDirectiveOutput => {
+      return (
+        typeof value === 'object' ? value : { to: value }
+      ) as LinkDirectiveOutput;
     },
   });
   linkActiveOptions = input(

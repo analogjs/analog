@@ -87,11 +87,10 @@ export class TanstackRouterDevtools {
       const devtools = this.devtools();
       if (!devtools) return;
       this.ngZone.runOutsideAngular(() => {
-        const subscription = untracked(this.router).stores.__store.subscribe(
-          (routerState: any) => {
-            devtools.setRouterState(routerState);
-          },
-        );
+        const store = untracked(this.router).stores.__store as any;
+        const subscription = store.subscribe((routerState: any) => {
+          devtools.setRouterState(routerState);
+        });
         onCleanup(() => subscription.unsubscribe());
       });
     });

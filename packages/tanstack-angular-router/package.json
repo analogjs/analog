@@ -1,6 +1,6 @@
 {
   "name": "tanstack-angular-router-experimental",
-  "version": "0.1.0",
+  "version": "0.1.3",
   "description": "Modern and scalable routing for Angular applications",
   "author": "Brandon Roberts",
   "contributors": [
@@ -52,14 +52,14 @@
   },
   "sideEffects": false,
   "type": "module",
-  "types": "./types/index.d.ts",
+  "types": "./types/src/index.d.ts",
   "module": "./fesm2022/analogjs-tanstack-angular-router.mjs",
   "exports": {
     "./package.json": {
       "default": "./package.json"
     },
     ".": {
-      "types": "./types/index.d.ts",
+      "types": "./types/src/index.d.ts",
       "default": "./fesm2022/analogjs-tanstack-angular-router.mjs"
     }
   }
