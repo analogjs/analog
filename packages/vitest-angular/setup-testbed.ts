@@ -34,7 +34,7 @@ export function setupTestBed({
   providers = [],
   browserMode = false,
   teardown,
-}: TestBedSetupOptions = {}): void {
+}: TestBedSetupOptions = {}) {
   beforeEach(getCleanupHook(false));
   afterEach(getCleanupHook(true));
 

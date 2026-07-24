@@ -5,22 +5,34 @@
   "projectType": "library",
   "tags": ["type:release"],
   "targets": {
-    "build-self": {
-      "executor": "nx:run-commands",
-      "cache": false,
-      "outputs": ["{projectRoot}/dist"],
+    "build-package": {
+      "executor": "@nx/js:tsc",
       "options": {
-        "command": "vite build --config packages/vite-plugin-angular/vite.config.lib.ts"
+        "outputPath": "node_modules/@analogjs/vite-plugin-angular",
+        "main": "packages/vite-plugin-angular/src/index.ts",
+        "tsConfig": "packages/vite-plugin-angular/tsconfig.lib.json",
+        "assets": [
+          "packages/vite-plugin-angular/*.md",
+          "packages/vite-plugin-angular/migrations/migration.json"
+        ],
+        "updateBuildableProjectDepsInPackageJson": false,
+        "additionalEntryPoints": [
+          "packages/vite-plugin-angular/setup-vitest.ts"
+        ],
+        "generateExportsField": false
       }
     },
     "build": {
       "executor": "nx:run-commands",
-      "cache": false,
-      "dependsOn": ["build-self", "vite-plugin-angular-tools:build"],
-      "outputs": ["{projectRoot}/dist"],
+      "outputs": ["{workspaceRoot}/node_modules/@analogjs/vite-plugin-angular"],
       "options": {
-        "command": "node tools/scripts/verify-package-artifacts.mts vite-plugin-angular"
-      }
+        "commands": [
+          "nx build-package vite-plugin-angular",
+          "nx build vite-plugin-angular-tools"
+        ],
+        "parallel": false
+      },
+      "dependsOn": ["^build"]
     },
     "test": {
       "executor": "@nx/vitest:test"

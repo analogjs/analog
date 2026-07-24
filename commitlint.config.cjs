@@ -1,9 +1,8 @@
-export default {
+module.exports = {
   extends: ['@commitlint/config-conventional'],
   rules: {
     'body-leading-blank': [2, 'always'],
     'footer-leading-blank': [2, 'always'],
-    'header-max-length': [2, 'always', 150],
     'scope-enum': [
       2,
       'always',
@@ -19,6 +18,7 @@ export default {
         'content',
         'content-plugin',
         'nx-plugin',
+        'trpc',
       ],
     ],
   },

@@ -5,11 +5,10 @@ import {
 import { Tree } from '@angular-devkit/schematics';
 import * as path from 'path';
 
-// Must use the built collection.json because the schematic runner resolves
-// the compiled CommonJS output rather than the TypeScript sources.
+// Use the built collection from node_modules
 const collectionPath = path.join(
   __dirname,
-  '../../../../vitest-angular/dist/src/lib/tools/collection.json',
+  '../../../../../node_modules/@analogjs/vitest-angular/src/lib/tools/collection.json',
 );
 
 describe('setup schematic', () => {

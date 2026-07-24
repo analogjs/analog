@@ -1,5 +1,4 @@
 import { createBuilder } from '@angular-devkit/architect';
-import { createRequire } from 'node:module';
 import * as path from 'path';
 import type { Vitest } from 'vitest/node';
 import type { Plugin, UserConfig } from 'vite';
@@ -8,10 +7,8 @@ import { globSync } from 'tinyglobby';
 
 import { VitestSchema } from './schema';
 import { createAngularMemoryPlugin } from './plugins/angular-memory-plugin';
-import { downlevelPlugin } from './plugins/downlevel-plugin';
+import { esbuildDownlevelPlugin } from './plugins/esbuild-downlevel-plugin';
 import { getBuildApplicationFunction } from './devkit';
-
-const _require = createRequire(import.meta.url);
 
 export enum ResultKind {
   Failure,
@@ -82,7 +79,7 @@ async function* vitestApplicationBuilder(
         workspaceRoot,
         outputFiles,
       })) as Plugin,
-      downlevelPlugin(),
+      await esbuildDownlevelPlugin(),
     ],
   };
 
@@ -197,7 +194,7 @@ function findIncludes(options: {
   include: string[];
   exclude: string[];
 }) {
-  const { normalizePath } = _require('vite');
+  const { normalizePath } = require('vite');
 
   // Normalize project root path to ensure consistent path separators across platforms
   const projectRoot = normalizePath(
