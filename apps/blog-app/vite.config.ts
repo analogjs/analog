@@ -1,11 +1,11 @@
 /// <reference types="vitest" />
 
-import { nxViteTsPaths } from '@nx/vite/plugins/nx-tsconfig-paths.plugin';
 import analog, { type PrerenderContentFile } from '@analogjs/platform';
+import { nxViteTsPaths } from '@nx/vite/plugins/nx-tsconfig-paths.plugin';
 import { defineConfig } from 'vite';
 
 // Only run in Netlify CI
-let base = process.env['URL'] || 'http://localhost:43010';
+let base = process.env['URL'] || 'http://localhost:3000';
 if (process.env['NETLIFY'] === 'true') {
   if (process.env['CONTEXT'] === 'deploy-preview') {
     base = `${process.env['DEPLOY_PRIME_URL']}/`;
@@ -24,17 +24,12 @@ export default defineConfig(() => {
     },
     build: {
       outDir: '../../dist/apps/blog-app/client',
-      emptyOutDir: true,
       reportCompressedSize: true,
       target: ['es2020'],
     },
     plugins: [
       analog({
         liveReload: true,
-        experimental: {
-          useAngularCompilationAPI: true,
-          typedRouter: true,
-        },
         additionalPagesDirs: ['/libs/shared/feature'],
         additionalContentDirs: ['/libs/shared/feature/src/content'],
         content: {
@@ -87,7 +82,6 @@ export default defineConfig(() => {
         },
         nitro: {
           prerender: {
-            autoSubfolderIndex: false,
             failOnError: true,
           },
           externals: {

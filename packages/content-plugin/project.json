@@ -6,12 +6,40 @@
   "tags": [],
   "targets": {
     "build": {
-      "executor": "nx:run-commands",
-      "cache": false,
-      "dependsOn": ["content:build-self"],
-      "outputs": ["{workspaceRoot}/packages/content/dist/plugin"],
+      "executor": "@nx/js:tsc",
+      "outputs": ["{options.outputPath}"],
       "options": {
-        "command": "tsdown -c packages/content-plugin/tsdown.config.ts --config-loader unrun"
+        "outputPath": "node_modules/@analogjs/content/plugin",
+        "main": "packages/content-plugin/src/index.ts",
+        "tsConfig": "packages/content-plugin/tsconfig.lib.json",
+        "assets": [
+          "packages/content-plugin/*.md",
+          {
+            "input": "./packages/content-plugin/src",
+            "glob": "**/!(*.ts)",
+            "output": "./src"
+          },
+          {
+            "input": "./packages/content-plugin/src",
+            "glob": "**/*.d.ts",
+            "output": "./src"
+          },
+          {
+            "input": "./packages/content-plugin",
+            "glob": "generators.json",
+            "output": "."
+          },
+          {
+            "input": "./packages/content-plugin",
+            "glob": "executors.json",
+            "output": "."
+          },
+          {
+            "input": "./packages/content-plugin",
+            "glob": "migrations.json",
+            "output": "."
+          }
+        ]
       }
     },
     "lint": {

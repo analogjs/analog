@@ -1,6 +1,5 @@
-import { resource, ResourceRef } from '@angular/core';
+import { resource } from '@angular/core';
 import {
-  ContentFile,
   injectContentListLoader,
   InjectContentFilesFilterFunction,
   filterByLocale,
@@ -9,7 +8,7 @@ import {
 
 export function contentFilesResource<Attributes extends Record<string, any>>(
   filterFn?: InjectContentFilesFilterFunction<Attributes> | undefined,
-): ResourceRef<ContentFile<Attributes>[] | undefined> {
+) {
   const contentListLoader = injectContentListLoader<Attributes>();
   const locale = injectContentLocale();
   const contentList = contentListLoader().then((items) => {

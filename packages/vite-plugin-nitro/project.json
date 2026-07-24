@@ -6,21 +6,35 @@
   "tags": ["type:release"],
   "targets": {
     "build": {
-      "executor": "nx:run-commands",
-      "cache": false,
-      "outputs": ["{projectRoot}/dist"],
+      "executor": "@nx/js:tsc",
       "options": {
-        "commands": [
-          "vite build -c packages/vite-plugin-nitro/vite.config.lib.ts",
-          "node tools/scripts/verify-package-artifacts.mts vite-plugin-nitro"
+        "outputPath": "node_modules/@analogjs/vite-plugin-nitro",
+        "main": "packages/vite-plugin-nitro/src/index.ts",
+        "tsConfig": "packages/vite-plugin-nitro/tsconfig.lib.json",
+        "assets": [
+          {
+            "input": "packages/vite-plugin-nitro/",
+            "glob": "*.md",
+            "output": "/"
+          },
+          {
+            "input": "packages/vite-plugin-nitro/src/lib/runtime/",
+            "glob": "*.*",
+            "output": "/src/lib/runtime/"
+          },
+          {
+            "input": "packages/vite-plugin-nitro/migrations/",
+            "glob": "migration.json",
+            "output": "/migrations/"
+          }
         ],
-        "parallel": false
+        "updateBuildableProjectDepsInPackageJson": false
       }
     },
     "publish": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "node tools/scripts/publish.mts vite-plugin-nitro {args.ver} {args.tag}"
+        "command": "node tools/scripts/publish.mjs vite-plugin-nitro {args.ver} {args.tag}"
       },
       "dependsOn": ["build"]
     },

@@ -4,7 +4,7 @@ export { PrismHighlighter };
 
 let highlighterInstance: PrismHighlighter;
 
-export function getPrismHighlighter(): PrismHighlighter {
+export function getPrismHighlighter() {
   highlighterInstance ??= new PrismHighlighter();
   return highlighterInstance;
 }

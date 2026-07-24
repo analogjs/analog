@@ -303,7 +303,7 @@ El siguiente código de ejemplo muestra cómo usar `postRenderingHooks` en tu c�
 ```ts
 import analog from '@analogjs/platform';
 import { defineConfig } from 'vite';
-import type { PrerenderRoute } from 'nitro/types';
+import { PrerenderRoute } from 'nitropack';
 
 // https://vitejs.dev/config/
 export default defineConfig(() => {
@@ -337,7 +337,7 @@ A continuación, se muestra un pequeño ejemplo donde podemos añadir un script 
 import analog from '@analogjs/platform';
 import { defineConfig } from 'vite';
 import { nxViteTsPaths } from '@nx/vite/plugins/nx-tsconfig-paths.plugin';
-import type { PrerenderRoute } from 'nitro/types';
+import { PrerenderRoute } from 'nitropack';
 
 // https://vitejs.dev/config/
 export default defineConfig(() => {

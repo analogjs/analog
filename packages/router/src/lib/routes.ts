@@ -2,7 +2,7 @@ import { UrlSegment } from '@angular/router';
 import type { Route } from '@angular/router';
 import type { UrlMatcher } from '@angular/router';
 
-import type { DefaultRouteMeta, RouteExport, RouteMeta } from './models';
+import type { RouteExport, RouteMeta } from './models';
 import { toRouteConfig } from './route-config';
 import { toMarkdownModule } from './markdown-helpers';
 import { ENDPOINT_EXTENSION } from './constants';
@@ -11,12 +11,12 @@ import { ANALOG_META_KEY } from './endpoints';
 /**
  * This variable reference is replaced with a glob of all page routes.
  */
-export const ANALOG_ROUTE_FILES = {};
+export let ANALOG_ROUTE_FILES = {};
 
 /**
  * This variable reference is replaced with a glob of all content routes.
  */
-export const ANALOG_CONTENT_ROUTE_FILES = {};
+export let ANALOG_CONTENT_ROUTE_FILES = {};
 
 export type Files = Record<string, () => Promise<RouteExport | string>>;
 
@@ -222,25 +222,13 @@ function toRoutes(rawRoutes: RawRoute[], files: Files, debug = false): Route[] {
                 }
               }
 
-              const routeMeta = mergeRouteJsonLdIntoRouteMeta(
-                m.routeMeta as RouteMeta | undefined,
-                m.routeJsonLd,
-              );
-
-              const routeConfig = toRouteConfig(routeMeta);
-              const hasRedirect = 'redirectTo' in routeConfig;
-              const baseChild = hasRedirect
-                ? {
-                    path: '',
-                    ...routeConfig,
-                  }
-                : {
-                    path: '',
-                    component: m.default,
-                    ...routeConfig,
-                    children,
-                    [ANALOG_META_KEY]: analogMeta,
-                  };
+              const baseChild = {
+                path: '',
+                component: m.default,
+                ...toRouteConfig(m.routeMeta as RouteMeta | undefined),
+                children,
+                [ANALOG_META_KEY]: analogMeta,
+              };
 
               // Base route first so static matches win, then optional catch-all matcher
               return [
@@ -252,13 +240,9 @@ function toRoutes(rawRoutes: RawRoute[], files: Files, debug = false): Route[] {
                       {
                         matcher:
                           createOptionalCatchAllMatcher(optCatchAllParam),
-                        ...(hasRedirect
-                          ? routeConfig
-                          : {
-                              component: m.default,
-                              ...routeConfig,
-                              [ANALOG_META_KEY]: analogMeta,
-                            }),
+                        component: m.default,
+                        ...toRouteConfig(m.routeMeta as RouteMeta | undefined),
+                        [ANALOG_META_KEY]: analogMeta,
                       },
                     ]
                   : []),
@@ -280,34 +264,6 @@ function toRoutes(rawRoutes: RawRoute[], files: Files, debug = false): Route[] {
   }
 
   return routes;
-}
-
-function mergeRouteJsonLdIntoRouteMeta(
-  routeMeta: RouteMeta | undefined,
-  routeJsonLd: RouteExport['routeJsonLd'],
-): RouteMeta | undefined {
-  if (!routeJsonLd) {
-    return routeMeta;
-  }
-
-  if (!routeMeta) {
-    return { jsonLd: routeJsonLd };
-  }
-
-  if (isRedirectRouteMeta(routeMeta) || routeMeta.jsonLd) {
-    return routeMeta;
-  }
-
-  return {
-    ...routeMeta,
-    jsonLd: routeJsonLd,
-  };
-}
-
-function isRedirectRouteMeta(
-  routeMeta: RouteMeta,
-): routeMeta is Exclude<RouteMeta, DefaultRouteMeta> {
-  return 'redirectTo' in routeMeta && !!routeMeta.redirectTo;
 }
 
 function sortRawRoutes(rawRoutes: RawRoute[]): void {

@@ -1,7 +1,7 @@
 import { Component } from '@angular/core';
 
 @Component({
-  selector: 'lib-test',
+  selector: 'app-test',
   standalone: true,
   template: `<p>shared test page works</p>`,
 })

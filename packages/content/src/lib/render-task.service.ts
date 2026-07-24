@@ -5,11 +5,11 @@ import { ɵPendingTasksInternal as ɵPendingTasks } from '@angular/core';
 export class RenderTaskService {
   #pendingTasks = inject(ɵPendingTasks);
 
-  addRenderTask(): number {
+  addRenderTask() {
     return this.#pendingTasks.add();
   }
 
-  clearRenderTask(clear: number | (() => void)): void {
+  clearRenderTask(clear: number | Function) {
     if (typeof clear === 'function') {
       clear();
     } else if (typeof (this.#pendingTasks as any).remove === 'function') {

@@ -1,1 +1,1 @@
-export * from './dist/src/lib/preset.js';
+export * from './src/lib/preset.js';

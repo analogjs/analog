@@ -235,7 +235,7 @@ Ananlog 支持预渲染处理过程中的 post-rendering 钩子。通过 post-re
 ```ts
 import analog from '@analogjs/platform';
 import { defineConfig } from 'vite';
-import type { PrerenderRoute } from 'nitro/types';
+import { PrerenderRoute } from 'nitropack';
 
 // https://vitejs.dev/config/
 export default defineConfig(() => {
@@ -269,7 +269,7 @@ export default defineConfig(() => {
 import analog from '@analogjs/platform';
 import { defineConfig } from 'vite';
 import { nxViteTsPaths } from '@nx/vite/plugins/nx-tsconfig-paths.plugin';
-import type { PrerenderRoute } from 'nitro/types';
+import { PrerenderRoute } from 'nitropack';
 
 // https://vitejs.dev/config/
 export default defineConfig(() => {

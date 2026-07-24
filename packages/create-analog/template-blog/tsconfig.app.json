@@ -3,8 +3,7 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "outDir": "./out-tsc/app",
-    "types": [],
-    "rootDir": "./src"
+    "types": []
   },
   "files": ["src/main.ts", "src/main.server.ts"],
   "include": [

@@ -8,7 +8,7 @@ export default defineConfig({
   reporter: 'html',
   outputDir: '../../dist/.playwright/apps/blog-app-e2e/output',
   use: {
-    baseURL: 'http://localhost:43010',
+    baseURL: 'http://localhost:3000',
     trace: 'on-first-retry',
   },
   projects: [
@@ -18,10 +18,9 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: 'pnpm nx serve-nitro blog-app',
-    url: 'http://localhost:43010',
+    command: 'npx nx serve-nitro blog-app',
+    url: 'http://localhost:3000',
     reuseExistingServer: !process.env['CI'],
-    timeout: 120_000,
     cwd: '../..',
     timeout: 160000,
   },

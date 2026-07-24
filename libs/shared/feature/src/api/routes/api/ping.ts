@@ -1,3 +1,3 @@
-import { defineHandler } from 'nitro/h3';
+import { eventHandler } from 'h3';
 
-export default defineHandler(() => 'pong');
+export default eventHandler(() => 'pong');

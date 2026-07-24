@@ -5,10 +5,10 @@
   "sourceRoot": "apps/blog-app/src",
   "prefix": "blog",
   "tags": [],
+  "implicitDependencies": ["platform", "router", "content"],
   "targets": {
     "build": {
       "executor": "@nx/vite:build",
-      "dependsOn": ["platform:build", "router:build", "content:build"],
       "outputs": [
         "{options.outputPath}",
         "{workspaceRoot}/dist/apps/blog-app/.nitro",
@@ -32,11 +32,10 @@
     },
     "serve": {
       "executor": "@nx/vite:dev-server",
-      "dependsOn": ["platform:build", "router:build", "content:build"],
       "defaultConfiguration": "development",
       "options": {
         "buildTarget": "blog-app:build",
-        "port": 43010
+        "port": 3000
       },
       "configurations": {
         "development": {
@@ -52,9 +51,8 @@
       "executor": "@nx/web:file-server",
       "options": {
         "buildTarget": "blog-app:build",
-        "ext": "html",
         "parallel": true,
-        "port": 43010,
+        "port": 3000,
         "staticFilePath": "dist/apps/blog-app/analog/public"
       }
     }

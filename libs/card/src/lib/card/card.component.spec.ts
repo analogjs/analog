@@ -44,7 +44,7 @@ describe('CardComponent', () => {
     expect(component.title).toEqual('card-works');
   });
 
-  it('should match snapshot', () => {
+  it('should create the app', () => {
     expect(fixture).toMatchSnapshot();
   });
 

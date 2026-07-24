@@ -4,7 +4,7 @@ import {
   json,
   fail,
 } from '@analogjs/router/server/actions';
-import { readFormData } from 'nitro/h3';
+import { readFormData } from 'h3';
 
 export type NewsletterSubmitResponse = {
   type: 'success';

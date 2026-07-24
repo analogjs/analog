@@ -9,17 +9,15 @@ export class ProductListPage {
 
   getShareButtonByName(name: RegExp) {
     return this.page
-      .locator('article', {
-        has: this.page.getByRole('heading', { name, level: 3 }),
-      })
+      .getByRole('heading', { name, level: 3 })
+      .locator('..')
       .getByRole('button', { name: /share/i });
   }
 
   getNotifyButtonByName(name: RegExp) {
     return this.page
-      .locator('article', {
-        has: this.page.getByRole('heading', { name, level: 3 }),
-      })
+      .getByRole('heading', { name, level: 3 })
+      .locator('..')
       .getByRole('button', { name: /notify/i });
   }
 

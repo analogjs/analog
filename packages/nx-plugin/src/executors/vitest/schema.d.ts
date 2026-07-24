@@ -1,1 +1,1 @@
-export type { VitestExecutorOptions } from '@nx/vite/executors';
+export { VitestExecutorOptions } from '@nx/vite/executors';

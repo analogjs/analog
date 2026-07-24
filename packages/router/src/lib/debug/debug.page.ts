@@ -1,6 +1,5 @@
-import { Component, OnInit } from '@angular/core';
+import { Component } from '@angular/core';
 
-import { Route } from '@angular/router';
 import { injectDebugRoutes, DebugRoute } from './routes';
 
 type CollectedRoute = {
@@ -110,16 +109,15 @@ type CollectedRoute = {
     }
   `,
 })
-export default class DebugRoutesComponent implements OnInit {
+export default class DebugRoutesComponent {
   collectedRoutes: CollectedRoute[] = [];
-  debugRoutes: (import('@angular/router').Route & DebugRoute)[] =
-    injectDebugRoutes();
+  debugRoutes = injectDebugRoutes();
 
-  ngOnInit(): void {
+  ngOnInit() {
     this.traverseRoutes(this.debugRoutes);
   }
 
-  traverseRoutes(routes: DebugRoute[], parent?: string): void {
+  traverseRoutes(routes: DebugRoute[], parent?: string) {
     routes.forEach((route) => {
       this.collectedRoutes.push({
         path: route.isLayout

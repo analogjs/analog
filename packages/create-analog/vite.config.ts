@@ -7,7 +7,7 @@ export default defineConfig(({ mode }) => {
   return {
     test: {
       globals: true,
-      environment: 'node',
+      environment: 'jsdom',
       include: ['__tests__/**/*.spec.ts'],
       reporters: ['default'],
     },

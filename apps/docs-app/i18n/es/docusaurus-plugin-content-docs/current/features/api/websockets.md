@@ -91,9 +91,9 @@ Los Server-sent event handlers pueden ser creados utilizando la función `create
 
 ```typescript
 // src/server/routes/api/sse.ts
-import { defineHandler, createEventStream } from 'h3';
+import { defineEventHandler, createEventStream } from 'h3';
 
-export default defineHandler(async (event) => {
+export default defineEventHandler(async (event) => {
   const eventStream = createEventStream(event);
 
   const interval = setInterval(async () => {

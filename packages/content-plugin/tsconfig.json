@@ -2,7 +2,7 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "module": "CommonJS",
-    "moduleResolution": "bundler"
+    "moduleResolution": "node"
   },
   "files": [],
   "include": [],

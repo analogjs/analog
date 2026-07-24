@@ -34,12 +34,17 @@ function getContentFile<
   }
 
   const base = `/src/content/${prefix}${slug}`.replace(/\/{2,}/g, '/');
-  const candidates = [`${base}.md`, `${base}/index.md`];
+  const candidates = [
+    `${base}.md`,
+    `${base}.agx`,
+    `${base}/index.md`,
+    `${base}/index.agx`,
+  ];
 
   const allCandidates = withLocaleCandidates(candidates, locale);
   const matchKey = allCandidates.find((k) => k in normalizedFiles);
   const contentFile = matchKey ? normalizedFiles[matchKey] : undefined;
-  const resolvedBase = (matchKey || `${base}.md`).replace(/\.md$/, '');
+  const resolvedBase = (matchKey || `${base}.md`).replace(/\.(md|agx)$/, '');
 
   if (!contentFile) {
     return of({
@@ -52,7 +57,7 @@ function getContentFile<
   }
 
   const contentTask = renderTaskService.addRenderTask();
-  return new Observable<string | { default: string; metadata: Attributes }>(
+  return new Observable<string | { default: any; metadata: any }>(
     (observer) => {
       const contentResolver = contentFile();
 

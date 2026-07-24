@@ -6,20 +6,8 @@
     "declarationMap": true,
     "inlineSources": true,
     "types": [],
-    "isolatedDeclarations": true,
-    "rootDir": ".",
-    "paths": {
-      "@analogjs/content": ["./src/index.ts"],
-      "@analogjs/content/*": ["./*"]
-    }
+    "allowJs": true
   },
-  "exclude": [
-    "**/*.spec.ts",
-    "**/*.test.ts",
-    "**/test-setup.ts",
-    "oxlint.config.ts",
-    "vite.config.lib.ts",
-    "vite.config.ts"
-  ],
+  "exclude": ["**/*.test.ts", "**/*.spec.ts"],
   "include": ["**/*.ts"]
 }

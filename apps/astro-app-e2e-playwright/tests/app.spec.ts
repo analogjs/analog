@@ -11,7 +11,6 @@ import {
 
 let browser: Browser;
 let page: Page;
-const baseURL = 'http://localhost:43030';
 
 beforeAll(async () => {
   browser = await chromium.launch();
@@ -22,7 +21,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   page = await browser.newPage({
-    baseURL,
+    baseURL: 'http://localhost:4321',
   });
   await page.goto('/');
 });

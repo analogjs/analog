@@ -16,7 +16,7 @@ export class PrismHighlighter extends MarkedContentHighlighter {
     return `<pre class="${classes}"><code class="${classes}">${code}</code></pre>`;
   }
 
-  override getHighlightExtension(): import('marked').MarkedExtension {
+  override getHighlightExtension() {
     return markedHighlight({
       async: true,
       highlight: (code: string, lang: string) => {

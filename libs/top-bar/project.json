@@ -5,11 +5,9 @@
   "sourceRoot": "libs/top-bar/src",
   "prefix": "analogjs",
   "tags": [],
-  "implicitDependencies": ["vite-plugin-angular"],
   "targets": {
     "test": {
-      "executor": "@nx/vitest:test",
-      "dependsOn": ["^build"]
+      "executor": "@nx/vitest:test"
     },
     "lint": {
       "executor": "@nx/eslint:lint",

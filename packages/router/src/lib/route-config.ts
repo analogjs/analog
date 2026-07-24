@@ -2,18 +2,8 @@ import { inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import type { Route } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
-import {
-  injectInternalServerFetch,
-  type ServerInternalFetch,
-} from '@analogjs/router/tokens';
 
-import {
-  DefaultRouteMeta,
-  RedirectRouteMeta,
-  RouteConfig,
-  RouteMeta,
-} from './models';
-import { ROUTE_JSON_LD_KEY, isJsonLdObject } from './json-ld';
+import { RedirectRouteMeta, RouteConfig, RouteMeta } from './models';
 import { ROUTE_META_TAGS_KEY } from './meta-tags';
 import { ANALOG_PAGE_ENDPOINTS, ANALOG_META_KEY } from './endpoints';
 import { injectRouteEndpointURL } from './inject-route-endpoint-url';
@@ -23,8 +13,7 @@ export function toRouteConfig(routeMeta: RouteMeta | undefined): RouteConfig {
     return routeMeta;
   }
 
-  const defaultMeta: DefaultRouteMeta = (routeMeta ?? {}) as DefaultRouteMeta;
-  const { meta, jsonLd, ...routeConfig } = defaultMeta;
+  let { meta, ...routeConfig } = routeMeta ?? {};
 
   if (Array.isArray(meta)) {
     routeConfig.data = { ...routeConfig.data, [ROUTE_META_TAGS_KEY]: meta };
@@ -35,13 +24,8 @@ export function toRouteConfig(routeMeta: RouteMeta | undefined): RouteConfig {
     };
   }
 
-  if (Array.isArray(jsonLd) || isJsonLdObject(jsonLd)) {
-    routeConfig.data = { ...routeConfig.data, [ROUTE_JSON_LD_KEY]: jsonLd };
-  } else if (typeof jsonLd === 'function') {
-    routeConfig.resolve = {
-      ...routeConfig.resolve,
-      [ROUTE_JSON_LD_KEY]: jsonLd,
-    };
+  if (!routeConfig) {
+    routeConfig = {};
   }
 
   routeConfig.runGuardsAndResolvers =
@@ -56,17 +40,12 @@ export function toRouteConfig(routeMeta: RouteMeta | undefined): RouteConfig {
       if (ANALOG_PAGE_ENDPOINTS[routeConfig[ANALOG_META_KEY].endpointKey]) {
         const http = inject(HttpClient);
         const url = injectRouteEndpointURL(route);
-        const internalFetch = injectInternalServerFetch();
 
-        if (internalFetch) {
-          return internalFetch(url.pathname);
-        }
-
-        const globalFetch = (
-          globalThis as unknown as { $fetch?: ServerInternalFetch }
-        ).$fetch;
-        if (!!import.meta.env['VITE_ANALOG_PUBLIC_BASE_URL'] && globalFetch) {
-          return globalFetch(url.pathname);
+        if (
+          !!import.meta.env['VITE_ANALOG_PUBLIC_BASE_URL'] &&
+          (globalThis as any).$fetch
+        ) {
+          return (globalThis as any).$fetch(url.pathname);
         }
 
         return firstValueFrom(http.get(`${url.href}`));

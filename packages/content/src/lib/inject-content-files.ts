@@ -36,6 +36,6 @@ export type InjectContentFilesFilterFunction<T extends Record<string, any>> = (
   array: ContentFile<T>[],
 ) => boolean;
 
-export function injectContentFilesMap(): Record<string, () => Promise<string>> {
+export function injectContentFilesMap() {
   return inject(CONTENT_FILES_TOKEN);
 }

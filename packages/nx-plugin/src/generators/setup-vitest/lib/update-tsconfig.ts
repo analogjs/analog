@@ -11,17 +11,10 @@ interface TsConfig {
   };
 }
 
-export function updateTsConfig(
-  tree: Tree,
-  schema: SetupVitestGeneratorSchema,
-): void {
+export function updateTsConfig(tree: Tree, schema: SetupVitestGeneratorSchema) {
   const projects = getProjects(tree);
 
   const projectConfig = projects.get(schema.project)!;
-
-  if (!projectConfig) {
-    throw new Error(`Project "${schema.project}" not found.`);
-  }
 
   const tsconfigPath = joinPathFragments(
     projectConfig.root,

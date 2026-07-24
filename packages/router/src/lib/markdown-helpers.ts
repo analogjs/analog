@@ -33,7 +33,7 @@ export function toMarkdownModule(
       : createLoader());
 
     const { content, attributes } = parseRawContentFile(markdownFile);
-    const { title, meta, jsonLd } = attributes;
+    const { title, meta } = attributes;
 
     return {
       default: MarkdownRouteComponent,
@@ -41,14 +41,15 @@ export function toMarkdownModule(
         data: { _analogContent: content },
         title,
         meta,
-        jsonLd,
         resolve: {
           renderedAnalogContent: async () => {
             const contentRenderer = inject<any>(
               ContentRenderer as any,
             ) as ContentRendererLike;
             const rendered = await contentRenderer.render(content);
-            return typeof rendered === 'string' ? rendered : rendered.content;
+            return typeof rendered === 'string'
+              ? rendered
+              : (rendered as any).content;
           },
         },
       },

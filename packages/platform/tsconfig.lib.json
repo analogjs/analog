@@ -7,14 +7,14 @@
     "sourceMap": false,
     "declaration": true,
     "types": [],
-    "isolatedDeclarations": true,
+    "allowJs": true,
     "allowSyntheticDefaultImports": true,
     "paths": {
       "@analogjs/vite-plugin-angular": [
-        "../../packages/vite-plugin-angular/src/index.ts"
+        "./node_modules/@analogjs/vite-plugin-angular"
       ],
       "@analogjs/vite-plugin-nitro": [
-        "../../packages/vite-plugin-nitro/src/index.ts"
+        "./node_modules/@analogjs/vite-plugin-nitro"
       ]
     },
     "moduleResolution": "bundler"
@@ -24,7 +24,6 @@
     "vite.config.ts",
     "**/*.spec.ts",
     "**/*.test.ts",
-    "src/test-setup.ts",
-    "oxlint.config.ts"
+    "src/test-setup.ts"
   ]
 }

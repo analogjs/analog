@@ -81,9 +81,9 @@ and are exposed under the default `/api` prefix.
 
 ```ts
 // src/server/routes/api/v1/hello
-import { defineHandler } from 'h3';
+import { defineEventHandler } from 'h3';
 
-export default defineHandler(() => ({ message: 'Hello World' }));
+export default defineEventHandler(() => ({ message: 'Hello World' }));
 ```
 
 The API route can be accessed as `/api/v1/hello`.

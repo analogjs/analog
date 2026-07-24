@@ -1,1 +1,1 @@
-export type { ViteDevServerExecutorOptions } from '@nx/vite/executors';
+export { ViteDevServerExecutorOptions } from '@nx/vite/executors';

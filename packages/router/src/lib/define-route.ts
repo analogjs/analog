@@ -2,9 +2,6 @@ import { inject } from '@angular/core';
 import { Route as NgRoute, Router } from '@angular/router';
 import { ActivatedRoute } from '@angular/router';
 
-import { AnalogJsonLdDocument } from './json-ld';
-import { MetaTag } from './meta-tags';
-
 type RouteOmitted =
   | 'component'
   | 'loadComponent'
@@ -12,10 +9,7 @@ type RouteOmitted =
   | 'path'
   | 'pathMatch';
 
-type RestrictedRoute = Omit<NgRoute, RouteOmitted> & {
-  meta?: MetaTag[];
-  jsonLd?: AnalogJsonLdDocument;
-};
+type RestrictedRoute = Omit<NgRoute, RouteOmitted>;
 
 /**
  * @deprecated Use `RouteMeta` type instead.
@@ -45,7 +39,7 @@ type RestrictedRoute = Omit<NgRoute, RouteOmitted> & {
  * @param route
  * @returns
  */
-export const defineRouteMeta = (route: RestrictedRoute): RestrictedRoute => {
+export const defineRouteMeta = (route: RestrictedRoute) => {
   return route;
 };
 
@@ -54,7 +48,7 @@ export const defineRouteMeta = (route: RestrictedRoute): RestrictedRoute => {
  *
  * @returns The router
  */
-export const injectRouter = (): Router => {
+export const injectRouter = () => {
   return inject(Router);
 };
 
@@ -63,6 +57,6 @@ export const injectRouter = (): Router => {
  *
  * @returns The activated route
  */
-export const injectActivatedRoute = (): ActivatedRoute => {
+export const injectActivatedRoute = () => {
   return inject(ActivatedRoute);
 };

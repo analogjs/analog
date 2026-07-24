@@ -1,4 +1,5 @@
 import {
+  convertNxGenerator,
   formatFiles,
   generateFiles,
   getWorkspaceLayout,
@@ -55,10 +56,10 @@ function addFiles(tree: Tree, options: NormalizedSchema) {
   generateFiles(tree, join(__dirname, 'files'), pageDir, templateOptions);
 }
 
-async function analogPageGenerator(
+export async function analogPageGenerator(
   tree: Tree,
   options: AnalogPageGeneratorSchema,
-): Promise<void> {
+) {
   const normalizedOptions = normalizeOptions(tree, options);
   if (options.redirectPage && !options.redirectPath) {
     throw new Error(
@@ -69,5 +70,8 @@ async function analogPageGenerator(
 
   await formatFiles(tree);
 }
+
+export const analogPageGeneratorSchematic =
+  convertNxGenerator(analogPageGenerator);
 
 export default analogPageGenerator;

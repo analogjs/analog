@@ -176,8 +176,7 @@ async function init() {
   // determine template
   template = variant || framework || template;
   // determine syntax highlighter
-  const highlighter =
-    syntaxHighlighter ?? (template === 'blog' ? 'prism' : null);
+  let highlighter = syntaxHighlighter ?? (template === 'blog' ? 'prism' : null);
   skipTailwind = skipTailwind ?? !tailwind;
 
   console.log(`\nScaffolding project in ${root}...`);
@@ -213,9 +212,9 @@ async function init() {
 
   replacePlaceholders(root, 'vite.config.ts', {
     __TAILWIND_IMPORT__: !skipTailwind
-      ? `import tailwindcss from '@tailwindcss/vite';\n`
+      ? `\nimport tailwindcss from '@tailwindcss/vite';`
       : '',
-    __TAILWIND_PLUGIN__: !skipTailwind ? '    tailwindcss(),\n' : '',
+    __TAILWIND_PLUGIN__: !skipTailwind ? '\n    tailwindcss()' : '',
   });
 
   const pkgInfo = pkgFromUserAgent(process.env.npm_config_user_agent);
@@ -265,9 +264,7 @@ async function init() {
   // Can fail when user does not have global git credentials
   try {
     execSync(`cd ${targetDir} && git commit -m "initial commit"`);
-  } catch {
-    /* ignore */
-  }
+  } catch {}
 
   console.log(`\nDone. Now run:\n`);
   if (root !== cwd) {
@@ -386,9 +383,9 @@ function addTailwindDirectives(write, filesDir) {
 }
 
 function addTailwindDependencies(pkg) {
-  pkg.devDependencies ||= {};
-  pkg.devDependencies['tailwindcss'] = '^4.2.2';
-  pkg.devDependencies['@tailwindcss/vite'] = '^4.2.2';
+  pkg.dependencies['tailwindcss'] = '^4.1.4';
+  pkg.dependencies['postcss'] = '^8.5.3';
+  pkg.dependencies['@tailwindcss/vite'] = '^4.1.4';
 }
 
 function addYarnDevDependencies(pkg, template) {

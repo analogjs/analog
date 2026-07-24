@@ -1,7 +1,7 @@
 import { Component } from '@angular/core';
 
 @Component({
-  selector: 'lib-about',
+  selector: 'app-about',
   standalone: true,
   template: `<p>about me page</p>`,
 })

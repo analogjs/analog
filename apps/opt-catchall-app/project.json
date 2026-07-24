@@ -8,7 +8,6 @@
   "targets": {
     "build": {
       "executor": "@nx/vite:build",
-      "dependsOn": ["platform:build", "router:build", "content:build"],
       "outputs": [
         "{options.outputPath}",
         "{workspaceRoot}/dist/apps/opt-catchall-app/.nitro",
@@ -32,11 +31,10 @@
     },
     "serve": {
       "executor": "@nx/vite:dev-server",
-      "dependsOn": ["platform:build", "router:build", "content:build"],
       "defaultConfiguration": "development",
       "options": {
         "buildTarget": "opt-catchall-app:build",
-        "port": 43040
+        "port": 3000
       },
       "configurations": {
         "development": {
@@ -53,7 +51,7 @@
       "options": {
         "buildTarget": "opt-catchall-app:build",
         "parallel": true,
-        "port": 43041,
+        "port": 3001,
         "staticFilePath": "dist/apps/opt-catchall-app/analog/public"
       }
     }

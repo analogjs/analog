@@ -1,4 +1,4 @@
-import type { Nitro, PrerenderRoute } from 'nitro/types';
+import { Nitro, PrerenderRoute } from 'nitropack';
 
 export function addPostRenderingHooks(
   nitro: Nitro,

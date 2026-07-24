@@ -5,15 +5,5 @@
   },
   "angularCompilerOptions": {
     "compilationMode": "partial"
-  },
-  "exclude": [
-    "**/*.test.ts",
-    "**/*.spec.ts",
-    "**/test-setup.ts",
-    "vite.config.ts",
-    "vite.config.lib.ts",
-    "oxlint.config.ts",
-    "src/lib/devtools/content-devtools-client.ts"
-  ],
-  "include": ["**/*.ts"]
+  }
 }

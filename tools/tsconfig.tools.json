@@ -4,7 +4,7 @@
     "outDir": "../dist/out-tsc/tools",
     "rootDir": ".",
     "module": "commonjs",
-    "target": "es2022",
+    "target": "es5",
     "types": ["node"],
     "importHelpers": false
   },

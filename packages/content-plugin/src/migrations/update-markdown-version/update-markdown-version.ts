@@ -1,13 +1,11 @@
 import {
   addDependenciesToPackageJson,
-  type Tree,
+  Tree,
   formatFiles,
   installPackagesTask,
 } from '@nx/devkit';
 
-export default async function update(
-  host: Tree,
-): Promise<(() => void) | undefined> {
+export default async function update(host: Tree) {
   // NOTE: we only add the dependency if the project is an Angular project
   //  Nx projects can add the dependency from migrations.json
   let dependencyAdded = false;

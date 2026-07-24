@@ -1,16 +1,18 @@
 {
+  "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "allowJs": true,
     "esModuleInterop": true,
-    "jsx": "preserve",
-    "target": "ES2022",
-    "lib": ["ES2022", "DOM"],
-    "moduleResolution": "bundler",
-    "module": "esnext",
+    "jsx": "react",
+    "lib": ["DOM"],
     "noEmit": true,
-    "skipLibCheck": true,
     "noImplicitAny": false,
-    "types": ["node", "@docusaurus/module-type-aliases"],
+    "types": [
+      "node",
+      "@docusaurus/module-type-aliases",
+      "@docusaurus/theme-classic"
+    ],
+    "baseUrl": ".",
     "paths": {
       "@site/*": ["./*"]
     }

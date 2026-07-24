@@ -7,22 +7,28 @@
   "targets": {
     "build": {
       "dependsOn": ["^build"],
-      "executor": "nx:run-commands",
-      "outputs": ["{projectRoot}/dist"],
+      "executor": "@nx/js:tsc",
       "options": {
-        "commands": [
-          "vite build -c packages/astro-angular/vite.config.lib.ts",
-          "node tools/scripts/verify-package-artifacts.mts astro-angular"
+        "outputPath": "node_modules/@analogjs/astro-angular",
+        "main": "packages/astro-angular/src/index.ts",
+        "tsConfig": "packages/astro-angular/tsconfig.lib.json",
+        "assets": [
+          "packages/astro-angular/*.md",
+          "packages/astro-angular/migrations/migration.json"
         ],
-        "parallel": false
+        "updateBuildableProjectDepsInPackageJson": false
       }
     },
     "publish": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "node tools/scripts/publish.mts astro-angular {args.ver} {args.tag}"
+        "command": "node tools/scripts/publish.mjs astro-angular {args.ver} {args.tag}"
       },
-      "dependsOn": ["build"]
+      "dependsOn": [
+        {
+          "target": "build"
+        }
+      ]
     },
     "lint": {
       "executor": "@nx/eslint:lint",

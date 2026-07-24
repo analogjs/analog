@@ -8,7 +8,7 @@ export default defineConfig({
   reporter: 'html',
   outputDir: '../../dist/.playwright/apps/analog-app-e2e/output',
   use: {
-    baseURL: 'http://localhost:43000',
+    baseURL: 'http://localhost:3000',
     trace: 'on-first-retry',
   },
   projects: [
@@ -18,11 +18,10 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: 'node dist/apps/analog-app/analog/server/index.mjs',
-    url: 'http://localhost:43000',
+    command: 'npx nx serve-nitro analog-app',
+    url: 'http://localhost:3000',
     reuseExistingServer: !process.env['CI'],
-    timeout: 120_000,
     cwd: '../..',
-    env: { PORT: '43000' },
+    timeout: 120000,
   },
 });

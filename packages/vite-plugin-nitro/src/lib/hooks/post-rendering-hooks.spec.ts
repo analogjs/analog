@@ -1,4 +1,4 @@
-import type { Nitro } from 'nitro/types';
+import { Nitro } from 'nitropack';
 import { vi } from 'vitest';
 
 import { addPostRenderingHooks } from './post-rendering-hook';

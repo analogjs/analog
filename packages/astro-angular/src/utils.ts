@@ -1,9 +1,9 @@
 export function addOutputListener(
   analogId: string,
   outputName: string,
-  callback: (...args: unknown[]) => unknown,
+  callback: (...args: any[]) => unknown,
   eventListenerOptions: EventListenerOptions = {},
-): () => void {
+) {
   const observer = new MutationObserver((mutations) => {
     const foundTarget = mutations.find(
       (mutation) =>
@@ -17,5 +17,5 @@ export function addOutputListener(
   });
   observer.observe(document.body, { attributes: true, subtree: true });
 
-  return (): void => observer.disconnect();
+  return () => observer.disconnect();
 }

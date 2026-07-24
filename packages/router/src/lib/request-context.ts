@@ -1,22 +1,14 @@
 import { TransferState, inject, makeStateKey } from '@angular/core';
 import {
-  HttpEvent,
   HttpHandlerFn,
   HttpHeaders,
   HttpRequest,
   HttpResponse,
 } from '@angular/common/http';
 
-import { from, Observable, of } from 'rxjs';
+import { from, of } from 'rxjs';
 
-import type { HTTPMethod } from 'nitro/h3';
-
-import {
-  injectBaseURL,
-  injectAPIPrefix,
-  injectInternalServerFetch,
-  type ServerInternalFetch,
-} from '@analogjs/router/tokens';
+import { injectBaseURL, injectAPIPrefix } from '@analogjs/router/tokens';
 
 import { makeCacheKey } from './cache-key';
 
@@ -33,19 +25,15 @@ import { makeCacheKey } from './cache-key';
 export function requestContextInterceptor(
   req: HttpRequest<unknown>,
   next: HttpHandlerFn,
-): Observable<HttpEvent<unknown>> {
+) {
   const apiPrefix = injectAPIPrefix();
   const baseUrl = injectBaseURL();
   const transferState = inject(TransferState);
-  const nitroGlobal = globalThis as typeof globalThis & {
-    $fetch?: ServerInternalFetch;
-  };
-  const internalFetch = injectInternalServerFetch();
-  const serverFetch = internalFetch ?? nitroGlobal.$fetch;
 
   // during prerendering with Nitro
   if (
-    serverFetch &&
+    typeof global !== 'undefined' &&
+    global.$fetch &&
     baseUrl &&
     (req.url.startsWith('/') ||
       req.url.startsWith(baseUrl) ||
@@ -59,26 +47,26 @@ export function requestContextInterceptor(
     const responseType =
       req.responseType === 'arraybuffer' ? 'arrayBuffer' : req.responseType;
 
-    return from<Promise<HttpResponse<unknown>>>(
-      serverFetch
+    return from(
+      global.$fetch
         .raw(fetchUrl, {
-          method: req.method as HTTPMethod,
+          method: req.method as any,
           body: req.body ? req.body : undefined,
           params: requestUrl.searchParams,
           responseType,
-          headers: req.headers
-            .keys()
-            .reduce((hdrs: Record<string, string>, current: string) => {
-              const value = req.headers.get(current);
-              return value != null ? { ...hdrs, [current]: value } : hdrs;
-            }, {}),
+          headers: req.headers.keys().reduce((hdrs, current) => {
+            return {
+              ...hdrs,
+              [current]: req.headers.get(current),
+            };
+          }, {}),
         })
         .then((res) => {
           const cacheResponse = {
             body: res._data,
             headers: new HttpHeaders(res.headers),
-            status: res.status ?? 200,
-            statusText: res.statusText ?? 'OK',
+            status: 200,
+            statusText: 'OK',
             url: fetchUrl,
           };
           const transferResponse = new HttpResponse(cacheResponse);

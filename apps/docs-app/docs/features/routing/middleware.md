@@ -26,22 +26,23 @@ Also, if not present, add the middleware files to `include` array in the `tsconf
 }
 ```
 
-Middleware is defined using the `defineHandler` function.
+Middleware is defined using the `defineEventHandler` function.
 
 ```ts
-import { defineHandler, redirect } from 'h3';
+import { defineEventHandler, sendRedirect, setHeaders } from 'h3';
 
-export default defineHandler((event) => {
-  if (event.path === '/checkout') {
-    event.res.headers.set('x-analog-checkout', 'true');
-    return redirect('/cart', 302);
+export default defineEventHandler((event) => {
+  if (event.node.req.originalUrl === '/checkout') {
+    console.log('event url', event.node.req.originalUrl);
+
+    setHeaders(event, {
+      'x-analog-checkout': 'true',
+    });
   }
-
-  return undefined;
 });
 ```
 
-- Middleware can mutate the request/response context or return a response to stop request handling early.
+- Middleware should only modify requests and should not return anything!
 - Middleware is run in order of the defined filenames. Prefix filenames with numbers to enforce a particular order.
 
 ## Filtering in Middleware
@@ -49,16 +50,15 @@ export default defineHandler((event) => {
 Middleware can only be applied to specific routes using filtering.
 
 ```ts
-import { defineHandler, getCookie, redirect } from 'h3';
-
-export default defineHandler(async (event) => {
+export default defineEventHandler(async (event) => {
   // Only execute for /admin routes
-  if (event.path.startsWith('/admin')) {
-    const isLoggedIn = getCookie(event, 'authToken');
+  if (getRequestURL(event).pathname.startsWith('/admin')) {
+    const cookies = parseCookies(event);
+    const isLoggedIn = cookies['authToken'];
 
     // check auth and redirect
     if (!isLoggedIn) {
-      return redirect('/login', 302);
+      sendRedirect(event, '/login', 401);
     }
   }
 });
@@ -69,10 +69,10 @@ export default defineHandler(async (event) => {
 Use the `process.env` global to access environment variables inside the middleware functions. Both server-only and publicly accessible environment variables defined in `.env` files can be read from the middleware.
 
 ```ts
-import { defineHandler } from 'h3';
+import { defineEventHandler, getRequestURL } from 'h3';
 
-export default defineHandler((event) => {
-  console.log('Path:', event.path);
+export default defineEventHandler((event) => {
+  console.log('Path:', getRequestURL(event).pathname);
   console.log(
     'Server Only Environment Variable:',
     process.env['SERVER_ONLY_VARIABLE'],

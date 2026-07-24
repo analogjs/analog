@@ -3,7 +3,7 @@ import playwright from 'eslint-plugin-playwright';
 
 export default [
   {
-    ignores: ['**/dist', '**/out-tsc', '**/playwright-report'],
+    ignores: ['**/dist', '**/out-tsc'],
   },
   ...baseConfig,
   {

@@ -1,7 +1,7 @@
 zerops:
   - setup: docs0
     build:
-      base: nodejs@24
+      base: nodejs@22
       envVariables:
         CI: true
       buildCommands:

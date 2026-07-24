@@ -71,6 +71,7 @@ exports[`preset generator > should match project.json 1`] = `
       "executor": "@nx/web:file-server",
       "options": {
         "buildTarget": "my-app:build",
+        "port": 4200,
         "staticFilePath": "dist/my-app/browser",
         "spa": true
       }
@@ -103,8 +104,6 @@ import analog from '@analogjs/platform';
 import { defineConfig } from 'vite';
 import { nxViteTsPaths } from '@nx/vite/plugins/nx-tsconfig-paths.plugin';
 
-import tailwindcss from '@tailwindcss/vite';
-
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => {
   return {
@@ -120,7 +119,7 @@ export default defineConfig(({ mode }) => {
         allow: ['.'],
       },
     },
-    plugins: [tailwindcss(), analog(), nxViteTsPaths()],
+    plugins: [analog(), nxViteTsPaths()],
     test: {
       globals: true,
       environment: 'jsdom',

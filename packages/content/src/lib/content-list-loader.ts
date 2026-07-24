@@ -7,11 +7,9 @@ import { injectContentFiles } from './inject-content-files';
 type ContentListLoaderFunction<Attributes extends Record<string, any>> =
   () => Promise<ContentFile<Attributes>[]>;
 
-export const CONTENT_LIST_LOADER: InjectionToken<
+export const CONTENT_LIST_LOADER = new InjectionToken<
   ContentListLoaderFunction<any>
-> = new InjectionToken<ContentListLoaderFunction<any>>(
-  '@analogjs/content/resource List Loader',
-);
+>('@analogjs/content/resource List Loader');
 
 export function injectContentListLoader<
   Attributes extends Record<string, any>,
