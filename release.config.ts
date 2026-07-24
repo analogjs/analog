@@ -1,21 +1,12 @@
-import type { GlobalConfig } from 'semantic-release';
+/**
+ * @type {import('semantic-release').GlobalConfig}
+ */
 
-const tag = process.env['RELEASE_TAG'];
-
-const versionFiles = [
-  'package.json',
-  'packages/astro-angular/package.json',
-  'packages/content/package.json',
-  'packages/create-analog/package.json',
-  'packages/platform/package.json',
-  'packages/router/package.json',
-  'packages/storybook-angular/package.json',
-  'packages/vite-plugin-angular/package.json',
-  'packages/vite-plugin-nitro/package.json',
-  'packages/vitest-angular/package.json',
-];
+const tag = process.env.RELEASE_TAG;
 
 const replacementFiles = [
+  'packages/vite-plugin-angular/package.json',
+  'packages/astro-angular/package.json',
   'packages/create-analog/template-angular-v17/package.json',
   'packages/create-analog/template-angular-v18/package.json',
   'packages/create-analog/template-angular-v19/package.json',
@@ -27,7 +18,7 @@ const replacementFiles = [
   'packages/router/package.json',
 ];
 
-export default {
+module.exports = {
   branches: [
     'main',
     { name: 'beta', prerelease: true },
@@ -44,16 +35,72 @@ export default {
       },
     ],
     [
-      'semantic-release-replace-plugin',
+      '@semantic-release/npm',
       {
-        replacements: [
-          {
-            files: versionFiles,
-            from: '"version": ".*"',
-            to: '"version": "${nextRelease.version}"',
-            countMatches: true,
-          },
-        ],
+        npmPublish: false,
+      },
+    ],
+    [
+      '@semantic-release/npm',
+      {
+        npmPublish: false,
+        pkgRoot: './packages/astro-angular/',
+      },
+    ],
+    [
+      '@semantic-release/npm',
+      {
+        npmPublish: false,
+        pkgRoot: './packages/content/',
+      },
+    ],
+    [
+      '@semantic-release/npm',
+      {
+        npmPublish: false,
+        pkgRoot: './packages/create-analog/',
+      },
+    ],
+    [
+      '@semantic-release/npm',
+      {
+        npmPublish: false,
+        pkgRoot: './packages/platform/',
+      },
+    ],
+    [
+      '@semantic-release/npm',
+      {
+        npmPublish: false,
+        pkgRoot: './packages/router/',
+      },
+    ],
+    [
+      '@semantic-release/npm',
+      {
+        npmPublish: false,
+        pkgRoot: './packages/storybook-angular/',
+      },
+    ],
+    [
+      '@semantic-release/npm',
+      {
+        npmPublish: false,
+        pkgRoot: './packages/vite-plugin-angular/',
+      },
+    ],
+    [
+      '@semantic-release/npm',
+      {
+        npmPublish: false,
+        pkgRoot: './packages/vite-plugin-nitro/',
+      },
+    ],
+    [
+      '@semantic-release/npm',
+      {
+        npmPublish: false,
+        pkgRoot: './packages/vitest-angular/',
       },
     ],
     [
@@ -153,7 +200,6 @@ export default {
         assets: [
           'CHANGELOG.md',
           'package.json',
-          'pnpm-lock.yaml',
           'packages/astro-angular/package.json',
           'packages/content/package.json',
           'packages/create-analog/package.json',
@@ -179,4 +225,4 @@ export default {
     ],
   ],
   preset: 'angular',
-} satisfies GlobalConfig;
+};

@@ -1,34 +1,9 @@
 {
   "name": "@analogjs/router",
-  "version": "3.0.0-alpha.19",
+  "version": "2.7.0-beta.2",
   "description": "Filesystem-based routing for Angular",
   "type": "module",
   "author": "Brandon Roberts <robertsbt@gmail.com>",
-  "exports": {
-    ".": {
-      "import": "./dist/fesm2022/analogjs-router.mjs",
-      "default": "./dist/fesm2022/analogjs-router.mjs"
-    },
-    "./tanstack-query": {
-      "import": "./dist/fesm2022/analogjs-router-tanstack-query.mjs",
-      "default": "./dist/fesm2022/analogjs-router-tanstack-query.mjs"
-    },
-    "./server": {
-      "import": "./dist/fesm2022/analogjs-router-server.mjs",
-      "default": "./dist/fesm2022/analogjs-router-server.mjs"
-    },
-    "./server/actions": {
-      "import": "./dist/fesm2022/analogjs-router-server-actions.mjs",
-      "default": "./dist/fesm2022/analogjs-router-server-actions.mjs"
-    },
-    "./tokens": {
-      "import": "./dist/fesm2022/analogjs-router-tokens.mjs",
-      "default": "./dist/fesm2022/analogjs-router-tokens.mjs"
-    },
-    "./package.json": {
-      "default": "./package.json"
-    }
-  },
   "keywords": [
     "angular",
     "router",
@@ -49,30 +24,12 @@
     "url": "https://github.com/sponsors/brandonroberts"
   },
   "peerDependencies": {
-    "@analogjs/content": "^3.0.0-alpha.19",
-    "@angular/core": "^15.0.0 || ^16.0.0 || ^17.0.0 || ^18.0.0 || ^19.0.0 || ^20.0.0 || ^21.0.0",
-    "@angular/platform-server": "^15.0.0 || ^16.0.0 || ^17.0.0 || ^18.0.0 || ^19.0.0 || ^20.0.0 || ^21.0.0",
-    "@angular/router": "^15.0.0 || ^16.0.0 || ^17.0.0 || ^18.0.0 || ^19.0.0 || ^20.0.0 || ^21.0.0",
-    "@tanstack/angular-query-experimental": ">=5.95.0",
-    "schema-dts": "^2.0.0"
-  },
-  "peerDependenciesMeta": {
-    "@angular/platform-server": {
-      "optional": true
-    },
-    "@tanstack/angular-query-experimental": {
-      "optional": true
-    },
-    "schema-dts": {
-      "optional": true
-    }
+    "@analogjs/content": "^2.7.0-beta.2",
+    "@angular/core": "^17.0.0 || ^18.0.0 || ^19.0.0 || ^20.0.0 || ^21.0.0 || ^22.0.0",
+    "@angular/router": "^17.0.0 || ^18.0.0 || ^19.0.0 || ^20.0.0 || ^21.0.0 || ^22.0.0"
   },
   "dependencies": {
-    "@standard-schema/spec": "^1.1.0",
     "tslib": "^2.0.0"
-  },
-  "devDependencies": {
-    "@analogjs/vite-plugin-angular": "^3.0.0-alpha.19"
   },
   "ng-update": {
     "packageGroup": [

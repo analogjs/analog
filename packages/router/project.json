@@ -3,35 +3,38 @@
   "$schema": "../../node_modules/nx/schemas/project-schema.json",
   "projectType": "library",
   "sourceRoot": "packages/router/src",
-  "implicitDependencies": ["vite-plugin-angular"],
   "prefix": "analogjs",
   "tags": ["type:release"],
   "targets": {
-    "assert-deps": {
-      "executor": "nx:run-commands",
-      "options": {
-        "command": "node tools/scripts/assert-project-dependency.mts router vite-plugin-angular"
-      }
-    },
     "build": {
-      "executor": "nx:run-commands",
-      "cache": false,
-      "dependsOn": ["assert-deps", "vite-plugin-angular:build"],
-      "outputs": ["{projectRoot}/dist"],
+      "executor": "@angular-devkit/build-angular:ng-packagr",
+      "outputs": ["{workspaceRoot}/node_modules/@analogjs/router"],
       "options": {
-        "commands": [
-          "node tools/scripts/build-lib.mts router",
-          "node tools/scripts/verify-package-artifacts.mts router"
-        ],
-        "parallel": false
-      }
+        "project": "packages/router/ng-package.json"
+      },
+      "configurations": {
+        "production": {
+          "tsConfig": "packages/router/tsconfig.lib.prod.json"
+        },
+        "development": {
+          "tsConfig": "packages/router/tsconfig.lib.json"
+        }
+      },
+      "defaultConfiguration": "production"
     },
     "lint": {
       "executor": "@nx/eslint:lint"
     },
     "test": {
       "executor": "@nx/vitest:test",
-      "dependsOn": ["build", "^build"]
+      "dependsOn": [
+        "build",
+        "^build",
+        {
+          "projects": ["vite-plugin-angular"],
+          "target": "build"
+        }
+      ]
     },
     "version": {
       "executor": "@jscutlery/semver:version",

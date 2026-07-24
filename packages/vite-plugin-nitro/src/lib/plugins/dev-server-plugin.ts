@@ -10,13 +10,15 @@ import {
 } from 'vite';
 import { resolve } from 'node:path';
 import { readFileSync } from 'node:fs';
+import { createEvent, sendWebResponse } from 'h3';
 import { createRouter as createRadixRouter, toRouteMatcher } from 'radix3';
 import { defu } from 'defu';
-import type { NitroRouteRules } from 'nitro/types';
+import { NitroRouteRules } from 'nitropack';
 
 import { registerDevServerMiddleware } from '../utils/register-dev-middleware.js';
-import { writeWebResponseToNode } from '../utils/node-web-bridge.js';
+import { registerI18nWatcher } from '../utils/register-i18n-watcher.js';
 import { Options } from '../options.js';
+import { detectLocaleFromRoute, setHtmlLang } from '../utils/i18n-prerender.js';
 
 type ServerOptions = Options & { routeRules?: Record<string, any> | undefined };
 
@@ -35,7 +37,6 @@ export function devServerPlugin(options: ServerOptions): Plugin {
       root = normalizePath(resolve(workspaceRoot, config.root || '.') || '.');
       isTest = isTest ? isTest : mode === 'test';
       return {
-        appType: 'custom',
         resolve: {
           alias: {
             '~analog/entry-server':
@@ -52,6 +53,10 @@ export function devServerPlugin(options: ServerOptions): Plugin {
       return async () => {
         remove_html_middlewares(viteServer.middlewares);
         registerDevServerMiddleware(root, sourceRoot, viteServer);
+
+        if (options.i18n) {
+          registerI18nWatcher(viteServer);
+        }
 
         viteServer.middlewares.use(async (req, res) => {
           let template = readFileSync(
@@ -89,11 +94,22 @@ export function devServerPlugin(options: ServerOptions): Plugin {
             }
 
             if (result instanceof Response) {
-              await writeWebResponseToNode(res, result);
+              sendWebResponse(createEvent(req, res), result);
               return;
             }
+
+            // Inject lang attribute when i18n is configured
+            let html = typeof result === 'string' ? result : template;
+            if (options.i18n) {
+              const locale = detectLocaleFromRoute(
+                req.originalUrl as string,
+                options.i18n,
+              );
+              html = setHtmlLang(html, locale);
+            }
+
             res.setHeader('Content-Type', 'text/html');
-            res.end(result);
+            res.end(html);
           } catch (e) {
             viteServer.ssrFixStacktrace(e as Error);
             res.statusCode = 500;
@@ -131,7 +147,6 @@ function remove_html_middlewares(server: ViteDevServer['middlewares']) {
     'viteIndexHtmlMiddleware',
     'vite404Middleware',
     'viteSpaFallbackMiddleware',
-    'viteHtmlFallbackMiddleware',
   ];
   for (let i = server.stack.length - 1; i > 0; i--) {
     const handler = server.stack[i]?.handle;

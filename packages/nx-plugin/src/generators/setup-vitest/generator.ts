@@ -22,11 +22,7 @@ function addFiles(
   const projects = getProjects(tree);
   const isNx = tree.exists('/nx.json');
 
-  const projectConfig = projects.get(options.project);
-
-  if (!projectConfig) {
-    throw new Error(`Project "${options.project}" not found.`);
-  }
+  const projectConfig = projects.get(options.project)!;
 
   const templateOptions = {
     ...options,
@@ -43,27 +39,16 @@ function addFiles(
   );
 }
 
-async function setupVitestGenerator(
+export async function setupVitestGenerator(
   tree: Tree,
   options: SetupVitestGeneratorSchema,
-): Promise<() => void> {
+) {
   const angularVersion = getInstalledPackageVersion(tree, '@angular/core');
-
-  if (!angularVersion) {
-    throw new Error('@angular/core is not installed.');
-  }
-
-  const coercedVersion = coerce(angularVersion);
-
-  if (!coercedVersion) {
-    throw new Error(`Unable to coerce Angular version: ${angularVersion}`);
-  }
-
-  const majorAngularVersion = major(coercedVersion);
+  const majorAngularVersion = major(coerce(angularVersion!)!);
 
   const nxVersion = getInstalledPackageVersion(tree, 'nx');
 
-  addAnalogDependencies(tree, angularVersion, nxVersion ?? '');
+  addAnalogDependencies(tree, angularVersion!, nxVersion ?? undefined);
   updateTsConfig(tree, options);
   updateTestTarget(tree, options);
 

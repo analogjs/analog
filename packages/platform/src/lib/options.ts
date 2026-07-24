@@ -1,29 +1,27 @@
 import type { PluginOptions } from '@analogjs/vite-plugin-angular';
-import type { NitroConfig, PrerenderRoute } from 'nitro/types';
+import type { NitroConfig, PrerenderRoute } from 'nitropack';
 import type {
   SitemapConfig,
-  SitemapEntry,
-  SitemapExcludeRule,
-  SitemapPriority,
-  SitemapRouteDefinition,
-  SitemapRouteInput,
-  SitemapRouteSource,
-  SitemapTransform,
   PrerenderContentDir,
   PrerenderContentFile,
-  PrerenderSitemapConfig,
   PrerenderRouteConfig,
 } from '@analogjs/vite-plugin-nitro';
 
-import type { ContentPluginOptions } from './content-plugin.js';
+import { ContentPluginOptions } from './content-plugin.js';
 
-declare module 'nitro/types' {
+declare module 'nitropack' {
   interface NitroRouteConfig {
     ssr?: boolean;
+    /**
+     * Disable progressive streaming SSR for matching routes (falls back to a
+     * buffered render). Only meaningful when `experimental.streaming` is on.
+     */
+    streaming?: boolean;
   }
 
   interface NitroRouteRules {
     ssr?: boolean;
+    streaming?: boolean;
   }
 }
 
@@ -46,6 +44,36 @@ export interface PrerenderOptions {
   postRenderingHooks?: ((routes: PrerenderRoute) => Promise<void>)[];
 }
 
+export interface I18nOptions {
+  /**
+   * The default/source locale for the application.
+   */
+  defaultLocale: string;
+
+  /**
+   * List of supported locale identifiers (e.g. ['en', 'fr', 'de']).
+   */
+  locales: string[];
+
+  /**
+   * Extract i18n messages from the build output.
+   * When enabled, writes a translation source file after the client build.
+   */
+  extract?: {
+    /**
+     * Output format for extracted messages.
+     * @default 'json'
+     */
+    format?: 'json' | 'xliff' | 'xliff2' | 'xmb';
+
+    /**
+     * Output file path for extracted messages, relative to project root.
+     * @default 'src/i18n/messages.{format extension}'
+     */
+    outFile?: string;
+  };
+}
+
 export interface Options {
   ssr?: boolean;
   ssrBuildDir?: string;
@@ -57,20 +85,7 @@ export interface Options {
   entryServer?: string;
   /**
    * Pass configuration options to the internal `@analogjs/vite-plugin-angular`
-   * plugin. Set to `false` to disable the internal vite plugin (e.g. when
-   * using an alternative compiler like `@oxc-angular/vite`).
-   *
-   * `vite.build` uses Vite's native config shape and is forwarded to the
-   * internal Nitro/Vite build pipeline, while the remaining fields are passed
-   * to `@analogjs/vite-plugin-angular`.
-   *
-   * When `false`, the following top-level options are ignored because they
-   * are only forwarded to the internal Angular plugin: `jit`,
-   * `disableTypeChecking`, `liveReload`, `inlineStylesExtension`,
-   * `fileReplacements`, and `include`.
-   *
-   * Use this to configure the embedded Angular integration itself, not as the
-   * primary home for Analog-owned experimental features.
+   * plugin. Set to false to disable the internal vite plugin.
    */
   vite?: PluginOptions | false;
   nitro?: NitroConfig;
@@ -115,88 +130,39 @@ export interface Options {
    */
   disableTypeChecking?: boolean;
   /**
+   * Opt into the fast compile path. Skips Angular's template type-checking
+   * and routes compilation through an internal single-pass transform.
+   */
+  fastCompile?: boolean;
+  /**
+   * Compilation output mode used when `fastCompile` is enabled.
+   * - `'full'` (default): Emit final Ivy definitions for application builds.
+   * - `'partial'`: Emit partial declarations for library publishing.
+   */
+  fastCompileMode?: 'full' | 'partial';
+  /**
    * File replacements
    */
   fileReplacements?: PluginOptions['fileReplacements'];
   /**
-   * Experimental features. These APIs are subject to change.
-   *
-   * `@analogjs/platform` is the default rollout and orchestration surface for
-   * Analog-owned experiments. These flags may delegate to dedicated feature
-   * plugins or forward options into lower-level integrations while preserving
-   * a single Analog-first authoring surface.
+   * Configuration for runtime i18n support.
+   * When set, enables locale detection on SSR and provides
+   * the LOCALE injection token.
+   */
+  i18n?: I18nOptions;
+  /**
+   * Opt-in experimental features that are not yet stable.
    */
   experimental?: {
     /**
-     * Use Angular's experimental compilation API.
-     *
-     * This is forwarded to `@analogjs/vite-plugin-angular`'s
-     * `experimental.useAngularCompilationAPI`.
-     *
-     * Also accepted at `vite.experimental.useAngularCompilationAPI`
-     * for backwards compatibility.
-     *
-     * Has no effect when `vite` is set to `false`.
+     * Opt into progressive streaming SSR. When enabled, the SSR build patches
+     * `@angular/core` with a per-`@defer` block resolution hook so
+     * `@analogjs/router`'s `renderStream` can flush the document head first and
+     * each `@defer (hydrate …)` block as it resolves on the server. Has no
+     * effect unless the server entry uses `renderStream`.
      */
-    useAngularCompilationAPI?: boolean;
-
-    /**
-     * Enable typed route table generation for type-safe navigation.
-     *
-     * When enabled, `@analogjs/platform` generates a single route module
-     * that augments `AnalogRouteTable` with typed params and query for each
-     * file-based route. JSON-LD manifest generation is configured on the same
-     * object so both codegen features share one generated file.
-     *
-     * - `true` — generates `src/routeTree.gen.ts` with `routeJsonLdManifest`
-     * - `TypedRouterOptions` — customize output path or disable just the
-     *   JSON-LD manifest piece
-     *
-     * Unlocks type-safe usage of:
-     * - `routePath()` — build route link objects for `[routerLink]`
-     * - `injectNavigate()` — typed navigation
-     * - `injectParams(from)` — typed params signal
-     * - `injectQuery(from)` — typed query signal
-     *
-     * Inspired by TanStack Router's `routeTree.gen.ts` codegen.
-     */
-    typedRouter?: boolean | TypedRouterOptions;
+    streaming?: boolean;
   };
 }
 
-export interface TypedRouterOptions {
-  /**
-   * Output path for the single generated route module,
-   * relative to the app root.
-   *
-   * @default 'src/routeTree.gen.ts'
-   */
-  outFile?: string;
-  /**
-   * Include generated `routeJsonLdManifest` data in the generated route file.
-   *
-   * @default true
-   */
-  jsonLdManifest?: boolean;
-  /**
-   * Fail production builds after regenerating a stale checked-in route file.
-   * Development and watch mode continue to update the file automatically.
-   *
-   * @default true
-   */
-  verifyOnBuild?: boolean;
-}
-
-export type {
-  PrerenderContentDir,
-  PrerenderContentFile,
-  PrerenderSitemapConfig,
-  SitemapConfig,
-  SitemapEntry,
-  SitemapExcludeRule,
-  SitemapPriority,
-  SitemapRouteDefinition,
-  SitemapRouteInput,
-  SitemapRouteSource,
-  SitemapTransform,
-};
+export { PrerenderContentDir, PrerenderContentFile };

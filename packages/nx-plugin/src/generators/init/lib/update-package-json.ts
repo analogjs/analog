@@ -11,17 +11,12 @@ import { SetupAnalogGeneratorSchema } from '../schema';
 export function updatePackageJson(
   tree: Tree,
   schema: SetupAnalogGeneratorSchema,
-): void {
+) {
   const angularJsonPath = '/angular.json';
 
   if (tree.exists(angularJsonPath)) {
     const projects = getProjects(tree);
-    const projectConfig = projects.get(schema.project);
-
-    if (!projectConfig) {
-      throw new Error(`Project "${schema.project}" not found.`);
-    }
-
+    const projectConfig = projects.get(schema.project)!;
     const packageJsonPath = joinPathFragments(
       projectConfig.root || '.',
       'package.json',
@@ -38,11 +33,7 @@ export function updatePackageJson(
     }
   } else {
     const projects = getProjects(tree);
-    const projectConfig = projects.get(schema.project);
-
-    if (!projectConfig) {
-      throw new Error(`Project "${schema.project}" not found.`);
-    }
+    const projectConfig = projects.get(schema.project)!;
 
     const packageJsonPath = joinPathFragments(
       projectConfig.root,

@@ -12,12 +12,11 @@ import { renderApplication } from '@angular/platform-server';
 import type { ServerContext } from '@analogjs/router/tokens';
 
 import { provideServerContext } from './provide-server-context';
-import {
-  serverComponentRequest,
-  renderServerComponent,
-} from './server-component-render';
+import { resetComponentDefTViews } from './utils/reset-component-def-tviews';
 
-if (import.meta.env.PROD) {
+// Optional chaining: the server-function dispatch endpoint imports this entry
+// from a Nitro bundle, where `import.meta.env` is not defined at all.
+if (import.meta.env?.PROD) {
   enableProdMode();
 }
 
@@ -43,10 +42,8 @@ export function render(
     url: string,
     document: string,
     serverContext: ServerContext,
-  ): Promise<string | Response> {
-    if (serverComponentRequest(serverContext)) {
-      return await renderServerComponent(url, serverContext);
-    }
+  ) {
+    resetComponentDefTViews();
 
     const html = await renderApplication(bootstrap, {
       document,

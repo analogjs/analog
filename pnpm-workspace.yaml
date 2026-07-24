@@ -1,22 +1,21 @@
 packages:
-  # The root package is always included by pnpm. These globs describe the
-  # additional workspace members that Nx builds and tests within this repo.
+  - 'apps/docs-app'
+allowBuilds:
+  '@compodoc/compodoc': true
+  '@parcel/watcher': true
+  '@swc/core': true
+  core-js: true
+  core-js-pure: true
+  cypress: true
+  esbuild: true
+  less: true
+  lmdb: true
+  msgpackr-extract: true
+  nx: true
+  sharp: true
+  unrs-resolver: true
 
-  # Apps live one directory below apps/ and some of them have package.json
-  # stubs so pnpm can treat them as real workspace packages.
-  - 'apps/*'
-
-  # Published Analog packages live directly under packages/. Keep this shallow
-  # so create-analog template package.json files remain fixture data, not
-  # workspace members.
-  - 'packages/*'
-
-  # Some real workspace libs are nested (for example libs/shared/feature),
-  # so use a recursive glob for all lib package manifests.
-  - 'libs/**'
-
-  # Integration / E2E test projects that need their own workspace deps.
-  - 'tests/*'
-
-# Build-script allowlists belong in the root package.json under pnpm.* config.
-# Keep this file focused on workspace membership so package selection is clear.
+overrides:
+  vite: '^8.0.0'
+  '@typescript-eslint/type-utils': '8.57.0'
+  webpack: '5.105.4'

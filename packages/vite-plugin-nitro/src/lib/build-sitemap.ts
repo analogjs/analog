@@ -1,311 +1,185 @@
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { create } from 'xmlbuilder2';
+import { writeFileSync } from 'node:fs';
 import { XMLBuilder } from 'xmlbuilder2/lib/interfaces';
+import { create } from 'xmlbuilder2';
 import { UserConfig } from 'vite';
+import { resolve } from 'node:path';
 import {
+  I18nPrerenderOptions,
+  PrerenderContentFile,
   PrerenderSitemapConfig,
   SitemapConfig,
-  SitemapEntry,
-  SitemapExcludeRule,
-  SitemapRouteDefinition,
-  SitemapRouteInput,
-  SitemapRouteSource,
 } from './options';
 
-type RouteSitemapConfig =
-  | PrerenderSitemapConfig
-  | (() => PrerenderSitemapConfig)
-  | undefined;
-
-export type PagesJson = SitemapEntry;
-
-export interface BuildSitemapOptions {
-  apiPrefix?: string;
-}
+export type PagesJson = {
+  page: string;
+  lastMod: string;
+  changefreq?: string;
+  priority?: string;
+};
 
 export async function buildSitemap(
-  _config: UserConfig,
+  config: UserConfig,
   sitemapConfig: SitemapConfig,
   routes: (string | undefined)[] | (() => Promise<(string | undefined)[]>),
   outputDir: string,
-  routeSitemaps: Record<string, RouteSitemapConfig>,
-  buildOptions: BuildSitemapOptions = {},
-): Promise<void> {
-  const host = normalizeSitemapHost(sitemapConfig.host);
-  const routeList = await collectSitemapRoutes(routes, sitemapConfig.include);
-  const sitemapData = await resolveSitemapEntries(
-    routeList,
-    host,
-    routeSitemaps,
-    sitemapConfig,
-    buildOptions,
-  );
+  routeSitemaps: Record<
+    string,
+    PrerenderSitemapConfig | (() => PrerenderSitemapConfig) | undefined
+  >,
+  i18nOptions?: I18nPrerenderOptions,
+) {
+  const routeList: string[] = await optionHasRoutes(routes);
 
-  if (!sitemapData.length) {
-    return;
-  }
+  if (routeList.length) {
+    const slash = checkSlash(sitemapConfig.host || '');
+    const sitemapData: PagesJson[] = routeList.map((page: string) => {
+      const url = `${slash}${page.replace(/^\/+/g, '')}`;
+      const config = routeSitemaps[url];
+      const props = typeof config === 'object' ? config : config?.();
 
-  const sitemap = createXml('urlset');
+      return {
+        page: `${sitemapConfig.host}${url}`,
+        lastMod: props?.lastmod ?? new Date().toISOString().split('T')[0],
+        changefreq: props?.changefreq,
+        priority: props?.priority,
+      };
+    });
 
-  for (const item of sitemapData) {
-    const page = sitemap.ele('url');
-    page.ele('loc').txt(item.loc);
+    const hasI18n = i18nOptions && i18nOptions.locales.length > 1;
+    const sitemap = createXml('urlset', hasI18n);
 
-    if (item.lastmod) {
-      page.ele('lastmod').txt(item.lastmod);
+    for (const item of sitemapData) {
+      const page = sitemap.ele('url');
+      page.ele('loc').txt(item.page);
+      page.ele('lastmod').txt(item.lastMod);
+
+      if (item.changefreq) {
+        page.ele('changefreq').txt(item.changefreq);
+      }
+
+      if (item.priority) {
+        page.ele('priority').txt(item.priority);
+      }
+
+      // Add hreflang alternate links for each locale
+      if (hasI18n) {
+        const alternates = getHreflangAlternates(
+          item.page,
+          sitemapConfig.host,
+          i18nOptions,
+        );
+        for (const alt of alternates) {
+          page
+            .ele('xhtml:link')
+            .att('rel', 'alternate')
+            .att('hreflang', alt.locale)
+            .att('href', alt.href);
+        }
+      }
     }
 
-    if (item.changefreq) {
-      page.ele('changefreq').txt(item.changefreq);
+    const mapPath = `${resolve(outputDir)}/sitemap.xml`;
+    try {
+      console.log(`Writing sitemap at ${mapPath}`);
+      writeFileSync(mapPath, sitemap.end({ prettyPrint: true }));
+    } catch (e) {
+      console.error(`Unable to write file at ${mapPath}`, e);
     }
-
-    if (item.priority !== undefined) {
-      page.ele('priority').txt(String(item.priority));
-    }
-  }
-
-  const resolvedOutputDir = resolve(outputDir);
-  const mapPath = resolve(resolvedOutputDir, 'sitemap.xml');
-  try {
-    if (!resolvedOutputDir || resolvedOutputDir === resolve()) {
-      throw new Error(
-        'Refusing to write the sitemap to the current working directory. Expected the Nitro public output directory instead.',
-      );
-    }
-
-    if (!existsSync(resolvedOutputDir)) {
-      mkdirSync(resolvedOutputDir, { recursive: true });
-    }
-    console.log(`Writing sitemap at ${mapPath}`);
-    writeFileSync(mapPath, sitemap.end({ prettyPrint: true }));
-  } catch (e) {
-    console.error(`Unable to write file at ${mapPath}`, e);
   }
 }
 
-async function resolveSitemapEntries(
-  routes: SitemapRouteInput[],
+/**
+ * Generates hreflang alternate URLs for a given page URL.
+ * For a URL like `https://example.com/fr/about`, it produces alternates
+ * for all configured locales.
+ */
+export function getHreflangAlternates(
+  pageUrl: string,
   host: string,
-  routeSitemaps: Record<string, RouteSitemapConfig>,
-  sitemapConfig: SitemapConfig,
-  buildOptions: BuildSitemapOptions,
-): Promise<SitemapEntry[]> {
-  const defaults = sitemapConfig.defaults ?? {};
-  const seen = new Set<string>();
-  const entries: SitemapEntry[] = [];
+  i18n: I18nPrerenderOptions,
+): { locale: string; href: string }[] {
+  const alternates: { locale: string; href: string }[] = [];
+  const normalizedHost = host.replace(/\/+$/, '');
 
-  for (const route of routes) {
-    const entry = await toSitemapEntry(
-      route,
-      host,
-      routeSitemaps,
-      defaults,
-      sitemapConfig.transform,
-    );
+  // Extract the path portion after the host
+  const path = pageUrl.replace(normalizedHost, '');
 
-    if (!entry) {
-      continue;
-    }
+  // Strip locale prefix to get the base path
+  const basePath = stripLocalePrefix(path, i18n.locales);
 
-    if (
-      isInternalSitemapRoute(entry.route, buildOptions.apiPrefix) ||
-      (await isExcludedSitemapRoute(entry, sitemapConfig.exclude))
-    ) {
-      continue;
-    }
-
-    if (seen.has(entry.loc)) {
-      continue;
-    }
-
-    seen.add(entry.loc);
-    entries.push(entry);
+  for (const locale of i18n.locales) {
+    const localizedPath =
+      basePath === '/' || basePath === ''
+        ? `/${locale}`
+        : `/${locale}${basePath}`;
+    alternates.push({
+      locale,
+      href: `${normalizedHost}${localizedPath}`,
+    });
   }
 
-  return entries;
+  // Add x-default pointing to the default locale variant
+  const defaultPath =
+    basePath === '/' || basePath === ''
+      ? `/${i18n.defaultLocale}`
+      : `/${i18n.defaultLocale}${basePath}`;
+  alternates.push({
+    locale: 'x-default',
+    href: `${normalizedHost}${defaultPath}`,
+  });
+
+  return alternates;
 }
 
-async function toSitemapEntry(
-  route: SitemapRouteInput,
-  host: string,
-  routeSitemaps: Record<string, RouteSitemapConfig>,
-  defaults: PrerenderSitemapConfig,
-  transform: SitemapConfig['transform'],
-): Promise<SitemapEntry | undefined> {
-  const normalizedRoute = normalizeSitemapRoute(
-    typeof route === 'string' ? route : route?.route,
-  );
-  if (!normalizedRoute) {
-    return undefined;
+/**
+ * Strips a locale prefix from a URL path.
+ * E.g., '/fr/about' -> '/about', '/en' -> '/'
+ */
+export function stripLocalePrefix(path: string, locales: string[]): string {
+  const segments = path.split('/').filter(Boolean);
+  if (segments.length > 0 && locales.includes(segments[0])) {
+    const rest = segments.slice(1).join('/');
+    return rest ? `/${rest}` : '/';
   }
-
-  const baseEntry = createSitemapEntry(
-    {
-      ...defaults,
-      ...resolveRouteSitemapConfig(routeSitemaps[normalizedRoute]),
-      ...(typeof route === 'object' ? route : {}),
-      route: normalizedRoute,
-    },
-    host,
-  );
-
-  if (!transform) {
-    return baseEntry;
-  }
-
-  const transformed = await transform(baseEntry);
-  if (!transformed) {
-    return undefined;
-  }
-
-  return createSitemapEntry(
-    {
-      ...baseEntry,
-      ...transformed,
-    },
-    host,
-  );
+  return path || '/';
 }
 
-function createSitemapEntry(
-  routeDefinition: SitemapRouteDefinition,
-  host: string,
-): SitemapEntry {
-  const route = normalizeSitemapRoute(routeDefinition.route) ?? '/';
-
-  return {
-    route,
-    loc: new URL(route, ensureTrailingSlash(host)).toString(),
-    lastmod: routeDefinition.lastmod,
-    changefreq: routeDefinition.changefreq,
-    priority: routeDefinition.priority,
+function createXml(
+  elementName: 'urlset' | 'sitemapindex',
+  includeXhtml = false,
+): XMLBuilder {
+  const attrs: Record<string, string> = {
+    xmlns: 'https://www.sitemaps.org/schemas/sitemap/0.9',
   };
-}
-
-function resolveRouteSitemapConfig(
-  config: RouteSitemapConfig,
-): PrerenderSitemapConfig {
-  if (!config) {
-    return {};
+  if (includeXhtml) {
+    attrs['xmlns:xhtml'] = 'https://www.w3.org/1999/xhtml';
   }
 
-  return typeof config === 'function' ? config() : config;
+  return create({ version: '1.0', encoding: 'UTF-8' })
+    .ele(elementName, attrs)
+    .com(`This file was automatically generated by Analog.`);
 }
 
-function normalizeSitemapHost(host: string): string {
-  const resolvedHost = new URL(host);
-  resolvedHost.hash = '';
-  return resolvedHost.toString();
+function checkSlash(host: string): string {
+  const finalChar = host.slice(-1);
+  return finalChar === '/' ? '' : '/';
 }
 
-function ensureTrailingSlash(host: string): string {
-  return host.endsWith('/') ? host : `${host}/`;
-}
-
-function normalizeSitemapRoute(route: string | undefined): string | undefined {
-  if (!route) {
-    return undefined;
-  }
-
-  const trimmedRoute = route.trim();
-  if (!trimmedRoute) {
-    return undefined;
-  }
-
-  const pathWithQuery = trimmedRoute.split('#', 1)[0] ?? '';
-  const [pathname, search] = pathWithQuery.split('?', 2);
-  const normalizedPathname = pathname
-    ? `/${pathname.replace(/^\/+/, '').replace(/\/{2,}/g, '/')}`
-    : '/';
-
-  return search ? `${normalizedPathname}?${search}` : normalizedPathname;
-}
-
-function isInternalSitemapRoute(route: string, apiPrefix = 'api'): boolean {
-  const normalizedApiPrefix = normalizeSitemapRoute(`/${apiPrefix}`) ?? '/api';
-  return (
-    route === `${normalizedApiPrefix}/_analog/pages` ||
-    route.startsWith(`${normalizedApiPrefix}/_analog/pages/`)
-  );
-}
-
-async function isExcludedSitemapRoute(
-  entry: SitemapEntry,
-  excludeRules: SitemapExcludeRule[] | undefined,
-): Promise<boolean> {
-  if (!excludeRules?.length) {
-    return false;
-  }
-
-  for (const rule of excludeRules) {
-    if (typeof rule === 'function') {
-      if (await rule(entry)) {
-        return true;
-      }
-      continue;
-    }
-
-    if (rule instanceof RegExp) {
-      if (rule.test(entry.route)) {
-        return true;
-      }
-      continue;
-    }
-
-    if (toGlobRegExp(rule).test(entry.route)) {
-      return true;
-    }
-  }
-
-  return false;
-}
-
-function toGlobRegExp(pattern: string): RegExp {
-  const doubleStarToken = '__ANALOG_DOUBLE_STAR__';
-  const singleStarToken = '__ANALOG_SINGLE_STAR__';
-  const escapedPattern = pattern
-    .replace(/\*\*/g, doubleStarToken)
-    .replace(/\*/g, singleStarToken)
-    .replace(/[.+^${}()|[\]\\]/g, '\\$&');
-  const regexPattern = escapedPattern
-    .replace(new RegExp(doubleStarToken, 'g'), '.*')
-    .replace(new RegExp(singleStarToken, 'g'), '[^/]*');
-  return new RegExp(`^${regexPattern}$`);
-}
-
-async function collectSitemapRoutes(
+async function optionHasRoutes(
   routes: (string | undefined)[] | (() => Promise<(string | undefined)[]>),
-  include?: SitemapRouteSource,
-): Promise<SitemapRouteInput[]> {
-  const routeList = await resolveRouteInputs(routes);
-  const includedRoutes = include ? await resolveRouteInputs(include) : [];
-  return [...routeList, ...includedRoutes];
-}
-
-async function resolveRouteInputs(
-  routes:
-    | SitemapRouteSource
-    | (string | undefined)[]
-    | (() => Promise<(string | undefined)[]>),
-): Promise<SitemapRouteInput[]> {
-  let routeList: SitemapRouteInput[];
+): Promise<string[]> {
+  let routeList: (string | undefined)[];
 
   if (typeof routes === 'function') {
+    // returns an array or undefined
     routeList = await routes();
   } else if (Array.isArray(routes)) {
+    // returns an array of strings
     routeList = routes;
   } else {
+    // default it to an empty of array
     routeList = [];
   }
 
-  return routeList.filter(Boolean);
-}
-
-function createXml(elementName: 'urlset' | 'sitemapindex'): XMLBuilder {
-  return create({ version: '1.0', encoding: 'UTF-8' })
-    .ele(elementName, {
-      xmlns: 'https://www.sitemaps.org/schemas/sitemap/0.9',
-    })
-    .com(`This file was automatically generated by Analog.`);
+  return routeList.filter(Boolean) as string[];
 }

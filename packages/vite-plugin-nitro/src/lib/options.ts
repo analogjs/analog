@@ -1,5 +1,17 @@
-import type { PrerenderRoute } from 'nitro/types';
-import type { UserConfig } from 'vite';
+import { PrerenderRoute } from 'nitropack';
+
+export interface I18nPrerenderOptions {
+  /**
+   * The default/source locale for the application.
+   */
+  defaultLocale: string;
+
+  /**
+   * List of supported locale identifiers.
+   * Each route will be prerendered once per locale with a locale prefix.
+   */
+  locales: string[];
+}
 
 export interface Options {
   ssr?: boolean;
@@ -27,6 +39,11 @@ export interface Options {
    * Additional API paths to include
    */
   additionalAPIDirs?: string[];
+  /**
+   * Additional directories to scan for `*.server.ts` server-function modules,
+   * beyond `<sourceRoot>`. Paths are relative to the workspace root.
+   */
+  additionalServerFnDirs?: string[];
   apiPrefix?: string;
 
   /**
@@ -39,12 +56,24 @@ export interface Options {
    * for API routes.
    */
   useAPIMiddleware?: boolean;
+
   /**
-   * Vite-native build passthrough. Rolldown-only options such as
-   * `build.rolldownOptions.output.codeSplitting` are forwarded when present.
+   * i18n configuration for locale-aware prerendering.
+   * When set, routes are expanded with locale prefixes and
+   * prerendered HTML receives the appropriate `lang` attribute.
    */
-  vite?: {
-    build?: UserConfig['build'];
+  i18n?: I18nPrerenderOptions;
+
+  /**
+   * Opt-in experimental features that are not yet stable.
+   */
+  experimental?: {
+    /**
+     * Use the streaming SSR renderer (`ssrStreamRenderer`) so the server entry's
+     * `renderStream` default export streams the response. Requires the server
+     * entry to use `renderStream` from `@analogjs/router/server`.
+     */
+    streaming?: boolean;
   };
 }
 
@@ -67,44 +96,8 @@ export interface PrerenderOptions {
   postRenderingHooks?: ((routes: PrerenderRoute) => Promise<void>)[];
 }
 
-export type SitemapPriority = number | `${number}`;
-
-export interface SitemapRouteDefinition {
-  route: string;
-  lastmod?: string;
-  changefreq?:
-    | 'always'
-    | 'hourly'
-    | 'daily'
-    | 'weekly'
-    | 'monthly'
-    | 'yearly'
-    | 'never';
-  priority?: SitemapPriority;
-}
-
-export interface SitemapEntry extends SitemapRouteDefinition {
-  loc: string;
-}
-
-export type SitemapRouteInput = string | SitemapRouteDefinition | undefined;
-export type SitemapRouteSource =
-  | SitemapRouteInput[]
-  | (() => Promise<SitemapRouteInput[]>);
-export type SitemapExcludeRule =
-  | string
-  | RegExp
-  | ((entry: SitemapEntry) => boolean | Promise<boolean>);
-export type SitemapTransform = (
-  entry: SitemapEntry,
-) => SitemapRouteDefinition | false | Promise<SitemapRouteDefinition | false>;
-
 export interface SitemapConfig {
   host: string;
-  include?: SitemapRouteSource;
-  exclude?: SitemapExcludeRule[];
-  defaults?: PrerenderSitemapConfig;
-  transform?: SitemapTransform;
 }
 
 export interface PrerenderContentDir {
@@ -137,6 +130,15 @@ export interface PrerenderContentDir {
    * @returns the markdown content string to output, or `false` to skip outputting for this file
    */
   outputSourceFile?: (file: PrerenderContentFile) => string | false;
+
+  /**
+   * Recurse into subdirectories of `contentDir` when discovering files.
+   * When enabled, the matching file's directory relative to `contentDir`
+   * is exposed via `PrerenderContentFile.relativePath` so transforms can
+   * disambiguate identically-named files across subdirectories.
+   * @default false
+   */
+  recursive?: boolean;
 }
 
 /**
@@ -145,6 +147,7 @@ export interface PrerenderContentDir {
  * @param extension the file extension
  * @param attributes the frontmatter attributes extracted from the frontmatter section of the file
  * @param content the raw file content including frontmatter
+ * @param relativePath when `recursive` is enabled, the directory of the file relative to `contentDir` (empty string for files at the top level)
  * @returns a string with the route should be returned (e. g. `/blog/<slug>`) or the value `false`, when the route should not be prerendered.
  */
 export interface PrerenderContentFile {
@@ -153,6 +156,7 @@ export interface PrerenderContentFile {
   name: string;
   extension: string;
   content: string;
+  relativePath?: string;
 }
 
 export interface PrerenderSitemapConfig {
@@ -165,7 +169,7 @@ export interface PrerenderSitemapConfig {
     | 'monthly'
     | 'yearly'
     | 'never';
-  priority?: SitemapPriority;
+  priority?: string;
 }
 
 export interface PrerenderRouteConfig {

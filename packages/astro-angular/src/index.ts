@@ -2,7 +2,6 @@ import { fileURLToPath } from 'node:url';
 import viteAngular, { PluginOptions } from '@analogjs/vite-plugin-angular';
 import { enableProdMode } from '@angular/core';
 import type { AstroIntegration, AstroRenderer, ViteUserConfig } from 'astro';
-import * as vite from 'vite';
 
 interface AngularOptions {
   vite?: PluginOptions;
@@ -13,36 +12,46 @@ interface AngularOptions {
    * Enabling this option disables astro's streaming under SSR.
    */
   strictStylePlacement?: boolean;
+  /**
+   * Use Angular's `provideClientHydration` to hydrate components.
+   */
+  useAngularHydration?: boolean;
 }
 
-function getRenderer(): AstroRenderer {
+function getRenderer(ngHydration: boolean | undefined): AstroRenderer {
   return {
     name: '@analogjs/astro-angular',
-    clientEntrypoint: '@analogjs/astro-angular/client.js',
-    serverEntrypoint: '@analogjs/astro-angular/server.js',
+    clientEntrypoint: ngHydration
+      ? '@analogjs/astro-angular/client-ngh.js'
+      : '@analogjs/astro-angular/client.js',
+    serverEntrypoint: ngHydration
+      ? '@analogjs/astro-angular/server-ngh.js'
+      : '@analogjs/astro-angular/server.js',
   };
 }
 
-function getViteConfiguration(pluginOptions?: PluginOptions) {
-  const isRolldown = !!vite.rolldownVersion;
+function getViteConfiguration(options?: AngularOptions): ViteUserConfig {
   return {
-    [isRolldown ? 'oxc' : 'esbuild']: {
-      ...(isRolldown ? { jsx: { development: true } } : { jsxDev: true }),
+    esbuild: {
+      jsxDev: true,
     },
     optimizeDeps: {
       include: [
         '@angular/platform-browser',
         '@angular/core',
-        '@analogjs/astro-angular/client.js',
+        options?.useAngularHydration
+          ? '@analogjs/astro-angular/client-ngh.js'
+          : '@analogjs/astro-angular/client.js',
       ],
       exclude: [
         '@angular/platform-server',
         '@analogjs/astro-angular/server.js',
+        '@analogjs/astro-angular/server-ngh.js',
       ],
     },
 
     plugins: [
-      viteAngular(pluginOptions),
+      viteAngular(options?.vite),
       {
         name: '@analogjs/astro-angular-platform-server',
         transform(code: string, id: string) {
@@ -88,11 +97,9 @@ export default function (options?: AngularOptions): AstroIntegration {
     name: '@analogjs/astro-angular',
     hooks: {
       'astro:config:setup': ({ addRenderer, updateConfig, addMiddleware }) => {
-        addRenderer(getRenderer());
+        addRenderer(getRenderer(options?.useAngularHydration));
         updateConfig({
-          vite: getViteConfiguration(
-            options?.vite,
-          ) as unknown as ViteUserConfig,
+          vite: getViteConfiguration(options),
         });
         if (options?.strictStylePlacement) {
           addMiddleware({

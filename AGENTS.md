@@ -24,6 +24,7 @@ This is the monorepo that contains all the code and infrastructure for AnalogJS.
 
 - **Install dependencies:** `pnpm i`
 - **Build all projects:** `pnpm build` (uses Nx)
+- **Build** `nx build <project>`
 - **Serve main app:** `pnpm dev` or `pnpm start` (runs `nx serve`)
 - **Test all projects:** `pnpm test` (runs Vitest via Nx)
 - **Format workspace:** `nx format`
@@ -65,6 +66,13 @@ This is the monorepo that contains all the code and infrastructure for AnalogJS.
 | `packages/create-analog`             | `create-analog`                 | `create-analog`       | Scaffolding CLI and starter templates.                                       | Owns project creation and templates only; should not own reusable runtime/framework logic.                                                   |
 | `packages/storybook-angular`         | `@analogjs/storybook-angular`   | `storybook-angular`   | Storybook integration for Angular + Vite.                                    | Owns Storybook builder/preset/testing hooks; should not become a general app build layer.                                                    |
 | `packages/astro-angular`             | `@analogjs/astro-angular`       | `astro-angular`       | Astro integration for rendering Angular components inside Astro.             | Owns Astro-specific interop; should stay separate from core Analog platform behavior.                                                        |
+
+## Agent Skills
+
+Reusable agent workflows live in `.agents/skills/`:
+
+- [`fix-issue`](.agents/skills/fix-issue/SKILL.md) - end-to-end flow for resolving a GitHub issue: fetch and understand the issue, create a feature branch off `beta`, implement and verify the fix, then hand off to `open-pr`.
+- [`open-pr`](.agents/skills/open-pr/SKILL.md) - commit the current work, push the feature branch, and open a GitHub PR against `beta` filled out from the PR template.
 
 ## Contribution Policy
 
@@ -110,6 +118,7 @@ Projects with caching explicitly disabled (`"cache": false` on their build targe
 - Always scan existing codebase for examples and patterns for implementation.
 - When writing code, analyze all touched code paths up front, including Analog experimental Vite options, their disabled branches, and compatibility fallbacks. Do not treat experimental features as exempt from behavioral review, regression analysis, or targeted tests.
 - Prefer using existing Angular APIs, with wrappers where needed.
+- Strongly prefer AST parsing instead of regex for complex file manipulation and traversal.
 - Always use modern Angular syntax including dependency injection with inject, control flow, signal APIs, and standalone components.
 - Cross compatibility with Nx is strongly encouraged. Prefer schematics and builders for Analog first-party solutions.
 - Avoid custom code that replicates Angular framework functionality.

@@ -2,34 +2,35 @@
   "$schema": "./node_modules/nx/schemas/nx-schema.json",
   "workspaceLayout": { "libsDir": "packages" },
   "cli": { "packageManager": "pnpm" },
-  "parallel": 8,
   "targetDefaults": {
     "build": {
       "dependsOn": ["^build"],
-      "inputs": ["production", "^production"],
-      "cache": true
+      "inputs": ["production", "^production"]
     },
-    "test": {
-      "cache": true
-    },
-    "e2e": {
-      "cache": true
-    },
+    "test": { "dependsOn": ["^build"], "cache": true },
+    "e2e": { "dependsOn": ["^build"], "cache": true },
     "serve": { "dependsOn": ["^build"] },
+    "build-package": { "cache": false },
+    "@nx/js:tsc": { "cache": false },
     "@nx/eslint:lint": {
-      "inputs": ["default", "{workspaceRoot}/eslint.config.mjs"],
-      "options": { "quiet": true },
+      "inputs": [
+        "default",
+        "^default",
+        "{workspaceRoot}/eslint.config.mjs",
+        "{workspaceRoot}/tools/eslint-rules/**/*"
+      ],
       "cache": true
     },
     "@angular-devkit/build-angular:application": {
       "cache": true,
+      "dependsOn": ["^build"],
       "inputs": ["production", "^production"]
     },
     "@nx/vitest:test": { "cache": true, "inputs": ["default", "^production"] }
   },
   "generators": {
     "@nx/angular:application": {
-      "e2eTestRunner": "playwright",
+      "e2eTestRunner": "cypress",
       "linter": "eslint",
       "style": "css",
       "unitTestRunner": "vitest"
@@ -43,7 +44,7 @@
   "defaultProject": "analog-app",
   "namedInputs": {
     "default": ["{projectRoot}/**/*", "sharedGlobals", "projectSpecificFiles"],
-    "sharedGlobals": ["{workspaceRoot}/pnpm-lock.yaml"],
+    "sharedGlobals": [],
     "production": [
       "default",
       "!{projectRoot}/src/test-setup.[jt]s",
@@ -64,5 +65,6 @@
       "options": { "targetName": "eslint:lint" }
     }
   ],
-  "analytics": false
+  "analytics": false,
+  "nxCloudId": "6a440f229f68ea99f27e4235"
 }

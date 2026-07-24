@@ -55,11 +55,6 @@ const sidebars = {
               id: 'features/routing/middleware',
               label: 'Middleware',
             },
-            {
-              type: 'doc',
-              id: 'features/routing/typed-routes',
-              label: 'Typed Routes (Experimental)',
-            },
           ],
         },
         {
@@ -101,8 +96,8 @@ const sidebars = {
             },
             {
               type: 'doc',
-              id: 'features/data-fetching/validation',
-              label: 'Schema Validation',
+              id: 'features/data-fetching/server-functions',
+              label: 'Server Functions',
             },
           ],
         },
@@ -127,6 +122,24 @@ const sidebars = {
               id: 'features/server/server-side-rendering',
               label: 'Overview',
               key: 'server-side-rendering-overview',
+            },
+            {
+              type: 'doc',
+              id: 'features/server/streaming-ssr',
+              label: 'Streaming SSR',
+              key: 'streaming-ssr',
+            },
+          ],
+        },
+        {
+          type: 'category',
+          label: 'Internationalization (i18n)',
+          items: [
+            {
+              type: 'doc',
+              id: 'features/i18n/overview',
+              label: 'Overview',
+              key: 'i18n-overview',
             },
           ],
         },
@@ -211,6 +224,11 @@ const sidebars = {
         },
         {
           type: 'doc',
+          id: 'guides/angular-compilation',
+          label: 'Angular Compilation',
+        },
+        {
+          type: 'doc',
           id: 'guides/compatibility',
           label: 'Version Compatibilty',
         },
@@ -254,6 +272,18 @@ const sidebars = {
           type: 'doc',
           id: 'integrations/storybook/index',
           label: 'Storybook',
+        },
+      ],
+    },
+    {
+      type: 'category',
+      label: 'AI',
+      items: [
+        {
+          type: 'doc',
+          id: 'integrations/ai/index',
+          label: 'Overview',
+          key: 'ai-overview',
         },
       ],
     },

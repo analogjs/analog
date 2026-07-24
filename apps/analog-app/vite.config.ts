@@ -1,11 +1,13 @@
 /// <reference types="vitest" />
 
 import analog from '@analogjs/platform';
-import { nxViteTsPaths } from '@nx/vite/plugins/nx-tsconfig-paths.plugin';
+import { visualizer } from 'rollup-plugin-visualizer';
 import { defineConfig, PluginOption } from 'vite';
+import { nxViteTsPaths } from '@nx/vite/plugins/nx-tsconfig-paths.plugin';
+import inspect from 'vite-plugin-inspect';
 
 // Only run in Netlify CI
-let base = process.env['URL'] || 'http://localhost:43000';
+let base = process.env['URL'] || 'http://localhost:3000';
 if (process.env['NETLIFY'] === 'true') {
   if (process.env['CONTEXT'] === 'deploy-preview') {
     base = `${process.env['DEPLOY_PRIME_URL']}/`;
@@ -13,7 +15,7 @@ if (process.env['NETLIFY'] === 'true') {
 }
 
 // https://vitejs.dev/config/
-export default defineConfig(async ({ mode }) => {
+export default defineConfig(({ mode }) => {
   const fileReplacements =
     mode === 'production'
       ? [
@@ -40,7 +42,6 @@ export default defineConfig(async ({ mode }) => {
     publicDir: 'src/public',
     build: {
       outDir: '../../dist/apps/analog-app/client',
-      emptyOutDir: true,
       reportCompressedSize: true,
       target: ['es2020'],
     },
@@ -50,7 +51,6 @@ export default defineConfig(async ({ mode }) => {
     plugins: [
       analog({
         apiPrefix: 'api',
-        include: ['/libs/my-package/src/**/*.ts'],
         additionalPagesDirs: ['/libs/shared/feature'],
         additionalAPIDirs: ['/libs/shared/feature/src/api'],
         fileReplacements,
@@ -72,17 +72,14 @@ export default defineConfig(async ({ mode }) => {
         },
         vite: {
           inlineStylesExtension: 'scss',
+          fastCompile: true,
+          experimental: {
+            useAngularCompilationAPI: false,
+          },
         },
         liveReload: true,
-        experimental: {
-          useAngularCompilationAPI: true,
-          typedRouter: true,
-        },
         nitro: {
           routeRules: {
-            '/client': {
-              ssr: false,
-            },
             '/cart/**': {
               ssr: false,
             },
@@ -93,11 +90,12 @@ export default defineConfig(async ({ mode }) => {
         },
       }),
       nxViteTsPaths(),
-      {
-        ...((
-          await import('rollup-plugin-visualizer')
-        ).visualizer() as PluginOption),
-      },
+      visualizer() as PluginOption,
+      // !isSsrBuild &&
+      //   inspect({
+      //     build: true,
+      //     outputDir: '../../.vite-inspect/analog-app',
+      //   }),
     ],
     test: {
       reporters: ['default'],

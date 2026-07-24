@@ -13,6 +13,7 @@ import {
   CompilerPluginOptions,
   JavaScriptTransformer,
 } from './utils/devkit.js';
+import type { TransformCacheStore } from './utils/transform-cache.js';
 
 type EsbuildOptions = NonNullable<DepOptimizationConfig['esbuildOptions']>;
 type EsbuildPlugin = NonNullable<EsbuildOptions['plugins']>[number];
@@ -21,10 +22,12 @@ export function createCompilerPlugin(
   pluginOptions: CompilerPluginOptions,
   isTest: boolean,
   closeTransformer: boolean,
+  cache?: TransformCacheStore,
 ): EsbuildPlugin {
   const javascriptTransformer = new JavaScriptTransformer(
     { ...pluginOptions, jit: true },
     1,
+    cache,
   );
 
   return {
@@ -50,15 +53,22 @@ export function createCompilerPlugin(
 
 export function createRolldownCompilerPlugin(
   pluginOptions: CompilerPluginOptions,
+  isTest: boolean,
   closeTransformer: boolean,
+  cache?: TransformCacheStore,
 ): Rolldown.Plugin {
   const javascriptTransformer = new JavaScriptTransformer(
     { ...pluginOptions, jit: true },
     1,
+    cache,
   );
-  return {
+
+  const plugin: Rolldown.Plugin = {
     name: 'analogjs-rolldown-deps-optimizer-plugin',
-    load: {
+  };
+
+  if (!isTest) {
+    plugin.load = {
       filter: {
         id: /\.[cm]?js$/,
       },
@@ -70,13 +80,12 @@ export function createRolldownCompilerPlugin(
           loader: 'js',
         } as any;
       },
-    },
-    // Close the JavaScriptTransformer worker pool when Rolldown finishes to
-    // prevent leaked handles. Skipped for Astro, which owns the lifecycle.
-    buildEnd() {
-      if (closeTransformer) {
-        javascriptTransformer.close();
-      }
-    },
-  };
+    };
+  }
+
+  if (closeTransformer) {
+    plugin.buildEnd = () => javascriptTransformer.close();
+  }
+
+  return plugin;
 }

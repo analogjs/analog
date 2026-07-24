@@ -5,10 +5,16 @@
   "sourceRoot": "apps/analog-app/src",
   "prefix": "analogjs",
   "tags": [],
+  "implicitDependencies": [
+    "vitest-angular",
+    "storybook-angular",
+    "platform",
+    "router",
+    "content"
+  ],
   "targets": {
     "build": {
       "executor": "@nx/vite:build",
-      "dependsOn": ["platform:build", "router:build"],
       "outputs": [
         "{options.outputPath}",
         "{workspaceRoot}/dist/apps/analog-app/.nitro",
@@ -32,12 +38,10 @@
     },
     "serve": {
       "executor": "@nx/vite:dev-server",
-      "dependsOn": ["platform:build", "router:build"],
       "defaultConfiguration": "development",
       "options": {
         "buildTarget": "analog-app:build",
-        "buildLibsFromSource": true,
-        "port": 43000
+        "port": 3000
       },
       "configurations": {
         "development": {
@@ -52,9 +56,8 @@
     "serve-nitro": {
       "executor": "nx:run-commands",
       "options": {
-        "cwd": "dist/apps/analog-app/analog",
-        "command": "node --unhandled-rejections=throw ./server/index.mjs",
-        "env": { "PORT": "43000" }
+        "cwd": "",
+        "command": "PORT=3000 node dist/apps/analog-app/analog/server/index.mjs"
       },
       "dependsOn": ["build"]
     },
@@ -69,8 +72,8 @@
     },
     "test": {
       "executor": "@nx/vitest:test",
-      "dependsOn": ["platform:build", "router:build"],
-      "outputs": ["{projectRoot}/coverage"]
+      "outputs": ["{projectRoot}/coverage"],
+      "dependsOn": ["^build"]
     },
     "storybook": {
       "executor": "@analogjs/storybook-angular:start-storybook",
@@ -79,7 +82,7 @@
         "configDir": "apps/analog-app/.storybook",
         "compodoc": false,
         "compodocArgs": ["-e", "json", "-d", "."],
-        "port": 43050,
+        "port": 6006,
         "styles": ["apps/analog-app/src/styles.css"],
         "stylePreprocessorOptions": {
           "loadPaths": []

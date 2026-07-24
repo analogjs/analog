@@ -1,15 +1,12 @@
-import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { core as PresetCore } from '@storybook/angular/preset';
+import * as angularPreset from '@storybook/angular/preset';
 import { fileURLToPath } from 'node:url';
 import * as vite from 'vite';
-import type { Plugin, UserConfig } from 'vite';
-import angular from '@analogjs/vite-plugin-angular';
 
 export const previewAnnotations = async (
   entries: string[] = [],
   options: any,
-): Promise<string[]> => {
+) => {
   const config = fileURLToPath(
     import.meta.resolve('@storybook/angular/client/config'),
   );
@@ -33,8 +30,11 @@ export const previewAnnotations = async (
   return annotations;
 };
 
-export const core = async (config: any, options: any): Promise<any> => {
-  const presetCore = await PresetCore(config, options);
+export const core = async (config: any, options: any) => {
+  const presetCore =
+    typeof angularPreset.core === 'function'
+      ? await angularPreset.core(config, options)
+      : { ...config, ...angularPreset.core };
   return {
     ...presetCore,
     builder: {
@@ -67,19 +67,24 @@ async function resolveExperimentalZoneless(
   }
 }
 
-export const viteFinal = async (config: any, options: any): Promise<any> => {
+export const viteFinal = async (config: vite.InlineConfig, options: any) => {
   // Remove any loaded analogjs plugins from a vite.config.(m)ts file
   config.plugins = (config.plugins ?? [])
     .flat()
-    .filter((plugin: any) => !plugin.name.includes('analogjs'));
+    .filter(
+      (plugin) => !(plugin as vite.Plugin)?.name?.includes('analogjs'),
+    ) as vite.InlineConfig['plugins'];
 
-  // @ts-expect-error - untyped storybook presets API
+  // Merge custom configuration into the default config
+  const { mergeConfig, normalizePath } = await import('vite');
+  const { default: angular } = await import('@analogjs/vite-plugin-angular');
+  // @ts-ignore
   const framework = await options.presets.apply('framework');
   const experimentalZoneless = await resolveExperimentalZoneless(
     framework.options,
     options?.angularBuilderOptions,
   );
-  return vite.mergeConfig(config, {
+  return mergeConfig(config, {
     // Add dependencies to pre-optimization
     optimizeDeps: {
       include: [
@@ -91,11 +96,6 @@ export const viteFinal = async (config: any, options: any): Promise<any> => {
         'tslib',
         ...(experimentalZoneless ? [] : ['zone.js']),
       ],
-    },
-    resolve: {
-      alias: {
-        '@storybook/globalThis': '@storybook/global',
-      },
     },
     plugins: [
       angular({
@@ -116,10 +116,7 @@ export const viteFinal = async (config: any, options: any): Promise<any> => {
             ? framework.options?.inlineStylesExtension
             : 'css',
       }),
-      angularOptionsPlugin(options, {
-        normalizePath: vite.normalizePath,
-        experimentalZoneless,
-      }),
+      angularOptionsPlugin(options, { normalizePath, experimentalZoneless }),
       storybookTransformConfigPlugin(),
     ],
     define: {
@@ -135,12 +132,15 @@ function angularOptionsPlugin(
   {
     normalizePath,
     experimentalZoneless,
-  }: { normalizePath: (path: string) => string; experimentalZoneless: boolean },
-): Plugin {
-  let resolvedConfig: UserConfig | undefined;
+  }: {
+    normalizePath: typeof vite.normalizePath;
+    experimentalZoneless: boolean;
+  },
+): vite.Plugin {
+  let resolvedConfig: vite.UserConfig | undefined;
   return {
     name: 'analogjs-storybook-options-plugin',
-    config(userConfig: UserConfig) {
+    config(userConfig: vite.UserConfig) {
       resolvedConfig = userConfig;
       const loadPaths =
         options?.angularBuilderOptions?.stylePreprocessorOptions?.loadPaths;
@@ -176,8 +176,6 @@ function angularOptionsPlugin(
       ) {
         const imports = [];
         const styles = options?.angularBuilderOptions?.styles;
-        const workspaceRoot =
-          options?.angularBuilderContext?.workspaceRoot ?? process.cwd();
 
         if (Array.isArray(styles)) {
           styles.forEach((style) => {
@@ -197,23 +195,12 @@ function angularOptionsPlugin(
           code: `
             ${imports
               .map((extraImport) => {
-                const resolvedProjectImport = resolve(projectRoot, extraImport);
-                const resolvedWorkspaceImport = resolve(
-                  workspaceRoot,
-                  extraImport,
-                );
-
                 if (
                   extraImport.startsWith('.') ||
-                  extraImport.startsWith('src') ||
-                  existsSync(resolvedProjectImport)
+                  extraImport.startsWith('src')
                 ) {
                   // relative to root
-                  return `import '${resolvedProjectImport}';`;
-                }
-
-                if (existsSync(resolvedWorkspaceImport)) {
-                  return `import '${resolvedWorkspaceImport}';`;
+                  return `import '${resolve(projectRoot, extraImport)}';`;
                 }
 
                 // absolute import
@@ -230,7 +217,7 @@ function angularOptionsPlugin(
   };
 }
 
-function storybookTransformConfigPlugin(): Plugin {
+function storybookTransformConfigPlugin() {
   const configKey = vite.rolldownVersion ? 'oxc' : 'esbuild';
 
   return {
@@ -249,3 +236,4 @@ function storybookTransformConfigPlugin(): Plugin {
 }
 
 export { addons } from '@storybook/angular/preset';
+//# sourceMappingURL=preset.js.map

@@ -6,10 +6,11 @@ import {
   Tree,
 } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
-import { describe, expect, it } from 'vitest';
+import { lt } from 'semver';
 
 import generator from './generator';
 import { AnalogNxApplicationGeneratorOptions } from './schema';
+import { checkAndCleanWithSemver } from '@nx/devkit/internal';
 
 describe('nx-plugin generator', () => {
   const setup = async (
@@ -64,7 +65,7 @@ describe('nx-plugin generator', () => {
   ) => {
     expect(config.projectType).toBe('application');
     expect(config.root).toBe(standalone ? name : 'apps/' + name);
-    expect(config.targets?.build?.outputs).toBeDefined();
+    expect(config.targets.build.outputs).toBeDefined();
   };
 
   const verifyHomePageExists = (
@@ -97,17 +98,34 @@ describe('nx-plugin generator', () => {
     dependencies: Record<string, string>,
   ) => {
     expect(dependencies['tailwindcss']).toBeDefined();
-    expect(dependencies['@tailwindcss/vite']).toBeDefined();
-    const viteConfig = tree.read('apps/tailwind-app/vite.config.ts', 'utf-8');
-    const styles = tree.read('apps/tailwind-app/src/styles.css', 'utf-8');
 
-    expect(styles?.includes(`@import 'tailwindcss';`)).toBeTruthy();
-    expect(viteConfig).toContain(
-      `import tailwindcss from '@tailwindcss/vite';`,
+    const version = checkAndCleanWithSemver(
+      'tailwindcss',
+      dependencies['tailwindcss'],
     );
-    expect(viteConfig).toMatch(
-      /plugins:\s*\[[\s\S]*tailwindcss\(\),[\s\S]*analog\(/,
-    );
+
+    if (lt(version, '4.0.0')) {
+      const hasTailwindConfigFile = tree.exists(
+        'apps/tailwind-app/tailwind.config.ts',
+      );
+      const hasPostCSSConfigFile = tree.exists(
+        'apps/tailwind-app/postcss.config.cjs',
+      );
+      expect(hasTailwindConfigFile).toBeTruthy();
+      expect(hasPostCSSConfigFile).toBeTruthy();
+    } else {
+      expect(dependencies['@tailwindcss/postcss']).toBeDefined();
+
+      const hasPostCSSConfigFile = tree.exists(
+        'apps/tailwind-app/.postcssrc.json',
+      );
+      const hasCorrectCssImplementation = tree
+        .read('apps/tailwind-app/src/styles.css')
+        .includes(`@import 'tailwindcss';`);
+
+      expect(hasCorrectCssImplementation).toBeTruthy();
+      expect(hasPostCSSConfigFile).toBeTruthy();
+    }
   };
 
   const verifyTagsArePopulated = (
@@ -119,7 +137,6 @@ describe('nx-plugin generator', () => {
   };
 
   describe('Nx, Angular', () => {
-    // oxlint-disable-next-line vitest/expect-expect
     it('creates a default analogjs app in the source directory', async () => {
       const analogAppName = 'analog';
       const { config, tree } = await setup({ analogAppName });
@@ -132,9 +149,8 @@ describe('nx-plugin generator', () => {
       verifyHomePageExists(tree, analogAppName);
 
       // verifyEslint(tree, config, devDependencies);
-    }, 30_000);
+    });
 
-    // oxlint-disable-next-line vitest/expect-expect
     it('creates a default standalone analogjs app in the source directory', async () => {
       const analogAppName = 'analog';
       const { config, tree } = await setup({ analogAppName }, '18.0.0', true);
@@ -149,7 +165,6 @@ describe('nx-plugin generator', () => {
       // verifyEslint(tree, config, devDependencies);
     });
 
-    // oxlint-disable-next-line vitest/expect-expect
     it('creates an analogjs app in the source directory with tailwind set up', async () => {
       const analogAppName = 'tailwind-app';
       const { config, tree } = await setup({
@@ -167,7 +182,6 @@ describe('nx-plugin generator', () => {
       verifyTailwindIsSetUp(tree, dependencies);
     });
 
-    // oxlint-disable-next-line vitest/expect-expect
     it('creates an analogjs app in the source directory with tags populated', async () => {
       const analogAppName = 'tags-app';
       const { config, tree } = await setup({

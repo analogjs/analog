@@ -3,29 +3,17 @@
   "compilerOptions": {
     "outDir": "../../dist/out-tsc",
     "declaration": true,
-    "isolatedDeclarations": true,
     "declarationMap": true,
     "inlineSources": true,
     "types": ["node", "vite/client"],
     "target": "ES2022",
     "useDefineForClassFields": false,
     "moduleResolution": "bundler",
-    "rootDir": ".",
     "paths": {
-      "@analogjs/router": ["./src/index.ts"],
-      "@analogjs/router/*": ["./*"],
-      "@analogjs/router/tokens": ["./tokens/src/index.ts"],
-      "@analogjs/router/server": ["./server/src/index.ts"],
-      "@analogjs/router/server/actions": ["./server/actions/src/index.ts"]
+      "@analogjs/content": ["./node_modules/@analogjs/content"],
+      "@analogjs/router/tokens": ["../../packages/router/tokens/src/index.ts"]
     }
   },
-  "exclude": [
-    "**/*.spec.ts",
-    "**/*.test.ts",
-    "**/test-setup.ts",
-    "oxlint.config.ts",
-    "vite.config.lib.ts",
-    "vite.config.ts"
-  ],
+  "exclude": ["vite.config.ts", "**/*.test.ts", "**/*.spec.ts"],
   "include": ["**/*.ts"]
 }

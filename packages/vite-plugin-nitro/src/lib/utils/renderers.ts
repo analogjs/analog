@@ -1,141 +1,121 @@
-/**
- * Code snippet emitted into virtual modules to create a request-scoped
- * fetch using ofetch's `createFetch` + h3's `fetchWithEvent`.
- *
- * Shared between the SSR renderer and page-endpoint virtual modules so
- * the fetch-wiring logic stays in sync.
- *
- * The emitted variable is named `serverFetch` — callers should reference it
- * by that name.
- */
-export const SERVER_FETCH_FACTORY_SNIPPET = `
-  const serverFetch = createFetch({
-    fetch: (resource, init) => {
-      const url = resource instanceof Request ? resource.url : resource.toString();
-      return fetchWithEvent(event, url, init);
-    }
-  });`;
-
-/**
- * SSR renderer virtual module content.
- *
- * This code runs inside Nitro's server runtime (Node.js context) where
- * event.node is always populated. In h3 v2, event.node is typed as optional,
- * so we use h3's first-class event properties (event.path, event.method) where
- * possible and apply optional chaining when accessing the Node.js context for
- * the Angular renderer which requires raw req/res objects.
- *
- * h3 v2 idiomatic APIs used:
- * - defineHandler (replaces defineEventHandler / eventHandler)
- * - event.path (replaces event.node.req.url)
- * - getResponseHeader compat shim (still available in h3 v2)
- */
-export function ssrRenderer() {
-  return `
-import { createFetch } from 'ofetch';
-import { defineHandler, fetchWithEvent } from 'nitro/h3';
+export const ssrRenderer = `
+import { eventHandler, getResponseHeader } from 'h3';
 // @ts-ignore
 import renderer from '#analog/ssr';
+// @ts-ignore
 import template from '#analog/index';
 
-const normalizeHtmlRequestUrl = (url) =>
-  url.replace(/\\/index\\.html(?=$|[?#])/, '/');
-
-export default defineHandler(async (event) => {
-  event.res.headers.set('content-type', 'text/html; charset=utf-8');
-  const noSSR = event.res.headers.get('x-analog-no-ssr');
-  const requestPath = normalizeHtmlRequestUrl(event.path);
+export default eventHandler(async (event) => {
+  const noSSR = getResponseHeader(event, 'x-analog-no-ssr');
 
   if (noSSR === 'true') {
     return template;
   }
 
-  // event.path is the canonical h3 v2 way to access the request URL.
-  // event.node?.req and event.node?.res are needed by the Angular SSR renderer
-  // which operates on raw Node.js request/response objects.
-  // During prerendering (Nitro v3 fetch-based pipeline), event.node is undefined.
-  // The Angular renderer requires a req object with at least { headers, url },
-  // so we provide a minimal stub to avoid runtime errors in prerender context.
-  const req = event.node?.req
-    ? {
-        ...event.node.req,
-        url: requestPath,
-        originalUrl: requestPath,
-      }
-    : {
-    headers: { host: 'localhost' },
-    url: requestPath,
-    originalUrl: requestPath,
-    connection: {},
-  };
-  const res = event.node?.res;
-${SERVER_FETCH_FACTORY_SNIPPET}
-
-  const html = await renderer(requestPath, template, { req, res, fetch: serverFetch });
+  const html = await renderer(event.node.req.url, template, {
+    req: event.node.req,
+    res: event.node.res,
+  });
 
   return html;
 });`;
-}
 
-/**
- * Client-only renderer virtual module content.
- *
- * Used when SSR is disabled — simply serves the static index.html template
- * for every route, letting the client-side Angular router handle navigation.
- */
-export function clientRenderer() {
-  return `
-import { defineHandler } from 'nitro/h3';
+export const ssrStreamRenderer = `
+import { eventHandler, getResponseHeader, setResponseHeader } from 'h3';
+// @ts-ignore
+import renderer from '#analog/ssr';
+// @ts-ignore
 import template from '#analog/index';
 
-export default defineHandler(async (event) => {
-  event.res.headers.set('content-type', 'text/html; charset=utf-8');
+export default eventHandler(async (event) => {
+  const noSSR = getResponseHeader(event, 'x-analog-no-ssr');
+
+  if (noSSR === 'true') {
+    return template;
+  }
+
+  // renderer (main.server.ts default export via renderStream) returns a
+  // ReadableStream that flushes the head first, then each @defer block as it
+  // resolves. Returning the stream from the handler streams it to the client.
+  const stream = await renderer(event.node.req.url, template, {
+    req: event.node.req,
+    res: event.node.res,
+  });
+
+  setResponseHeader(event, 'content-type', 'text/html;charset=utf-8');
+
+  // A \`streaming: false\` route rule sets this header; renderStream then emits
+  // the buffered render() output as a single chunk. Collect it into a string so
+  // the response is a normal buffered document (content-length), not chunked.
+  const noStreaming = getResponseHeader(event, 'x-analog-no-streaming');
+  if (noStreaming === 'true') {
+    const reader = stream.getReader();
+    const decoder = new TextDecoder();
+    let html = '';
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      html += decoder.decode(value, { stream: true });
+    }
+    html += decoder.decode();
+    return html;
+  }
+
+  // Let the runtime frame the response (h3 sets chunked TE for the Node preset;
+  // HTTP/2 and edge runtimes forbid an explicit Transfer-Encoding header).
+  return stream;
+});`;
+
+export const clientRenderer = `
+import { eventHandler } from 'h3';
+
+// @ts-ignore
+import template from '#analog/index';
+
+export default eventHandler(async () => {
   return template;
 });
 `;
-}
 
-/**
- * API middleware virtual module content.
- *
- * Intercepts requests matching the configured API prefix and either:
- * - Uses event-bound internal forwarding for GET requests (except .xml routes)
- * - Uses request proxying for all other methods to forward the full request
- *
- * h3 v2 idiomatic APIs used:
- * - defineHandler (replaces defineEventHandler / eventHandler)
- * - event.path (replaces event.node.req.url)
- * - event.method (replaces event.node.req.method)
- * - proxyRequest is retained internally because it preserves Nitro route
- *   matching for event-bound server requests during SSR/prerender
- * - Object.fromEntries(event.req.headers.entries()) replaces direct event.node.req.headers access
- *
- * `fetchWithEvent` keeps the active event context while forwarding to a
- * rewritten path, which avoids falling through to the HTML renderer when
- * SSR code makes relative API requests.
- */
 export const apiMiddleware = `
-import { defineHandler, fetchWithEvent, proxyRequest } from 'nitro/h3';
-import { useRuntimeConfig } from 'nitro/runtime-config';
+import { createError, eventHandler, proxyRequest } from 'h3';
+import { useRuntimeConfig } from '#imports';
 
-export default defineHandler(async (event) => {
+export default eventHandler(async (event) => {
   const prefix = useRuntimeConfig().prefix;
   const apiPrefix = \`\${prefix}/\${useRuntimeConfig().apiPrefix}\`;
 
-  if (event.path?.startsWith(apiPrefix)) {
-    const reqUrl = event.path?.replace(apiPrefix, '');
+  const url = event.node.req.url || '';
 
-    if (
-      event.method === 'GET' &&
-      // in the case of XML routes, we want to proxy the request so that nitro gets the correct headers
-      // and can render the XML correctly as a static asset
-      !event.path?.endsWith('.xml')
-    ) {
-      return fetchWithEvent(event, reqUrl, {
-        headers: Object.fromEntries(event.req.headers.entries()),
-      });
+  // only match the prefix on a path boundary, otherwise a URL such as
+  // '/apihttp://internal-host' would pass startsWith() and be forwarded verbatim
+  if (
+    url === apiPrefix ||
+    url.startsWith(\`\${apiPrefix}/\`) ||
+    url.startsWith(\`\${apiPrefix}?\`)
+  ) {
+    let reqUrl = url.slice(apiPrefix.length);
+    if (reqUrl === '' || reqUrl.startsWith('?')) {
+      reqUrl = \`/\${reqUrl}\`;
     }
 
-    return proxyRequest(event, reqUrl);
+    // reject absolute and protocol-relative targets to prevent SSRF
+    if (!reqUrl.startsWith('/') || reqUrl.startsWith('//')) {
+      throw createError({ statusCode: 400, statusMessage: 'Invalid API route' });
+    }
+
+    if (
+      event.node.req.method === 'GET' &&
+      // in the case of XML routes, we want to proxy the request so that nitro gets the correct headers
+      // and can render the XML correctly as a static asset
+      !event.node.req.url?.endsWith('.xml')
+    ) {
+      return $fetch(reqUrl, { headers: event.node.req.headers });
+    }
+
+    return proxyRequest(event, reqUrl, {
+      // @ts-ignore
+      fetch: $fetch.native,
+    });
   }
 });`;

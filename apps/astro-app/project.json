@@ -4,16 +4,18 @@
   "projectType": "application",
   "sourceRoot": "apps/astro-app/src",
   "tags": [],
+  "implicitDependencies": ["astro-angular"],
   "targets": {
     "serve": {
-      "command": "astro dev --root apps/astro-app --port 43030"
+      "command": "astro dev --root apps/astro-app",
+      "continuous": true
     },
     "build": {
-      "command": "astro build --root apps/astro-app",
-      "dependsOn": ["astro-angular:build"]
+      "command": "astro build --root apps/astro-app"
     },
     "preview": {
-      "command": "astro preview --root apps/astro-app --port 43030"
+      "command": "astro preview --root apps/astro-app",
+      "continuous": true
     }
   }
 }

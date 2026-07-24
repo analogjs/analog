@@ -1,6 +1,6 @@
 {
   "name": "@analogjs/content",
-  "version": "3.0.0-alpha.19",
+  "version": "2.7.0-beta.2",
   "description": "Content Rendering for Analog",
   "type": "module",
   "author": "Brandon Roberts <robertsbt@gmail.com>",
@@ -23,29 +23,24 @@
     "url": "https://github.com/sponsors/brandonroberts"
   },
   "peerDependencies": {
-    "@angular/common": "^15.0.0 || ^16.0.0 || ^17.0.0 || ^18.0.0 || ^19.0.0 || ^20.0.0 || ^21.0.0",
-    "@angular/core": "^15.0.0 || ^16.0.0 || ^17.0.0 || ^18.0.0 || ^19.0.0 || ^20.0.0 || ^21.0.0",
-    "@angular/platform-browser": "^15.0.0 || ^16.0.0 || ^17.0.0 || ^18.0.0 || ^19.0.0 || ^20.0.0 || ^21.0.0",
-    "@angular/router": "^15.0.0 || ^16.0.0 || ^17.0.0 || ^18.0.0 || ^19.0.0 || ^20.0.0 || ^21.0.0",
-    "@nx/devkit": "^16.0.0 || ^17.0.0 || ^18.0.0 || ^19.0.0 || ^20.0.0 || ^21.0.0 || ^22.0.0 || ^22",
+    "@angular/common": "^17.0.0 || ^18.0.0 || ^19.0.0 || ^20.0.0 || ^21.0.0 || ^22.0.0",
+    "@angular/core": "^17.0.0 || ^18.0.0 || ^19.0.0 || ^20.0.0 || ^21.0.0 || ^22.0.0",
+    "@angular/platform-browser": "^17.0.0 || ^18.0.0 || ^19.0.0 || ^20.0.0 || ^21.0.0 || ^22.0.0",
+    "@angular/router": "^17.0.0 || ^18.0.0 || ^19.0.0 || ^20.0.0 || ^21.0.0 || ^22.0.0",
+    "@nx/devkit": "^16.0.0 || ^17.0.0 || ^18.0.0 || ^19.0.0 || ^20.0.0 || ^21.0.0 || ^22.0.0 || ^23.0.0 || ^23",
     "front-matter": "^4.0.2",
-    "marked": "^17.0.5",
+    "marked": "^15.0.7",
     "marked-gfm-heading-id": "^4.1.1",
     "marked-highlight": "^2.2.1",
     "marked-mangle": "^1.1.10",
     "rxjs": "^6.5.0 || ^7.5.0",
-    "@standard-schema/spec": "^1.0.0",
     "prismjs": "^1.29.0",
     "satori": "^0.10.14",
     "satori-html": "^0.3.2",
-    "sharp": "^0.33.5",
-    "md4x": ">=0.0.20"
+    "sharp": "^0.33.5"
   },
   "peerDependenciesMeta": {
     "@nx/devkit": {
-      "optional": true
-    },
-    "md4x": {
       "optional": true
     },
     "satori": {
@@ -54,51 +49,12 @@
     "satori-html": {
       "optional": true
     },
-    "@standard-schema/spec": {
-      "optional": true
-    },
     "sharp": {
       "optional": true
     }
   },
-  "exports": {
-    ".": {
-      "import": "./dist/fesm2022/analogjs-content.mjs",
-      "default": "./dist/fesm2022/analogjs-content.mjs"
-    },
-    "./og": {
-      "import": "./dist/fesm2022/analogjs-content-og.mjs",
-      "default": "./dist/fesm2022/analogjs-content-og.mjs"
-    },
-    "./prism-highlighter": {
-      "import": "./dist/fesm2022/analogjs-content-prism-highlighter.mjs",
-      "default": "./dist/fesm2022/analogjs-content-prism-highlighter.mjs"
-    },
-    "./shiki-highlighter": {
-      "import": "./dist/fesm2022/analogjs-content-shiki-highlighter.mjs",
-      "default": "./dist/fesm2022/analogjs-content-shiki-highlighter.mjs"
-    },
-    "./mdc": {
-      "import": "./dist/fesm2022/analogjs-content-mdc.mjs",
-      "default": "./dist/fesm2022/analogjs-content-mdc.mjs"
-    },
-    "./md4x": {
-      "import": "./dist/fesm2022/analogjs-content-md4x.mjs",
-      "default": "./dist/fesm2022/analogjs-content-md4x.mjs"
-    },
-    "./resources": {
-      "import": "./dist/fesm2022/analogjs-content-resources.mjs",
-      "default": "./dist/fesm2022/analogjs-content-resources.mjs"
-    },
-    "./package.json": {
-      "default": "./package.json"
-    }
-  },
   "dependencies": {
     "tslib": "^2.3.0"
-  },
-  "devDependencies": {
-    "@analogjs/vite-plugin-angular": "workspace:^"
   },
   "ng-update": {
     "packageGroup": [

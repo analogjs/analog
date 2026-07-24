@@ -67,15 +67,15 @@ function normalizeOptions(
   };
 }
 
-async function appGenerator(
+export async function appGenerator(
   tree: Tree,
   options: AnalogNxApplicationGeneratorOptions,
-): Promise<() => void> {
+) {
   const nxVersion = getInstalledPackageVersion(tree, 'nx');
 
   if (nxVersion && belowMinimumSupportedNxVersion(nxVersion)) {
     throw new Error(
-      stripIndents`Nx v17.0.0 or newer is required to install Analog`,
+      stripIndents`Nx v15.2.0 or newer is required to install Analog`,
     );
   }
 
@@ -109,11 +109,7 @@ async function appGenerator(
   });
 
   const angularVersion = getInstalledPackageVersion(tree, '@angular/core');
-  const coercedAngularVersion = coerce(angularVersion ?? '');
-  if (!coercedAngularVersion) {
-    throw new Error('Could not determine installed Angular version.');
-  }
-  const majorAngularVersion = major(coercedAngularVersion);
+  const majorAngularVersion = major(coerce(angularVersion!)!);
   addFiles(tree, normalizedOptions, majorAngularVersion);
   addDependenciesToPackageJson(
     tree,

@@ -1,5 +1,5 @@
 import { NgtscProgram } from '@angular/compiler-cli';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync, promises as fsPromises } from 'node:fs';
 import {
   basename,
   dirname,
@@ -18,6 +18,7 @@ import { type createAngularCompilation as createAngularCompilationType } from '@
 import * as ngCompiler from '@angular/compiler';
 import { globSync } from 'tinyglobby';
 import {
+  createFilter,
   defaultClientConditions,
   ModuleNode,
   normalizePath,
@@ -29,10 +30,6 @@ import {
 import { buildOptimizerPlugin } from './angular-build-optimizer-plugin.js';
 import { jitPlugin } from './angular-jit-plugin.js';
 import {
-  createCompilerPlugin,
-  createRolldownCompilerPlugin,
-} from './compiler-plugin.js';
-import {
   StyleUrlsResolver,
   TemplateUrlsResolver,
 } from './component-resolvers.js';
@@ -42,7 +39,6 @@ import {
   augmentProgramWithVersioning,
   mergeTransformers,
 } from './host.js';
-import type { StylePreprocessor } from './style-preprocessor.js';
 
 import { angularVitestPlugins } from './angular-vitest-plugin.js';
 import {
@@ -51,7 +47,6 @@ import {
   SourceFileCache,
   angularFullVersion,
 } from './utils/devkit.js';
-import { getJsTransformConfigKey, isRolldown } from './utils/rolldown.js';
 import { type SourceFileCache as SourceFileCacheType } from './utils/source-file-cache.js';
 
 const require = createRequire(import.meta.url);
@@ -68,6 +63,21 @@ import {
 } from './plugins/file-replacements.plugin.js';
 import { routerPlugin } from './router-plugin.js';
 import { createHash } from 'node:crypto';
+import { fastCompilePlugin } from './fast-compile-plugin.js';
+import { ANGULAR_DECORATOR_CALL_RE } from './compiler/index.js';
+import {
+  TS_EXT_REGEX,
+  createTsConfigGetter,
+  getTsConfigPath,
+  createDepOptimizerConfig,
+  type TsConfigResolutionContext,
+} from './utils/plugin-config.js';
+import { VIRTUAL_RAW_PREFIX, toVirtualRawId } from './utils/virtual-ids.js';
+import {
+  loadVirtualRawModule,
+  rewriteHtmlRawImport,
+} from './utils/virtual-resources.js';
+import { markStylePathSafe } from './utils/safe-module-paths.js';
 
 export enum DiagnosticModes {
   None = 0,
@@ -98,93 +108,23 @@ export interface PluginOptions {
   liveReload?: boolean;
   disableTypeChecking?: boolean;
   fileReplacements?: FileReplacement[];
+  /**
+   * Opt into the fast compile path. Skips Angular's template type-checking
+   * and routes compilation through an internal single-pass transform.
+   * Defaults to `false`.
+   */
+  fastCompile?: boolean;
+  /**
+   * Compilation output mode used when `fastCompile` is enabled.
+   * - `'full'` (default): Emit final Ivy definitions for application builds.
+   * - `'partial'`: Emit partial declarations for library publishing.
+   */
+  fastCompileMode?: 'full' | 'partial';
   experimental?: {
     useAngularCompilationAPI?: boolean;
   };
-  /**
-   * Optional preprocessor that transforms component CSS before it enters Vite's
-   * preprocessCSS pipeline. Runs on every component stylesheet (both external
-   * `.component.css` files and inline `styles: [...]` blocks).
-   *
-   * @param code - Raw CSS content of the component stylesheet
-   * @param filename - Resolved file path of the stylesheet (or containing .ts file for inline styles)
-   * @returns Transformed CSS string, or the original code if no transformation is needed
-   */
-  stylePreprocessor?: StylePreprocessor;
-  /**
-   * First-class Tailwind CSS v4 integration for Angular component styles.
-   *
-   * Angular's compiler processes component CSS through Vite's `preprocessCSS()`,
-   * which runs `@tailwindcss/vite` — but each component stylesheet is processed
-   * in isolation without access to the root Tailwind configuration (prefix, @theme,
-   * @custom-variant, @plugin definitions). This causes errors like:
-   *
-   *   "Cannot apply utility class `sa:grid` because the `sa` variant does not exist"
-   *
-   * The `tailwindCss` option solves this by auto-injecting a `@reference` directive
-   * into every component CSS file that uses Tailwind utilities, pointing it to the
-   * root Tailwind stylesheet so `@tailwindcss/vite` can resolve the full configuration.
-   *
-   * @example Basic usage — reference a root Tailwind CSS file:
-   * ```ts
-   * import { resolve } from 'node:path';
-   *
-   * angular({
-   *   tailwindCss: {
-   *     rootStylesheet: resolve(__dirname, 'src/styles/tailwind.css'),
-   *   },
-   * })
-   * ```
-   *
-   * @example With prefix detection — only inject for files using specific prefixes:
-   * ```ts
-   * angular({
-   *   tailwindCss: {
-   *     rootStylesheet: resolve(__dirname, 'src/styles/tailwind.css'),
-   *     // Only inject @reference into files that use these prefixed classes
-   *     prefixes: ['sa:', 'tw:'],
-   *   },
-   * })
-   * ```
-   *
-   * @example AnalogJS platform — passed through the `vite` option:
-   * ```ts
-   * analog({
-   *   vite: {
-   *     tailwindCss: {
-   *       rootStylesheet: resolve(__dirname, '../../../libs/meritos/tailwind.config.css'),
-   *     },
-   *   },
-   * })
-   * ```
-   */
-  tailwindCss?: {
-    /**
-     * Absolute path to the root Tailwind CSS file that contains `@import "tailwindcss"`,
-     * `@theme`, `@custom-variant`, and `@plugin` definitions.
-     *
-     * A `@reference` directive pointing to this file will be auto-injected into
-     * component CSS files that use Tailwind utilities.
-     */
-    rootStylesheet: string;
-    /**
-     * Optional list of class prefixes to detect (e.g. `['sa:', 'tw:']`).
-     * When provided, `@reference` is only injected into component CSS files that
-     * contain at least one of these prefixes. When omitted, `@reference` is injected
-     * into all component CSS files that contain `@apply` or `@` directives.
-     *
-     * @default undefined — inject into all component CSS files with `@apply`
-     */
-    prefixes?: string[];
-  };
 }
 
-/**
- * TypeScript file extension regex
- * Match .(c or m)ts, .ts extensions with an optional ? for query params
- * Ignore .tsx extensions
- */
-const TS_EXT_REGEX = /\.[cm]?(ts)[^x]?\??/;
 const classNames = new Map();
 
 interface DeclarationFile {
@@ -194,62 +134,16 @@ interface DeclarationFile {
 }
 
 /**
- * Builds a resolved stylePreprocessor function from plugin options.
- * If `tailwindCss` is provided, creates an auto-reference injector.
- * If `stylePreprocessor` is also provided, chains them (tailwind first, then user).
+ * Subset of the esbuild-style `PartialMessage` that `@angular/build`'s
+ * `diagnoseFiles()` returns. Only the fields the plugin reads are modeled.
  */
-function buildStylePreprocessor(
-  options?: PluginOptions,
-): ((code: string, filename: string) => string) | undefined {
-  const userPreprocessor = options?.stylePreprocessor;
-  const tw = options?.tailwindCss;
-
-  if (!tw && !userPreprocessor) {
-    return undefined;
-  }
-
-  // Build the Tailwind @reference injector
-  let tailwindPreprocessor:
-    | ((code: string, filename: string) => string)
-    | undefined;
-
-  if (tw) {
-    const rootStylesheet = tw.rootStylesheet;
-    const prefixes = tw.prefixes;
-
-    tailwindPreprocessor = (code: string, filename: string): string => {
-      // Skip if already has @reference or is a root Tailwind file
-      if (
-        code.includes('@reference') ||
-        code.includes('@import "tailwindcss"') ||
-        code.includes("@import 'tailwindcss'")
-      ) {
-        return code;
-      }
-
-      // Check if the file uses Tailwind utilities
-      const needsReference = prefixes
-        ? prefixes.some((prefix) => code.includes(prefix))
-        : code.includes('@apply');
-
-      if (!needsReference) {
-        return code;
-      }
-
-      const refPath = relative(dirname(filename), rootStylesheet);
-      return `@reference "${refPath}";\n${code}`;
-    };
-  }
-
-  // Chain: tailwind preprocessor first, then user preprocessor
-  if (tailwindPreprocessor && userPreprocessor) {
-    return (code: string, filename: string) => {
-      const intermediate = tailwindPreprocessor!(code, filename);
-      return userPreprocessor(intermediate, filename);
-    };
-  }
-
-  return tailwindPreprocessor ?? userPreprocessor;
+export interface AngularDiagnostic {
+  text?: string;
+  location?: {
+    file?: string;
+    line?: number;
+    column?: number;
+  } | null;
 }
 
 export function angular(options?: PluginOptions): Plugin[] {
@@ -278,16 +172,12 @@ export function angular(options?: PluginOptions): Plugin[] {
     fileReplacements: options?.fileReplacements ?? [],
     useAngularCompilationAPI:
       options?.experimental?.useAngularCompilationAPI ?? false,
-    stylePreprocessor: buildStylePreprocessor(options),
+    fastCompile: options?.fastCompile ?? false,
+    fastCompileMode: options?.fastCompileMode ?? 'full',
   };
 
   let resolvedConfig: ResolvedConfig;
-  // Store config context needed for getTsConfigPath resolution
-  let tsConfigResolutionContext: {
-    root: string;
-    isProd: boolean;
-    isLib: boolean;
-  } | null = null;
+  let tsConfigResolutionContext: TsConfigResolutionContext | null = null;
 
   const ts = require('typescript');
   let builder: ts.BuilderProgram | ts.EmitAndSemanticDiagnosticsBuilderProgram;
@@ -328,6 +218,7 @@ export function angular(options?: PluginOptions): Plugin[] {
   const templateUrlsResolver = new TemplateUrlsResolver();
   let outputFile: ((file: string) => void) | undefined;
   const outputFiles = new Map<string, EmitFileResult>();
+  let emittedIds = new Set<string>();
   const fileEmitter = (file: string) => {
     outputFile?.(file);
     return outputFiles.get(normalizePath(file));
@@ -398,60 +289,21 @@ export function angular(options?: PluginOptions): Plugin[] {
           ? undefined
           : (config.oxc ?? false);
 
-        const defineOptions = {
-          ngJitMode: 'false',
-          ngI18nClosureMode: 'false',
-          ...(watchMode ? {} : { ngDevMode: 'false' }),
-        };
-        const useRolldown = isRolldown();
-        const jsTransformConfigKey = getJsTransformConfigKey();
-        const jsTransformConfigValue =
-          jsTransformConfigKey === 'oxc' ? oxc : esbuild;
-
-        const rolldownOptions: vite.DepOptimizationOptions['rolldownOptions'] =
-          {
-            plugins: [
-              createRolldownCompilerPlugin(
-                {
-                  tsconfig: preliminaryTsConfigPath,
-                  sourcemap: !isProd,
-                  advancedOptimizations: isProd,
-                  jit,
-                  incremental: watchMode,
-                },
-                // Astro manages the transformer lifecycle externally.
-                !isAstroIntegration,
-              ),
-            ],
-          };
-
-        const esbuildOptions: vite.DepOptimizationOptions['esbuildOptions'] = {
-          plugins: [
-            createCompilerPlugin(
-              {
-                tsconfig: preliminaryTsConfigPath,
-                sourcemap: !isProd,
-                advancedOptimizations: isProd,
-                jit,
-                incremental: watchMode,
-              },
-              isTest,
-              !isAstroIntegration,
-            ),
-          ],
-          define: defineOptions,
-        };
+        const depOptimizer = createDepOptimizerConfig({
+          tsconfig: preliminaryTsConfigPath,
+          isProd,
+          jit,
+          watchMode,
+          isTest,
+          isAstroIntegration,
+        });
 
         return {
-          [jsTransformConfigKey]: jsTransformConfigValue,
-          optimizeDeps: {
-            include: ['rxjs/operators', 'rxjs'],
-            exclude: ['@angular/platform-server'],
-            ...(useRolldown ? { rolldownOptions } : { esbuildOptions }),
-          },
+          ...(vite.rolldownVersion ? { oxc } : { esbuild }),
+          ...depOptimizer,
           resolve: {
             conditions: [
-              'style',
+              ...depOptimizer.resolve.conditions,
               ...(config.resolve?.conditions || defaultClientConditions),
             ],
           },
@@ -484,6 +336,7 @@ export function angular(options?: PluginOptions): Plugin[] {
       },
       configureServer(server) {
         viteServer = server;
+
         // Add/unlink changes the TypeScript program shape, not just file
         // contents, so we need to invalidate both include discovery and the
         // cached tsconfig root names before recompiling.
@@ -491,6 +344,10 @@ export function angular(options?: PluginOptions): Plugin[] {
           invalidateFsCaches,
           invalidateTsconfigCaches,
           () => performCompilation(resolvedConfig),
+          pluginOptions.include.map(
+            (glob) =>
+              `${normalizePath(resolve(pluginOptions.workspaceRoot))}${glob}`,
+          ),
         );
         server.watcher.on('add', invalidateCompilationOnFsChange);
         server.watcher.on('unlink', invalidateCompilationOnFsChange);
@@ -509,9 +366,32 @@ export function angular(options?: PluginOptions): Plugin[] {
           initialCompilation = true;
         }
       },
+      buildEnd() {
+        // Report diagnostics for production builds. Watch/serve already report
+        // per-module from `transform`; build mode defers to here so a single
+        // errored file no longer aborts the build before the rest are checked
+        // — every file's diagnostics are aggregated and reported together.
+        // Which diagnostics exist is governed by `disableTypeChecking` inside
+        // `getDiagnosticsForSourceFile` (syntactic-only by default, full
+        // semantic + Angular template diagnostics when type checking is on),
+        // so reporting itself is unconditional.
+        if (watchMode) {
+          return;
+        }
+
+        const { errors, warnings } = collectEmittedDiagnostics(outputFiles);
+
+        if (warnings.length > 0) {
+          this.warn(warnings.join('\n'));
+        }
+
+        if (errors.length > 0) {
+          this.error(errors.join('\n\n'));
+        }
+      },
       async handleHotUpdate(ctx) {
         if (TS_EXT_REGEX.test(ctx.file)) {
-          const [fileId] = ctx.file.split('?');
+          let [fileId] = ctx.file.split('?');
 
           pendingCompilation = performCompilation(resolvedConfig, [fileId]);
 
@@ -546,6 +426,7 @@ export function angular(options?: PluginOptions): Plugin[] {
 
         if (/\.(html|htm|css|less|sass|scss)$/.test(ctx.file)) {
           fileTransformMap.delete(ctx.file.split('?')[0]);
+
           /**
            * Check to see if this was a direct request
            * for an external resource (styles, html).
@@ -648,11 +529,38 @@ export function angular(options?: PluginOptions): Plugin[] {
         return ctx.modules;
       },
       resolveId(id, importer) {
+        if (id.startsWith(VIRTUAL_RAW_PREFIX)) {
+          return `\0${id}`;
+        }
+
         if (jit && id.startsWith('angular:jit:')) {
-          const path = id.split(';')[1];
-          return `${normalizePath(
-            resolve(dirname(importer as string), path),
-          )}?${id.includes(':style') ? 'inline' : 'raw'}`;
+          const filePath = normalizePath(
+            resolve(dirname(importer as string), id.split(';')[1]),
+          );
+          if (id.includes(':style')) {
+            // Mark the style path as safe so Vite's Denied ID check
+            // passes, then let Vite's native CSS pipeline handle the
+            // ?inline import (preprocessing, test.css, etc.).
+            markStylePathSafe(resolvedConfig, filePath);
+            return filePath + '?inline';
+          }
+          return toVirtualRawId(filePath);
+        }
+
+        // User `.html?raw` imports get rewritten to virtual ids so
+        // Vite's server.fs Denied ID check stays out of the way.
+        const rawRewrite = rewriteHtmlRawImport(id, importer);
+        if (rawRewrite) return rawRewrite;
+
+        // User `.scss?inline` / `.css?inline` imports: resolve and mark
+        // safe so Vite's native CSS pipeline handles them.
+        if (/\.(css|scss|sass|less)\?inline$/.test(id) && importer) {
+          const filePath = id.split('?')[0];
+          const resolved = isAbsolute(filePath)
+            ? normalizePath(filePath)
+            : normalizePath(resolve(dirname(importer), filePath));
+          markStylePathSafe(resolvedConfig, resolved);
+          return resolved + '?inline';
         }
 
         // Map angular external styleUrls to the source file
@@ -668,6 +576,21 @@ export function angular(options?: PluginOptions): Plugin[] {
         return undefined;
       },
       async load(id) {
+        // Virtual raw ids (templates) come from the transform-time
+        // substitution below and the resolveId rewrite for user
+        // `.html?raw` imports. Style ?inline imports now flow through
+        // Vite's native CSS pipeline via safeModulePaths.
+        const rawModule = await loadVirtualRawModule(this, id);
+        if (rawModule !== undefined) return rawModule;
+
+        // Vitest fallback: the module-runner calls ensureEntryFromUrl
+        // before transformRequest, which can skip resolveId. Mark the
+        // path safe here so the Denied ID check passes, then let Vite's
+        // CSS pipeline handle the rest.
+        if (/\.(css|scss|sass|less)\?inline$/.test(id)) {
+          markStylePathSafe(resolvedConfig, id.split('?')[0]);
+        }
+
         // Map angular inline styles to the source text
         if (isComponentStyleSheet(id)) {
           const componentStyles = inlineComponentStyles?.get(
@@ -684,7 +607,15 @@ export function angular(options?: PluginOptions): Plugin[] {
         filter: {
           id: {
             include: [TS_EXT_REGEX],
-            exclude: [/node_modules/, 'type=script', '@ng/component'],
+            // `?raw` ids already carry Vite's native raw-loader output
+            // (`export default "<source>"`). Recompiling them as Angular/TS
+            // would strip that default export, so leave them to Vite (#2356).
+            exclude: [
+              /node_modules/,
+              'type=script',
+              '@ng/component',
+              /[?&]raw\b/,
+            ],
           },
         },
         async handler(code, id) {
@@ -699,8 +630,7 @@ export function angular(options?: PluginOptions): Plugin[] {
           }
 
           if (pluginOptions.useAngularCompilationAPI) {
-            const isAngular =
-              /(Component|Directive|Pipe|Injectable|NgModule)\(/.test(code);
+            const isAngular = ANGULAR_DECORATOR_CALL_RE.test(code);
 
             if (!isAngular) {
               return;
@@ -761,15 +691,18 @@ export function angular(options?: PluginOptions): Plugin[] {
             }
           }
 
-          const hasComponent = code.includes('@Component');
-          const templateUrls = hasComponent
+          // Resource URLs are only consumed for watch-file registration and
+          // JIT rewrites, so skip resolution entirely in prod AOT builds.
+          const resolveResourceUrls =
+            code.includes('@Component') && (watchMode || jit);
+          const templateUrls = resolveResourceUrls
             ? templateUrlsResolver.resolve(code, id)
             : [];
-          const styleUrls = hasComponent
+          const styleUrls = resolveResourceUrls
             ? styleUrlsResolver.resolve(code, id)
             : [];
 
-          if (hasComponent && watchMode) {
+          if (resolveResourceUrls && watchMode) {
             for (const urlSet of [...templateUrls, ...styleUrls]) {
               // `urlSet` is a string where a relative path is joined with an
               // absolute path using the `|` symbol.
@@ -786,19 +719,42 @@ export function angular(options?: PluginOptions): Plugin[] {
 
           const typescriptResult = fileEmitter(id);
 
+          // File not in the Angular program — skip and let other plugins
+          // or Vite's built-in transform handle it. Warn if it looks like
+          // an Angular file that should have been compiled.
+          if (!typescriptResult) {
+            const isAngular =
+              !id.includes('@ng/component') &&
+              ANGULAR_DECORATOR_CALL_RE.test(code);
+            if (isAngular) {
+              this.warn(
+                `[@analogjs/vite-plugin-angular]: "${id}" contains Angular decorators but is not in the TypeScript program. ` +
+                  `Ensure it is included in your tsconfig.`,
+              );
+            }
+            return;
+          }
+
           if (
-            typescriptResult?.warnings &&
-            typescriptResult?.warnings.length > 0
+            typescriptResult.warnings &&
+            typescriptResult.warnings.length > 0
           ) {
             this.warn(`${typescriptResult.warnings.join('\n')}`);
           }
 
-          if (typescriptResult?.errors && typescriptResult?.errors.length > 0) {
+          // In watch/serve, surface this module's errors immediately so the
+          // dev overlay points at the edited file. In build mode, defer to the
+          // `buildEnd` hook, which aggregates diagnostics across every file
+          // instead of aborting the whole build at the first errored module.
+          if (
+            watchMode &&
+            typescriptResult.errors &&
+            typescriptResult.errors.length > 0
+          ) {
             this.error(`${typescriptResult.errors.join('\n')}`);
           }
 
-          // return fileEmitter
-          let data = typescriptResult?.content ?? '';
+          let data = typescriptResult.content ?? '';
 
           if (jit && data.includes('angular:jit:')) {
             data = data.replace(
@@ -806,27 +762,43 @@ export function angular(options?: PluginOptions): Plugin[] {
               'virtual:angular:jit:style:inline;',
             );
 
+            // Templates use virtual ids (no extension) so Vite's asset/CSS
+            // plugins don't interfere. (#2263)
             templateUrls.forEach((templateUrlSet) => {
               const [templateFile, resolvedTemplateUrl] =
                 templateUrlSet.split('|');
               data = data.replace(
                 `angular:jit:template:file;${templateFile}`,
-                `${resolvedTemplateUrl}?raw`,
+                toVirtualRawId(resolvedTemplateUrl),
               );
             });
 
+            // External styles use native ?inline imports. We mark each
+            // path as safe in Vite's safeModulePaths so the Denied ID
+            // security check passes, and Vite's CSS pipeline handles
+            // preprocessing, test.css, and browser/node differences
+            // natively. (#2263, #2310)
             styleUrls.forEach((styleUrlSet) => {
               const [styleFile, resolvedStyleUrl] = styleUrlSet.split('|');
+              markStylePathSafe(resolvedConfig, resolvedStyleUrl);
               data = data.replace(
                 `angular:jit:style:file;${styleFile}`,
-                `${resolvedStyleUrl}?inline`,
+                resolvedStyleUrl + '?inline',
               );
             });
           }
 
+          if (typescriptResult.map) {
+            // TS emits `//# sourceMappingURL=foo.js.map` at the end of the
+            // .js content, but the .map file isn't served by Vite — we
+            // return the map object directly. Strip the stale reference so
+            // downstream tools don't see two sourceMappingURL comments.
+            data = data.replace(/\s*\/\/# sourceMappingURL=[^\r\n]*\s*$/, '');
+          }
+
           return {
             code: data,
-            map: null,
+            map: typescriptResult.map ?? null,
           };
         },
       },
@@ -845,11 +817,30 @@ export function angular(options?: PluginOptions): Plugin[] {
     };
   }
 
+  const compilationPlugin = pluginOptions.fastCompile
+    ? fastCompilePlugin({
+        tsconfigGetter: pluginOptions.tsconfigGetter,
+        workspaceRoot: pluginOptions.workspaceRoot,
+        inlineStylesExtension: pluginOptions.inlineStylesExtension,
+        jit,
+        liveReload: pluginOptions.liveReload,
+        supportedBrowsers: pluginOptions.supportedBrowsers,
+        transformFilter: options?.transformFilter,
+        isTest,
+        isAstroIntegration,
+        fastCompileMode: pluginOptions.fastCompileMode,
+      })
+    : angularPlugin();
+
   return [
     replaceFiles(pluginOptions.fileReplacements, pluginOptions.workspaceRoot),
-    angularPlugin(),
-    pluginOptions.liveReload && liveReloadPlugin({ classNames, fileEmitter }),
-    ...(isTest && !isStackBlitz ? angularVitestPlugins() : []),
+    compilationPlugin,
+    !pluginOptions.fastCompile &&
+      pluginOptions.liveReload &&
+      liveReloadPlugin({ classNames, fileEmitter }),
+    ...(isTest && !isStackBlitz
+      ? angularVitestPlugins((id) => outputFiles.get(normalizePath(id))?.map)
+      : []),
     (jit &&
       jitPlugin({
         inlineStylesExtension: pluginOptions.inlineStylesExtension,
@@ -876,58 +867,6 @@ export function angular(options?: PluginOptions): Plugin[] {
       dot: true,
       absolute: true,
     });
-  }
-
-  function createTsConfigGetter(tsconfigOrGetter?: string | (() => string)) {
-    if (typeof tsconfigOrGetter === 'function') {
-      return tsconfigOrGetter;
-    }
-
-    return () => tsconfigOrGetter || '';
-  }
-
-  function getTsConfigPath(
-    root: string,
-    tsconfig: string,
-    isProd: boolean,
-    isTest: boolean,
-    isLib: boolean,
-  ) {
-    if (tsconfig && isAbsolute(tsconfig)) {
-      if (!existsSync(tsconfig)) {
-        console.error(
-          `[@analogjs/vite-plugin-angular]: Unable to resolve tsconfig at ${tsconfig}. This causes compilation issues. Check the path or set the "tsconfig" property with an absolute path.`,
-        );
-      }
-
-      return tsconfig;
-    }
-
-    let tsconfigFilePath = './tsconfig.app.json';
-
-    if (isLib) {
-      tsconfigFilePath = isProd
-        ? './tsconfig.lib.prod.json'
-        : './tsconfig.lib.json';
-    }
-
-    if (isTest) {
-      tsconfigFilePath = './tsconfig.spec.json';
-    }
-
-    if (tsconfig) {
-      tsconfigFilePath = tsconfig;
-    }
-
-    const resolvedPath = resolve(root, tsconfigFilePath);
-
-    if (!existsSync(resolvedPath)) {
-      console.error(
-        `[@analogjs/vite-plugin-angular]: Unable to resolve tsconfig at ${resolvedPath}. This causes compilation issues. Check the path or set the "tsconfig" property with an absolute path.`,
-      );
-    }
-
-    return resolvedPath;
   }
 
   function resolveTsConfigPath() {
@@ -997,47 +936,27 @@ export function angular(options?: PluginOptions): Plugin[] {
           order,
           className,
         ) {
-          const filename =
-            resourceFile ??
-            containingFile.replace(
-              '.ts',
-              `.${pluginOptions.inlineStylesExtension}`,
-            );
-
-          // Apply any user-defined stylesheet preprocessing before Vite transforms it.
-          const preprocessedData = pluginOptions.stylePreprocessor
-            ? (pluginOptions.stylePreprocessor(data, filename) ?? data)
-            : data;
-
-          if (pluginOptions.liveReload && watchMode) {
-            // Store the preprocessed (but not yet CSS-transformed) data so that
-            // Vite's serve-time pipeline handles PostCSS / Tailwind processing
-            // exactly once when the load hook returns this CSS.  Running
-            // preprocessCSS() here would strip directives like @reference before
-            // the CSS re-enters the transform pipeline, causing plugins such as
-            // @tailwindcss/vite to fail on the second pass.
-            // Guard must match the externalRuntimeStyles condition (line ~927)
-            // because the Angular compiler only emits external style references
-            // when externalRuntimeStyles is enabled.
+          if (pluginOptions.liveReload) {
             const id = createHash('sha256')
               .update(containingFile)
               .update(className as string)
               .update(String(order))
-              .update(preprocessedData)
+              .update(data)
               .digest('hex');
-            const stylesheetId = id + '.' + pluginOptions.inlineStylesExtension;
-            inlineComponentStyles!.set(stylesheetId, preprocessedData);
-            return stylesheetId;
+            const filename = id + '.' + pluginOptions.inlineStylesExtension;
+            inlineComponentStyles!.set(filename, data);
+            return filename;
           }
 
-          // Non-liveReload: the CSS is returned directly to the Angular
-          // compiler and never re-enters Vite's pipeline, so we must run
-          // preprocessCSS() eagerly here.
+          const filename =
+            resourceFile ??
+            containingFile.replace('.ts', `.${options?.inlineStylesExtension}`);
+
           let stylesheetResult;
 
           try {
             stylesheetResult = await preprocessCSS(
-              preprocessedData,
+              data,
               `${filename}?direct`,
               resolvedConfig,
             );
@@ -1066,10 +985,29 @@ export function angular(options?: PluginOptions): Plugin[] {
           tsCompilerOptions['supportJitMode'] = true;
         }
 
-        if (!isTest && config.build?.lib) {
-          tsCompilerOptions['declaration'] = true;
-          tsCompilerOptions['declarationMap'] = watchMode;
-          tsCompilerOptions['inlineSources'] = true;
+        // The Angular Compilation API path must NOT enable declaration emit for
+        // library builds. Unlike the legacy path, it has no mechanism to write
+        // `.d.ts` files to disk, and `@angular/build`'s `emitAffectedFiles()`
+        // keys outputs by source file (last-write-wins) — so a `.d.ts` would
+        // overwrite the `.js` content for the same source, feeding declaration
+        // text back to Vite as if it were the module source. Enabling
+        // `inlineSources` here is also invalid: this path forces `sourceMap`
+        // off, so an unpaired `inlineSources` trips TS5051. Because declaration
+        // emit never runs here, an explicit `declaration: false` (#2348/#2352)
+        // is already the effective state. See #2324.
+
+        // Force whole-program TypeScript transpilation. `@angular/build`'s
+        // `emitAffectedFiles()` skips full TS emit when `isolatedModules` is on
+        // and no sourcemap is set, instead printing Angular-only transforms that
+        // leave TS type annotations in the output. Analog returns that emitted
+        // content to Vite/Rolldown as the module source, so the leftover types
+        // (e.g. `App_Factory(__ngFactoryType__: any)`) fail to parse. Disabling
+        // `isolatedModules` for emit makes TypeScript strip types, matching the
+        // legacy path. Currently-working builds are unaffected (they already
+        // have it off); only the otherwise-broken `isolatedModules: true` case
+        // changes. The user's editor/`tsc` still enforces it. See #2324.
+        if (!isTest) {
+          tsCompilerOptions['isolatedModules'] = false;
         }
 
         if (isTest) {
@@ -1091,8 +1029,16 @@ export function angular(options?: PluginOptions): Plugin[] {
         : DiagnosticModes.All,
     );
 
-    const errors = diagnostics.errors?.length ? diagnostics.errors : [];
-    const warnings = diagnostics.warnings?.length ? diagnostics.warnings : [];
+    // `diagnoseFiles()` returns whole-program diagnostics. Group them by the
+    // source file they point at so each is attached to its own emitted file and
+    // reported exactly once — on that file's transform — instead of duplicating
+    // the entire global list across every emitted file (an N×M explosion, e.g.
+    // 485 warnings × 85 files). `groupDiagnosticsByFile` also folds the
+    // `file:line:column` from `location` into each message, which was
+    // previously discarded. #2317
+    const { errorsByFile, warningsByFile, globalErrors, globalWarnings } =
+      groupDiagnosticsByFile(diagnostics);
+
     // Angular encodes template updates as `encodedFilePath@ClassName` keys.
     // `mapTemplateUpdatesToFiles` decodes them back to absolute file paths so
     // we can attach HMR metadata to the correct `EmitFileResult` below.
@@ -1100,6 +1046,7 @@ export function angular(options?: PluginOptions): Plugin[] {
       compilationResult.templateUpdates,
     );
 
+    let globalsAttached = false;
     for (const file of await angularCompilation.emitAffectedFiles()) {
       const normalizedFilename = normalizePath(file.filename);
       const templateUpdate = templateUpdates.get(normalizedFilename);
@@ -1108,15 +1055,24 @@ export function angular(options?: PluginOptions): Plugin[] {
         classNames.set(normalizedFilename, templateUpdate.className);
       }
 
+      const fileErrors = errorsByFile.get(normalizedFilename) ?? [];
+      const fileWarnings = warningsByFile.get(normalizedFilename) ?? [];
+
+      // Location-less diagnostics (e.g. program-wide errors) have no owning
+      // file, so surface them once on the first emitted file.
+      if (!globalsAttached) {
+        fileErrors.push(...globalErrors);
+        fileWarnings.push(...globalWarnings);
+        globalsAttached = true;
+      }
+
       // Surface Angular's HMR payloads into Analog's existing live-reload
       // flow via the `hmrUpdateCode` / `hmrEligible` fields.
       outputFiles.set(normalizedFilename, {
         content: file.contents,
         dependencies: [],
-        errors: errors.map((error: { text?: string }) => error.text || ''),
-        warnings: warnings.map(
-          (warning: { text?: string }) => warning.text || '',
-        ),
+        errors: fileErrors,
+        warnings: fileWarnings,
         hmrUpdateCode: templateUpdate?.code,
         hmrEligible: !!templateUpdate?.code,
       });
@@ -1142,6 +1098,10 @@ export function angular(options?: PluginOptions): Plugin[] {
    * It should not be called concurrently. Use `performCompilation` which wraps this method in a lock to ensure only one compilation runs at a time.
    */
   async function _doPerformCompilation(config: ResolvedConfig, ids?: string[]) {
+    // Each pass creates a new builder/program, so previously emitted output
+    // can go stale — only dedupe emits within a single pass.
+    emittedIds = new Set<string>();
+
     // Forward `ids` (modified files) so the Compilation API path can do
     // incremental re-analysis instead of a full recompile on every change.
     if (pluginOptions.useAngularCompilationAPI) {
@@ -1177,17 +1137,19 @@ export function angular(options?: PluginOptions): Plugin[] {
       const read = compilerCli.readConfiguration(resolvedTsConfigPath, {
         suppressOutputPathCheck: true,
         outDir: undefined,
-        sourceMap: false,
-        inlineSourceMap: !isProd,
+        sourceMap: !isProd,
+        inlineSourceMap: false,
         inlineSources: !isProd,
-        declaration: false,
-        declarationMap: false,
+        // Don't force-override `declaration`/`declarationMap` here — the
+        // user's tsconfig value is respected below so that app builds running
+        // through Vite's library mode (e.g. WXT entrypoints) can opt out of
+        // declaration emit. See #2348.
         allowEmptyCodegenFiles: false,
         annotationsAs: 'decorators',
         enableResourceInlining: false,
         noEmitOnError: false,
-        mapRoot: undefined,
-        sourceRoot: undefined,
+        mapRoot: '',
+        sourceRoot: '',
         supportTestBed: false,
         supportJitMode: false,
       });
@@ -1213,10 +1175,30 @@ export function angular(options?: PluginOptions): Plugin[] {
       tsCompilerOptions['supportJitMode'] = true;
     }
 
-    if (!isTest && config.build?.lib) {
+    // Library builds emit `.d.ts` by default, but an explicit
+    // `declaration: false` in the user's tsconfig is respected — this prevents
+    // declaration emit for app builds that run through Vite's library mode
+    // (e.g. WXT extension entrypoints). Every other build never emits. #2348
+    if (
+      !isTest &&
+      config.build?.lib &&
+      tsCompilerOptions['declaration'] !== false
+    ) {
       tsCompilerOptions['declaration'] = true;
       tsCompilerOptions['declarationMap'] = watchMode;
-      tsCompilerOptions['inlineSources'] = true;
+      // `inlineSources` is only valid alongside a sourcemap option — an
+      // unpaired `inlineSources` trips TS5051. In production this path leaves
+      // both `sourceMap` and `inlineSourceMap` off, so only enable it when one
+      // is set (e.g. dev/watch builds). See #2324.
+      if (
+        tsCompilerOptions['inlineSourceMap'] ||
+        tsCompilerOptions['sourceMap']
+      ) {
+        tsCompilerOptions['inlineSources'] = true;
+      }
+    } else {
+      tsCompilerOptions['declaration'] = false;
+      tsCompilerOptions['declarationMap'] = false;
     }
 
     if (isTest) {
@@ -1276,7 +1258,6 @@ export function angular(options?: PluginOptions): Plugin[] {
         inlineComponentStyles,
         externalComponentStyles,
         sourceFileCache,
-        stylePreprocessor: pluginOptions.stylePreprocessor,
       });
     }
 
@@ -1366,13 +1347,43 @@ export function angular(options?: PluginOptions): Plugin[] {
 
       const filename = normalizePath(sourceFiles[0].fileName);
 
-      if (filename.includes('ngtypecheck.ts') || filename.includes('.d.')) {
+      // Skip declaration outputs and declaration source files.
+      if (
+        filename.includes('ngtypecheck.ts') ||
+        filename.includes('.d.') ||
+        _filename.endsWith('.d.ts') ||
+        _filename.endsWith('.d.mts') ||
+        _filename.endsWith('.d.cts')
+      ) {
         return;
       }
 
-      const metadata = watchMode ? fileMetadata(filename) : {};
+      // TS emits the .js.map file separately — attach it to the entry for
+      // the same source file so the transform hook can return the map and
+      // coverage tools can chain maps back to the original TS. The .map can
+      // arrive before or after the .js, so upsert in either order. Match
+      // only `.js.map` (not `.d.ts.map`) so a future `declarationMap: true`
+      // doesn't clobber the JS source map with the declaration map.
+      if (/\.[cm]?js\.map$/.test(_filename)) {
+        const existing = outputFiles.get(filename);
+        outputFiles.set(filename, {
+          ...(existing ?? { dependencies: [] }),
+          map: content,
+        });
+        return;
+      }
+
+      // Collect diagnostics for every emitted file in both watch/serve (for
+      // the dev overlay and HMR metadata) and build, so the `buildEnd` hook
+      // can report them aggregated across every file instead of aborting at
+      // the first error. `getDiagnosticsForSourceFile` honours
+      // `disableTypeChecking`, returning syntactic-only diagnostics by default
+      // and the full semantic + Angular template set when type checking is on.
+      const metadata = fileMetadata(filename);
+      const existing = outputFiles.get(filename);
 
       outputFiles.set(filename, {
+        ...(existing ?? {}),
         content,
         dependencies: [],
         errors: metadata.errors,
@@ -1383,12 +1394,22 @@ export function angular(options?: PluginOptions): Plugin[] {
     };
 
     const writeOutputFile = (id: string) => {
+      const normalizedId = normalizePath(id);
+      if (
+        emittedIds.has(normalizedId) &&
+        outputFiles.get(normalizedId)?.content != null
+      ) {
+        return;
+      }
+
       const sourceFile = builder.getSourceFile(id);
       if (!sourceFile) {
         return;
       }
 
       let content = '';
+      let map: string | undefined;
+      let mapFilename: string | undefined;
       builder.emit(
         sourceFile,
         (filename, data) => {
@@ -1396,17 +1417,33 @@ export function angular(options?: PluginOptions): Plugin[] {
             content = data;
           }
 
+          if (/\.[cm]?js\.map$/.test(filename)) {
+            map = data;
+            mapFilename = filename;
+          }
+
           if (
             !watchMode &&
             !isTest &&
+            config.build?.lib &&
             /\.d\.ts/.test(filename) &&
             !filename.includes('.ngtypecheck.')
           ) {
+            const relativeToRoot = relative(config.root, filename);
+
+            // Never write declarations for source files that live outside the
+            // project root (e.g. a path-mapped workspace library imported from
+            // the entrypoint). Their relative path would escape `outDir` and
+            // land back in the app source tree. See #2348.
+            if (relativeToRoot.startsWith('..') || isAbsolute(relativeToRoot)) {
+              return;
+            }
+
             // output to library root instead /src
             const declarationPath = resolve(
               config.root,
               config.build.outDir,
-              relative(config.root, filename),
+              relativeToRoot,
             ).replace('/src/', '/');
 
             const declarationFileDir = declarationPath
@@ -1426,10 +1463,17 @@ export function angular(options?: PluginOptions): Plugin[] {
       );
 
       writeFileCallback(id, content, false, undefined, [sourceFile]);
+      if (map !== undefined && mapFilename !== undefined) {
+        // Use the filename TypeScript emitted (handles `.cts`/`.mts` as well
+        // as `.ts`) instead of regex-replacing the source `.ts` extension.
+        writeFileCallback(mapFilename, map, false, undefined, [sourceFile]);
+      }
 
       if (angularCompiler) {
         angularCompiler.incrementalCompilation.recordSuccessfulEmit(sourceFile);
       }
+
+      emittedIds.add(normalizedId);
     };
 
     if (watchMode) {
@@ -1468,15 +1512,46 @@ export function angular(options?: PluginOptions): Plugin[] {
   }
 }
 
+const COMPONENT_RESOURCE_EXT_REGEX = /\.(html|htm|css|scss|sass|less)$/;
+// Spec files stay included — a newly added spec must join the program's
+// root names in Vitest watch mode.
+const EXCLUDED_TS_EXT_REGEX = /\.d\.[cm]?ts$/;
+
 export function createFsWatcherCacheInvalidator(
   invalidateFsCaches: () => void,
   invalidateTsconfigCaches: () => void,
   performCompilation: () => Promise<void>,
-): () => Promise<void> {
-  return async (): Promise<void> => {
+  includeGlobs: string[] = [],
+  debounceMs = 100,
+) {
+  const includeFilter = includeGlobs.length
+    ? createFilter(includeGlobs)
+    : undefined;
+  let debounceTimer: ReturnType<typeof setTimeout> | undefined;
+
+  return (file: string) => {
+    const affectsProgram =
+      (TS_EXT_REGEX.test(file) && !EXCLUDED_TS_EXT_REGEX.test(file)) ||
+      COMPONENT_RESOURCE_EXT_REGEX.test(file) ||
+      basename(file).includes('tsconfig') ||
+      !!includeFilter?.(file);
+
+    if (!affectsProgram) {
+      return;
+    }
+
     invalidateFsCaches();
     invalidateTsconfigCaches();
-    await performCompilation();
+
+    // Coalesce event bursts (atomic-save add+unlink pairs, git branch
+    // switches) into a single recompilation.
+    if (debounceTimer) {
+      clearTimeout(debounceTimer);
+    }
+    debounceTimer = setTimeout(() => {
+      debounceTimer = undefined;
+      void performCompilation();
+    }, debounceMs);
   };
 }
 
@@ -1529,15 +1604,66 @@ export function toAngularCompilationFileReplacements(
  * them so the caller can look up updates by the same normalized absolute path
  * used elsewhere in the plugin (`outputFiles`, `classNames`, etc.).
  */
+/**
+ * Group `@angular/build` `diagnoseFiles()` diagnostics by the source file they
+ * point at, folding the esbuild-style `location` into each message as
+ * `file:line:column`. Diagnostics without a file location are collected into
+ * the `globalErrors` / `globalWarnings` buckets.
+ *
+ * Grouping lets the caller attach each diagnostic to its own emitted file so it
+ * is reported exactly once, rather than duplicating the whole global list
+ * across every emitted file (the N×M explosion in #2317).
+ */
+export function groupDiagnosticsByFile(diagnostics: {
+  errors?: AngularDiagnostic[];
+  warnings?: AngularDiagnostic[];
+}): {
+  errorsByFile: Map<string, string[]>;
+  warningsByFile: Map<string, string[]>;
+  globalErrors: string[];
+  globalWarnings: string[];
+} {
+  const errorsByFile = new Map<string, string[]>();
+  const warningsByFile = new Map<string, string[]>();
+  const globalErrors: string[] = [];
+  const globalWarnings: string[] = [];
+
+  const group = (
+    list: AngularDiagnostic[] | undefined,
+    byFile: Map<string, string[]>,
+    global: string[],
+  ) => {
+    for (const diagnostic of list ?? []) {
+      const location = diagnostic.location;
+      const message = location?.file
+        ? `${location.file}:${location.line ?? 0}:${location.column ?? 0}: ${
+            diagnostic.text ?? ''
+          }`
+        : (diagnostic.text ?? '');
+
+      if (location?.file) {
+        const key = normalizePath(location.file);
+        const bucket = byFile.get(key);
+        if (bucket) {
+          bucket.push(message);
+        } else {
+          byFile.set(key, [message]);
+        }
+      } else {
+        global.push(message);
+      }
+    }
+  };
+
+  group(diagnostics.errors, errorsByFile, globalErrors);
+  group(diagnostics.warnings, warningsByFile, globalWarnings);
+
+  return { errorsByFile, warningsByFile, globalErrors, globalWarnings };
+}
+
 export function mapTemplateUpdatesToFiles(
   templateUpdates: ReadonlyMap<string, string> | undefined,
-): Map<
-  string,
-  {
-    className: string;
-    code: string;
-  }
-> {
+) {
   const updatesByFile = new Map<string, { className: string; code: string }>();
 
   templateUpdates?.forEach((code, encodedUpdateId) => {
@@ -1563,6 +1689,84 @@ function sendHMRComponentUpdate(server: ViteDevServer, id: string) {
   classNames.delete(id);
 }
 
+/**
+ * Flatten the per-file diagnostics accumulated on the emitted output files
+ * into a single list of error and warning strings.
+ *
+ * Each {@link EmitFileResult} carries the diagnostics for its own source file
+ * (populated as the file is emitted). The build-mode `buildEnd` hook drains
+ * them here so it can report every file's diagnostics together instead of
+ * throwing on the first errored file — which would otherwise abort the build
+ * before the remaining files are ever checked.
+ */
+export function collectEmittedDiagnostics(
+  outputFiles: Map<string, EmitFileResult>,
+): { errors: string[]; warnings: string[] } {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+
+  for (const result of outputFiles.values()) {
+    if (result.errors?.length) {
+      errors.push(...result.errors.map(diagnosticMessageToString));
+    }
+    if (result.warnings?.length) {
+      warnings.push(...result.warnings.map(diagnosticMessageToString));
+    }
+  }
+
+  return { errors, warnings };
+}
+
+function diagnosticMessageToString(
+  message: string | ts.DiagnosticMessageChain,
+): string {
+  return typeof message === 'string'
+    ? message
+    : ts.flattenDiagnosticMessageText(message, '\n');
+}
+
+/**
+ * Format a TypeScript/Angular diagnostic as `file:line:column: message`.
+ *
+ * This mirrors the Compilation API path's `groupDiagnosticsByFile` output so
+ * both compilation paths report diagnostics in the same shape — the default
+ * path previously discarded the location and emitted only the message text.
+ * Line/column are 1-based (matching `tsc` and editor gutters). Diagnostics
+ * without a source location (program-wide / option diagnostics) fall back to
+ * the bare flattened message.
+ */
+export function formatDiagnosticWithLocation(
+  diagnostic: ts.Diagnostic,
+): string {
+  const text = ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n');
+
+  if (!diagnostic.file || diagnostic.start == null) {
+    return text;
+  }
+
+  const { line, character } = diagnostic.file.getLineAndCharacterOfPosition(
+    diagnostic.start,
+  );
+
+  return `${normalizePath(diagnostic.file.fileName)}:${line + 1}:${
+    character + 1
+  }: ${text}`;
+}
+
+// Keyed by SourceFile identity — invalidation recreates source files, so a
+// reused object is guaranteed to produce the same HMR update module.
+const hmrMetadataCache = new WeakMap<
+  ts.SourceFile,
+  {
+    hmrUpdateCode: string | null | undefined;
+    hmrEligible: boolean;
+    className?: string;
+  }
+>();
+
+/**
+ * @internal
+ */
 export function getFileMetadata(
   program: ts.BuilderProgram,
   angularCompiler?: NgtscProgram['compiler'],
@@ -1570,14 +1774,7 @@ export function getFileMetadata(
   disableTypeChecking?: boolean,
 ) {
   const ts = require('typescript');
-  return (
-    file: string,
-  ): {
-    errors?: string[];
-    warnings?: (string | ts.DiagnosticMessageChain)[];
-    hmrUpdateCode?: string | null;
-    hmrEligible?: boolean;
-  } => {
+  return (file: string) => {
     const sourceFile = program.getSourceFile(file);
     if (!sourceFile) {
       return {};
@@ -1592,28 +1789,38 @@ export function getFileMetadata(
 
     const errors = diagnostics
       .filter((d) => d.category === ts.DiagnosticCategory?.Error)
-      .map((d) =>
-        typeof d.messageText === 'object'
-          ? d.messageText.messageText
-          : d.messageText,
-      );
+      .map(formatDiagnosticWithLocation);
 
     const warnings = diagnostics
       .filter((d) => d.category === ts.DiagnosticCategory?.Warning)
-      .map((d) => d.messageText);
+      .map(formatDiagnosticWithLocation);
 
     let hmrUpdateCode: string | null | undefined = undefined;
 
     let hmrEligible = false;
     if (liveReload) {
-      for (const node of sourceFile.statements) {
-        if (ts.isClassDeclaration(node) && (node as any).name != null) {
-          hmrUpdateCode = angularCompiler?.emitHmrUpdateModule(node as any);
-          if (hmrUpdateCode) {
-            classNames.set(file, (node as any).name.getText());
-            hmrEligible = true;
+      let cached = hmrMetadataCache.get(sourceFile);
+
+      if (!cached) {
+        cached = { hmrUpdateCode: undefined, hmrEligible: false };
+        for (const node of sourceFile.statements) {
+          if (ts.isClassDeclaration(node) && (node as any).name != null) {
+            cached.hmrUpdateCode = angularCompiler?.emitHmrUpdateModule(
+              node as any,
+            );
+            if (!!cached.hmrUpdateCode) {
+              cached.className = (node as any).name.getText();
+              cached.hmrEligible = true;
+            }
           }
         }
+        hmrMetadataCache.set(sourceFile, cached);
+      }
+
+      hmrUpdateCode = cached.hmrUpdateCode;
+      hmrEligible = cached.hmrEligible;
+      if (cached.className != null) {
+        classNames.set(file, cached.className);
       }
     }
 
@@ -1693,10 +1900,15 @@ function getFilenameFromPath(id: string): string {
  * Checks for vitest run from the command line
  * @returns boolean
  */
-export function isTestWatchMode(args: string[] = process.argv): boolean {
+export function isTestWatchMode(args = process.argv) {
   // vitest --run
   const hasRun = args.find((arg) => arg.includes('--run'));
   if (hasRun) {
+    return false;
+  }
+
+  // vitest run
+  if (args.includes('run')) {
     return false;
   }
 
