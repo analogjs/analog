@@ -8,11 +8,7 @@ import {
   linkedSignal,
   untracked,
 } from '@angular/core';
-import {
-  getLocationChangeInfo,
-  handleHashScroll,
-  trimPathRight,
-} from '@tanstack/router-core';
+import { getLocationChangeInfo, trimPathRight } from '@tanstack/router-core';
 import { batch } from '@tanstack/angular-store';
 import {
   BehaviorSubject,
@@ -85,11 +81,11 @@ export class Transitioner implements OnInit {
         this.router.emit({
           type: 'onLoad',
           ...getLocationChangeInfo(
-            this.router.stores.location.state,
-            this.router.stores.resolvedLocation.state,
+            this.router.stores.location.get(),
+            this.router.stores.resolvedLocation.get(),
           ),
         });
-        this.router.stores.status.setState(() => 'idle');
+        this.router.stores.status.set(() => 'idle');
       }
     }),
   );
@@ -101,8 +97,8 @@ export class Transitioner implements OnInit {
         this.router.emit({
           type: 'onBeforeRouteMount',
           ...getLocationChangeInfo(
-            this.router.stores.location.state,
-            this.router.stores.resolvedLocation.state,
+            this.router.stores.location.get(),
+            this.router.stores.resolvedLocation.get(),
           ),
         });
       }
@@ -114,8 +110,8 @@ export class Transitioner implements OnInit {
       // The router was pending and now it's not
       if (previousIsAnyPending && !isAnyPending) {
         const changeInfo = getLocationChangeInfo(
-          this.router.stores.location.state,
-          this.router.stores.resolvedLocation.state,
+          this.router.stores.location.get(),
+          this.router.stores.resolvedLocation.get(),
         );
         this.router.emit({
           type: 'onResolved',
@@ -123,15 +119,11 @@ export class Transitioner implements OnInit {
         });
 
         batch(() => {
-          this.router.stores.status.setState(() => 'idle');
-          this.router.stores.resolvedLocation.setState(
-            () => this.router.stores.location.state,
+          this.router.stores.status.set(() => 'idle');
+          this.router.stores.resolvedLocation.set(() =>
+            this.router.stores.location.get(),
           );
         });
-
-        if (changeInfo.hrefChanged) {
-          handleHashScroll(this.router);
-        }
       }
     }),
   );
@@ -163,7 +155,7 @@ export class Transitioner implements OnInit {
         const tryLoad = async () => {
           try {
             await this.router.load();
-            this.router.stores.status.setState(() => 'idle');
+            this.router.stores.status.set(() => 'idle');
           } catch (err) {
             console.error(err);
           }

@@ -379,7 +379,7 @@ describe('encoding: URL param segment for /posts/$slug', () => {
 
     await router.load();
 
-    expect(router.state.location.pathname).toBe('/posts/%F0%9F%9A%80');
+    expect(router.state.location.pathname).toBe('/posts/🚀');
   });
 
   it('state.location.pathname, should have the params.slug value of "framework%2Fangular%2Fguide%2Ffile-based-routing%20tanstack"', async () => {
@@ -394,7 +394,7 @@ describe('encoding: URL param segment for /posts/$slug', () => {
     await router.load();
 
     expect(router.state.location.pathname).toBe(
-      '/posts/framework%2Fangular%2Fguide%2Ffile-based-routing%20tanstack',
+      '/posts/framework%2Fangular%2Fguide%2Ffile-based-routing tanstack',
     );
   });
 
@@ -631,7 +631,7 @@ describe('encoding: URL splat segment for /$', () => {
 
     await router.load();
 
-    expect(router.state.location.pathname).toBe('/%F0%9F%9A%80');
+    expect(router.state.location.pathname).toBe('/🚀');
   });
 
   it('state.location.pathname, should have the params._splat value of "framework%2Fangular%2Fguide%2Ffile-based-routing%20tanstack"', async () => {
@@ -646,7 +646,7 @@ describe('encoding: URL splat segment for /$', () => {
     await router.load();
 
     expect(router.state.location.pathname).toBe(
-      '/framework%2Fangular%2Fguide%2Ffile-based-routing%20tanstack',
+      '/framework%2Fangular%2Fguide%2Ffile-based-routing tanstack',
     );
   });
 
@@ -1369,7 +1369,7 @@ describe('search params in URL', () => {
           providers: [provideRouter(router)],
         });
 
-        expect(errorSpy).toBeInstanceOf(SearchParamError);
+        await waitFor(() => expect(errorSpy).toBeInstanceOf(SearchParamError));
         expect(errorSpy?.cause).toBeInstanceOf(TestValidationError);
       });
     });

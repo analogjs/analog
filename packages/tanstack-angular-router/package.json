@@ -31,7 +31,7 @@
     "rxjs": "^7.8.0"
   },
   "dependencies": {
-    "@tanstack/angular-store": "^0.9.3",
+    "@tanstack/angular-store": "^0.11.0",
     "@tanstack/history": "*",
     "@tanstack/router-core": "*",
     "jsesc": "^3.0.2",
@@ -40,14 +40,14 @@
     "tslib": "^2.3.0"
   },
   "devDependencies": {
-    "@analogjs/vite-plugin-angular": "3.0.0-alpha.19",
-    "@analogjs/vitest-angular": "3.0.0-alpha.19",
-    "@testing-library/angular": "^17.3.7",
+    "@analogjs/vite-plugin-angular": "2.7.0-beta.2",
+    "@analogjs/vitest-angular": "2.7.0-beta.2",
+    "@testing-library/angular": "^19.4.1",
     "@testing-library/dom": "^10.4.0",
     "@testing-library/jest-dom": "^6.6.3",
-    "ng-packagr": "^20.0.0",
+    "ng-packagr": "^22.0.0",
     "premove": "^4.0.0",
-    "typescript": "~5.8.0",
+    "typescript": "~6.0.0",
     "zod": "^3.23.8"
   },
   "sideEffects": false,

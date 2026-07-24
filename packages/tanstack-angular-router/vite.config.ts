@@ -1,15 +1,17 @@
 /// <reference types="vitest" />
 
+import angular from '@analogjs/vite-plugin-angular';
 import { defineConfig } from 'vite';
 
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => {
   return {
     root: __dirname,
-    cacheDir: `../../node_modules/.vitest`,
+    cacheDir: `../../node_modules/.vite/tanstack-angular-router`,
     resolve: {
       tsconfigPaths: true,
     },
+    plugins: [angular()],
     test: {
       reporters: ['default'],
       globals: true,

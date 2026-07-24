@@ -4,6 +4,7 @@
 /dist
 /tmp
 /out-tsc
+packages/*/dist
 
 # conformance test fixtures
 .angular-conformance

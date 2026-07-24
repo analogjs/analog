@@ -71,6 +71,12 @@
       "libs/card": ["libs/card/src/index.ts"],
       "my-package": ["./dist/libs/my-package", "libs/my-package/src/index.ts"],
       "shared/feature": ["libs/shared/feature/src/index.ts"],
+      "tanstack-angular-router-experimental": [
+        "packages/tanstack-angular-router/src/index.ts"
+      ],
+      "tanstack-angular-router-devtools-experimental": [
+        "packages/tanstack-angular-router-devtools/src/index.ts"
+      ],
       "vitest-angular": [
         "./node_modules/@analogjs/vitest-angular",
         "packages/vitest-angular/src/index.ts"

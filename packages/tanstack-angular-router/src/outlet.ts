@@ -74,8 +74,8 @@ export class OnRendered {
         this.router.emit({
           type: 'onRendered',
           ...getLocationChangeInfo(
-            this.router.stores.location.state,
-            this.router.stores.resolvedLocation.state,
+            this.router.stores.location.get(),
+            this.router.stores.resolvedLocation.get(),
           ),
         });
       });
@@ -94,9 +94,6 @@ export const MATCH_ID = new InjectionToken<string>('MATCH_ID');
   template: ``,
   hostDirectives: [OnRendered],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: {
-    '[attr.data-matchId]': 'matchId()',
-  },
 })
 export class RouteMatch {
   matchId = input.required<string>();
