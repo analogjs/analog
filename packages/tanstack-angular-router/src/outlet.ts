@@ -12,13 +12,7 @@ import {
   input,
 } from '@angular/core';
 import { toObservable } from '@angular/core/rxjs-interop';
-import {
-  createControlledPromise,
-  getLocationChangeInfo,
-  isNotFound,
-  isRedirect,
-  rootRouteId,
-} from '@tanstack/router-core';
+import { isNotFound } from '@tanstack/router-core';
 import {
   catchError,
   combineLatest,
@@ -29,7 +23,6 @@ import {
   switchMap,
   take,
   throwError,
-  withLatestFrom,
 } from 'rxjs';
 import invariant from 'tiny-invariant';
 import warning from 'tiny-warning';
@@ -45,47 +38,7 @@ import type { ComponentRef, Type } from '@angular/core';
 import type { Subscription } from 'rxjs';
 
 @Directive()
-export class OnRendered {
-  private match = inject(RouteMatch);
-  private router = injectRouter();
-
-  private parentRouteId$ = combineLatest([
-    this.match.matchId$,
-    routerState$({ select: (s) => s.matches }),
-  ]).pipe(
-    map(
-      ([matchId, matches]) =>
-        matches.find((d) => d.id === matchId)?.routeId as string,
-    ),
-    distinctUntilChanged(shallow),
-  );
-  private location$ = routerState$({
-    select: (s) => s.resolvedLocation?.state.key,
-  });
-
-  constructor() {
-    let subscription: Subscription | undefined = undefined;
-    afterNextRender(() => {
-      subscription = combineLatest([
-        this.parentRouteId$,
-        this.location$,
-      ]).subscribe(([parentRouteId]) => {
-        if (!parentRouteId || parentRouteId !== rootRouteId) return;
-        this.router.emit({
-          type: 'onRendered',
-          ...getLocationChangeInfo(
-            this.router.stores.location.get(),
-            this.router.stores.resolvedLocation.get(),
-          ),
-        });
-      });
-    });
-
-    inject(DestroyRef).onDestroy(() => {
-      subscription?.unsubscribe();
-    });
-  }
-}
+export class OnRendered {}
 
 export const MATCH_ID = new InjectionToken<string>('MATCH_ID');
 
@@ -105,7 +58,9 @@ export class RouteMatch {
   private environmentInjector = inject(EnvironmentInjector);
 
   matchId$ = toObservable(this.matchId);
-  private resetKey$ = routerState$({ select: (s) => s.loadedAt.toString() });
+  private resetKey$ = routerState$({
+    select: (s) => s.location.state.__TSR_key ?? s.location.href,
+  });
   private matches$ = routerState$({ select: (s) => s.matches });
   private routeId$ = combineLatest([this.matchId$, this.matches$]).pipe(
     map(
@@ -161,49 +116,6 @@ export class RouteMatch {
     map(({ match }) => match),
     distinctUntilChanged((a, b) => a.id === b.id && a.status === b.status),
   );
-  private matchLoad$ = this.match$.pipe(
-    withLatestFrom(this.matchRoute$),
-    switchMap(([match, matchRoute]) => {
-      const loadPromise = this.router.getMatch(match.id)?._nonReactive
-        .loadPromise;
-      if (!loadPromise) return Promise.resolve() as any;
-
-      if (match.status === 'pending') {
-        const pendingMinMs =
-          matchRoute.options.pendingMinMs ??
-          this.router.options.defaultPendingMinMs;
-        let minPendingPromise = this.router.getMatch(match.id)?._nonReactive
-          .minPendingPromise;
-
-        if (pendingMinMs && !minPendingPromise) {
-          // Create a promise that will resolve after the minPendingMs
-          if (!this.router.isServer) {
-            minPendingPromise = createControlledPromise<void>();
-            Promise.resolve().then(() => {
-              this.router.updateMatch(match.id, (prev) => ({
-                ...prev,
-                minPendingPromise,
-              }));
-            });
-
-            setTimeout(() => {
-              minPendingPromise?.resolve();
-              // We've handled the minPendingPromise, so we can delete it
-              this.router.updateMatch(match.id, (prev) => ({
-                ...prev,
-                minPendingPromise: undefined,
-              }));
-            }, pendingMinMs);
-          }
-        }
-
-        return minPendingPromise?.then(() => loadPromise) || loadPromise;
-      }
-
-      return loadPromise;
-    }),
-    distinctUntilChanged(shallow),
-  );
 
   private run$ = this.routeId$.pipe(
     switchMap((routeId) => {
@@ -235,6 +147,8 @@ export class RouteMatch {
               notFoundCmp = route.options.notFoundComponent();
             }
 
+            this.cmp = undefined;
+            this.cmpRef = undefined;
             const injector = this.router.getRouteInjector(
               route.id + '-not-found',
               this.injector,
@@ -248,22 +162,20 @@ export class RouteMatch {
             } as const);
           }
 
-          if (match.status === 'redirected' || match.status === 'pending') {
-            if (match.status === 'redirected') {
-              invariant(isRedirect(match.error), 'Expected a redirect error');
-            }
-
-            return this.matchLoad$.pipe(
-              withLatestFrom(this.pendingComponent$),
-              switchMap(([, pendingComponent]) => {
+          if (match.status === 'pending') {
+            return this.pendingComponent$.pipe(
+              take(1),
+              map((pendingComponent) => {
                 const pendingCmp = pendingComponent?.();
-                if (!pendingCmp) return of(null);
-                return of({
+                if (!pendingCmp) return null;
+                this.cmp = undefined;
+                this.cmpRef = undefined;
+                return {
                   component: pendingCmp,
                   injector: null,
                   environmentInjector: null,
                   clearView: true,
-                } as const);
+                } as const;
               }),
             );
           }
@@ -272,6 +184,8 @@ export class RouteMatch {
             return this.errorComponent$.pipe(
               take(1),
               switchMap((errorComponent) => {
+                this.cmp = undefined;
+                this.cmpRef = undefined;
                 const errorCmp = errorComponent?.() || DefaultError;
                 const injector = this.router.getRouteInjector(
                   route.id + '-error',
@@ -416,7 +330,7 @@ export class Outlet {
         );
         return false;
       }
-      return parentMatch.globalNotFound;
+      return Boolean(parentMatch._notFound);
     }),
   );
 
@@ -427,15 +341,6 @@ export class Outlet {
       return matches[index + 1]?.id;
     }),
     distinctUntilChanged(shallow),
-  );
-  private matchLoad$ = this.childMatchId$.pipe(
-    switchMap((childMatchId) => {
-      if (!childMatchId) return Promise.resolve() as any;
-      const loadPromise =
-        this.router.getMatch(childMatchId)?._nonReactive.loadPromise;
-      if (!loadPromise) return Promise.resolve() as any;
-      return loadPromise;
-    }),
   );
 
   private renderedId?: string;
@@ -489,19 +394,6 @@ export class Outlet {
       }
 
       this.cmpRef = undefined;
-
-      if (childMatchId === rootRouteId) {
-        return this.matchLoad$.pipe(
-          map(() => {
-            return {
-              component: this.defaultPendingComponent,
-              injector: null,
-              clearView: true,
-              childMatchId: null,
-            } as const;
-          }),
-        );
-      }
 
       this.renderedId = childMatchId;
       return of({

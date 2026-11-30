@@ -24,7 +24,7 @@ import { ERROR_COMPONENT_CONTEXT } from './route';
         <pre
           style="font-size: 0.7em; border: 1px solid red; border-radius: 0.25rem; padding: 0.3rem; color: red; overflow: auto"
         >
-          @if (context.error.message; as message) {
+          @if (errorMessage; as message) {
             <code>{{ message }}</code>
           }
         </pre>
@@ -43,4 +43,12 @@ import { ERROR_COMPONENT_CONTEXT } from './route';
 export class DefaultError {
   protected context = inject(ERROR_COMPONENT_CONTEXT);
   protected show = signal(false);
+
+  protected get errorMessage(): string | undefined {
+    const error = this.context.error;
+    if (error && typeof error === 'object' && 'message' in error) {
+      return typeof error.message === 'string' ? error.message : undefined;
+    }
+    return undefined;
+  }
 }

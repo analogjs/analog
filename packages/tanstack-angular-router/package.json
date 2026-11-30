@@ -31,36 +31,34 @@
     "rxjs": "^7.8.0"
   },
   "dependencies": {
-    "@tanstack/angular-store": "^0.11.0",
-    "@tanstack/history": "*",
-    "@tanstack/router-core": "*",
-    "jsesc": "^3.0.2",
-    "tiny-invariant": "^1.3.3",
-    "tiny-warning": "^1.0.3",
-    "tslib": "^2.3.0"
+    "@tanstack/angular-store": "catalog:",
+    "@tanstack/history": "catalog:",
+    "@tanstack/router-core": "catalog:",
+    "jsesc": "catalog:",
+    "tiny-invariant": "catalog:",
+    "tiny-warning": "catalog:",
+    "tslib": "catalog:"
   },
   "devDependencies": {
-    "@analogjs/vite-plugin-angular": "2.7.0-beta.2",
-    "@analogjs/vitest-angular": "2.7.0-beta.2",
-    "@testing-library/angular": "^19.4.1",
-    "@testing-library/dom": "^10.4.0",
-    "@testing-library/jest-dom": "^6.6.3",
-    "ng-packagr": "^22.0.0",
-    "premove": "^4.0.0",
-    "typescript": "~6.0.0",
-    "zod": "^3.23.8"
+    "@analogjs/vite-plugin-angular": "workspace:*",
+    "@analogjs/vitest-angular": "workspace:*",
+    "@testing-library/angular": "catalog:",
+    "@testing-library/dom": "catalog:",
+    "@testing-library/jest-dom": "catalog:",
+    "ng-packagr": "catalog:",
+    "typescript": "catalog:",
+    "zod": "catalog:"
   },
   "sideEffects": false,
   "type": "module",
-  "types": "./types/src/index.d.ts",
-  "module": "./fesm2022/analogjs-tanstack-angular-router.mjs",
   "exports": {
     "./package.json": {
       "default": "./package.json"
     },
     ".": {
-      "types": "./types/src/index.d.ts",
-      "default": "./fesm2022/analogjs-tanstack-angular-router.mjs"
+      "types": "./dist/types/src/index.d.ts",
+      "import": "./dist/fesm2022/analogjs-tanstack-angular-router.mjs",
+      "default": "./dist/fesm2022/analogjs-tanstack-angular-router.mjs"
     }
   }
 }

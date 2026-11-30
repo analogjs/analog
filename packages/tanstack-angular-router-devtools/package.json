@@ -32,28 +32,27 @@
     "rxjs": "^7.8.0"
   },
   "dependencies": {
-    "@tanstack/router-devtools-core": "*",
-    "solid-js": "^1.9.5",
-    "tslib": "^2.3.0"
+    "@tanstack/router-devtools-core": "catalog:",
+    "solid-js": "catalog:",
+    "tslib": "catalog:"
   },
   "devDependencies": {
-    "@analogjs/vite-plugin-angular": "2.7.0-beta.2",
-    "@analogjs/vitest-angular": "2.7.0-beta.2",
-    "ng-packagr": "^22.0.0",
-    "premove": "^4.0.0",
-    "typescript": "~6.0.0"
+    "@analogjs/vite-plugin-angular": "workspace:*",
+    "@analogjs/vitest-angular": "workspace:*",
+    "ng-packagr": "catalog:",
+    "tanstack-angular-router-experimental": "workspace:*",
+    "typescript": "catalog:"
   },
   "sideEffects": false,
   "type": "module",
-  "types": "./types/src/index.d.ts",
-  "module": "./fesm2022/analogjs-tanstack-angular-router-devtools.mjs",
   "exports": {
     "./package.json": {
       "default": "./package.json"
     },
     ".": {
-      "types": "./types/src/index.d.ts",
-      "default": "./fesm2022/analogjs-tanstack-angular-router-devtools.mjs"
+      "types": "./dist/types/src/index.d.ts",
+      "import": "./dist/fesm2022/analogjs-tanstack-angular-router-devtools.mjs",
+      "default": "./dist/fesm2022/analogjs-tanstack-angular-router-devtools.mjs"
     }
   }
 }

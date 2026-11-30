@@ -10,12 +10,12 @@
     "assert-deps": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "node tools/scripts/assert-project-dependency.mts tanstack-angular-router-devtools vite-plugin-angular"
+        "command": "node tools/scripts/assert-project-dependency.mts tanstack-angular-router-devtools build vite-plugin-angular:build tanstack-angular-router:build"
       }
     },
     "build": {
       "executor": "nx:run-commands",
-      "cache": false,
+      "cache": true,
       "dependsOn": [
         "assert-deps",
         "vite-plugin-angular:build",
@@ -31,11 +31,7 @@
         "parallel": false
       }
     },
-    "lint": {
-      "executor": "@nx/eslint:lint"
-    },
     "test": {
-      "executor": "@nx/vitest:test",
       "dependsOn": ["build", "^build"]
     },
     "version": {

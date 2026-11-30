@@ -15,8 +15,6 @@ export {
   functionalUpdate,
   interpolatePath,
   isMatch,
-  isPlainArray,
-  isPlainObject,
   joinPaths,
   parseSearchWith, // SSR
   replaceEqualDeep,
@@ -79,7 +77,6 @@ export type {
   InferDescendantToPaths,
   InferFullSearchSchema,
   InferFullSearchSchemaInput,
-  InjectedHtmlEntry,
   IntersectAssign,
   LazyRouteOptions,
   LinkOptions,

@@ -11,11 +11,7 @@
     "useDefineForClassFields": false,
     "moduleResolution": "bundler",
     "rootDir": ".",
-    "paths": {
-      "@analogjs/tanstack-angular-router": [
-        "../tanstack-angular-router/dist/types/src/index.d.ts"
-      ]
-    }
+    "composite": false
   },
   "exclude": [
     "**/tests/**",

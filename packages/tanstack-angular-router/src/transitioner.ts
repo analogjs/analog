@@ -5,22 +5,10 @@ import {
   Directive,
   afterNextRender,
   inject,
-  linkedSignal,
   untracked,
 } from '@angular/core';
-import { getLocationChangeInfo, trimPathRight } from '@tanstack/router-core';
-import { batch } from '@tanstack/angular-store';
-import {
-  BehaviorSubject,
-  Subscription,
-  combineLatest,
-  distinctUntilChanged,
-  map,
-  tap,
-} from 'rxjs';
-import { toSignal } from '@angular/core/rxjs-interop';
+import { trimPathRight } from '@tanstack/router-core';
 import { injectRouter } from './router';
-import { routerState$ } from './router-state';
 
 import type { OnInit } from '@angular/core';
 
@@ -31,114 +19,16 @@ export class Transitioner implements OnInit {
   private document = inject(DOCUMENT);
   private cdr = inject(ChangeDetectorRef);
 
-  private matches$ = routerState$({ select: (s) => s.matches });
-  private hasPendingMatches$ = this.matches$.pipe(
-    map((matches) => matches.some((d) => d.status === 'pending')),
-    distinctUntilChanged(),
-  );
-  private isLoading$ = routerState$({ select: (s) => s.isLoading });
-  private previousIsLoading = linkedSignal({
-    source: toSignal(this.isLoading$),
-    computation: (src, prev) => prev?.source ?? src,
-  });
-
-  private isTransitioning$ = new BehaviorSubject(false);
-  private isAnyPending$ = combineLatest([
-    this.isLoading$,
-    this.isTransitioning$,
-    this.hasPendingMatches$,
-  ]).pipe(
-    map(
-      ([isLoading, isTransitioning, hasPendingMatches]) =>
-        isLoading || isTransitioning || hasPendingMatches,
-    ),
-    distinctUntilChanged(),
-  );
-
-  private previousIsAnyPending = linkedSignal({
-    source: toSignal(this.isAnyPending$),
-    computation: (src, prev) => prev?.source ?? src,
-  });
-
-  private isPagePending$ = combineLatest([
-    this.isLoading$,
-    this.hasPendingMatches$,
-  ]).pipe(
-    map(([isLoading, hasPendingMatches]) => isLoading || hasPendingMatches),
-    distinctUntilChanged(),
-  );
-  private previousIsPagePending = linkedSignal({
-    source: toSignal(this.isPagePending$),
-    computation: (src, prev) => prev?.source ?? src,
-  });
-
   private mountLoadForRouter = { router: this.router, mounted: false };
-
-  private load$ = this.isLoading$.pipe(
-    tap((isLoading) => {
-      const previousIsLoading = untracked(this.previousIsLoading);
-      if (previousIsLoading && !isLoading) {
-        this.router.emit({
-          type: 'onLoad',
-          ...getLocationChangeInfo(
-            this.router.stores.location.get(),
-            this.router.stores.resolvedLocation.get(),
-          ),
-        });
-        this.router.stores.status.set(() => 'idle');
-      }
-    }),
-  );
-  private pagePending$ = this.isPagePending$.pipe(
-    tap((isPagePending) => {
-      const previousIsPagePending = untracked(this.previousIsPagePending);
-      // emit onBeforeRouteMount
-      if (previousIsPagePending && !isPagePending) {
-        this.router.emit({
-          type: 'onBeforeRouteMount',
-          ...getLocationChangeInfo(
-            this.router.stores.location.get(),
-            this.router.stores.resolvedLocation.get(),
-          ),
-        });
-      }
-    }),
-  );
-  private pending$ = this.isAnyPending$.pipe(
-    tap((isAnyPending) => {
-      const previousIsAnyPending = untracked(this.previousIsAnyPending);
-      // The router was pending and now it's not
-      if (previousIsAnyPending && !isAnyPending) {
-        const changeInfo = getLocationChangeInfo(
-          this.router.stores.location.get(),
-          this.router.stores.resolvedLocation.get(),
-        );
-        this.router.emit({
-          type: 'onResolved',
-          ...changeInfo,
-        });
-
-        batch(() => {
-          this.router.stores.status.set(() => 'idle');
-          this.router.stores.resolvedLocation.set(() =>
-            this.router.stores.location.get(),
-          );
-        });
-      }
-    }),
-  );
 
   constructor() {
     if (!this.router.isServer) {
-      this.router.startTransition = (fn) => {
-        this.isTransitioning$.next(true);
+      this.router.startTransition = async (fn) => {
         fn();
-        this.isTransitioning$.next(false);
         this.cdr.detectChanges();
+        return true;
       };
     }
-
-    const subscription = new Subscription();
 
     // Try to load the initial location
     afterNextRender(() => {
@@ -147,7 +37,9 @@ export class Transitioner implements OnInit {
         if (
           (typeof window !== 'undefined' && this.router.ssr) ||
           (this.mountLoadForRouter.router === this.router &&
-            this.mountLoadForRouter.mounted)
+            this.mountLoadForRouter.mounted) ||
+          this.router.stores.resolvedLocation.get()?.href ===
+            this.router.latestLocation.href
         ) {
           return;
         }
@@ -155,20 +47,13 @@ export class Transitioner implements OnInit {
         const tryLoad = async () => {
           try {
             await this.router.load();
-            this.router.stores.status.set(() => 'idle');
           } catch (err) {
             console.error(err);
           }
         };
         void tryLoad();
       });
-
-      subscription.add(this.load$.subscribe());
-      subscription.add(this.pagePending$.subscribe());
-      subscription.add(this.pending$.subscribe());
     });
-
-    this.destroyRef.onDestroy(() => subscription.unsubscribe());
   }
 
   ngOnInit() {

@@ -106,6 +106,9 @@ export class Link {
   private includeSearchActiveOptions = computed(
     () => this.activeOptions().includeSearch,
   );
+  private explicitUndefinedActiveOptions = computed(
+    () => this.activeOptions().explicitUndefined,
+  );
 
   protected type = computed(() => {
     const to = this.to();
@@ -178,11 +181,19 @@ export class Link {
       toObservable(this.next),
       toObservable(this.exactActiveOptions),
       toObservable(this.includeSearchActiveOptions),
+      toObservable(this.explicitUndefinedActiveOptions),
       toObservable(this.includeHashActiveOptions),
       routerState$({ select: (s) => s.location }),
     ]).pipe(
       map(
-        ([next, exact, includeSearchOptions, includeHashOptions, location]) => {
+        ([
+          next,
+          exact,
+          includeSearchOptions,
+          explicitUndefinedOptions,
+          includeHashOptions,
+          location,
+        ]) => {
           if (!next) return false;
           if (exact) {
             const testExact = exactPathTest(
@@ -210,10 +221,12 @@ export class Link {
 
           const includeSearch = includeSearchOptions ?? true;
           if (includeSearch) {
-            const searchTest = deepEqual(location.search, next.search, {
-              partial: !exact,
-              ignoreUndefined: !(includeSearchOptions ?? true),
-            });
+            const searchTest = deepEqual(
+              location.search,
+              next.search,
+              !exact,
+              explicitUndefinedOptions ?? false,
+            );
             if (!searchTest) {
               return false;
             }

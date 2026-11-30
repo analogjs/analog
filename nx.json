@@ -115,6 +115,8 @@
         "packages/platform/**/*",
         "packages/router/**/*",
         "packages/storybook-angular/**/*",
+        "packages/tanstack-angular-router/**/*",
+        "packages/tanstack-angular-router-devtools/**/*",
         "packages/vite-plugin-angular/**/*",
         "packages/vite-plugin-angular-tools/**/*",
         "packages/tsrx-angular/**/*",

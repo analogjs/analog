@@ -60,7 +60,14 @@ catalog:
   '@tailwindcss/vite': ^4.2.2
   '@standard-schema/spec': ^1.1.0
   '@tanstack/angular-query': 5.108.0
+  '@tanstack/angular-store': ^0.11.3
+  '@tanstack/history': ^1.162.5
   '@tanstack/query-core': 5.108.0
+  '@tanstack/router-core': ^1.171.39
+  '@tanstack/router-devtools-core': ^1.168.4
+  '@testing-library/angular': ^19.6.0
+  '@testing-library/dom': ^10.4.0
+  '@testing-library/jest-dom': ^6.6.3
   '@tsrx/core': ^0.6.2
   '@types/hast': ^3.0.4
   '@types/node': ^25.5.0
@@ -126,6 +133,7 @@ catalog:
   happy-dom: ^20.8.9
   jiti: 2.6.1
   jsdom: 29.0.2
+  jsesc: ^3.0.2
   jsonc-eslint-parser: ^3.1.0
   jsonc-parser: 3.3.1
   kolorist: ^1.8.0
@@ -175,10 +183,13 @@ catalog:
   semantic-release-replace-plugin: ^1.2.7
   shiki: ^1.29.2 || ^4.0.2
   sharp: ^0.34.5
+  solid-js: ^1.9.5
   srvx: ^1.0.8
   start-server-and-test: ^3.0.0
   storybook: 10.6.9
   tslib: ^2.3.0
+  tiny-invariant: ^1.3.3
+  tiny-warning: ^1.0.3
   tinyglobby: ^0.2.15
   tailwindcss: ^4.2.2
   ts-dedent: ^2.2.0

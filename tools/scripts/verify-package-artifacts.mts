@@ -148,6 +148,19 @@ const packageConfigs: Record<string, PackageValidationConfig> = {
       'packages/storybook-angular/dist/src/lib/start-storybook/start-storybook.js',
     ],
   },
+  'tanstack-angular-router': {
+    packageJsonPath: 'packages/tanstack-angular-router/dist/package.json',
+    requiredPaths: [
+      'packages/tanstack-angular-router/dist/fesm2022/analogjs-tanstack-angular-router.mjs',
+    ],
+  },
+  'tanstack-angular-router-devtools': {
+    packageJsonPath:
+      'packages/tanstack-angular-router-devtools/dist/package.json',
+    requiredPaths: [
+      'packages/tanstack-angular-router-devtools/dist/fesm2022/analogjs-tanstack-angular-router-devtools.mjs',
+    ],
+  },
   'vite-plugin-nitro': {
     packageJsonPath: 'packages/vite-plugin-nitro/dist/package.json',
     requiredPaths: ['packages/vite-plugin-nitro/dist/src/index.js'],

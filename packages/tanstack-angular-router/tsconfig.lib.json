@@ -10,7 +10,8 @@
     "target": "ES2022",
     "useDefineForClassFields": false,
     "moduleResolution": "bundler",
-    "rootDir": "."
+    "rootDir": ".",
+    "composite": false
   },
   "exclude": [
     "**/tests/**",

@@ -9,7 +9,7 @@ import {
   runInInjectionContext,
 } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
-import { combineLatest, distinctUntilChanged, map, of, switchMap } from 'rxjs';
+import { combineLatest, distinctUntilChanged, map } from 'rxjs';
 import { shallow } from './utils';
 import { DefaultError } from './default-error';
 import { MATCH_ID, RouteMatch } from './outlet';
@@ -33,50 +33,22 @@ export class Matches {
   private injector = inject(Injector);
   private vcr = inject(ViewContainerRef);
 
-  private defaultPendingComponent =
-    this.router.options.defaultPendingComponent?.();
-
-  private resetKey$ = routerState$({ select: (s) => s.loadedAt.toString() });
+  private resetKey$ = routerState$({
+    select: (s) => s.location.state.__TSR_key ?? s.location.href,
+  });
   private rootMatchId$ = routerState$({ select: (s) => s.matches[0]?.id });
-
-  private matchLoad$ = this.rootMatchId$.pipe(
-    switchMap((rootMatchId) => {
-      if (!rootMatchId) return of({ pending: false });
-      const loadPromise =
-        this.router.getMatch(rootMatchId)?._nonReactive.loadPromise;
-      if (!loadPromise) return of({ pending: false });
-      return of({ pending: true }).pipe(
-        switchMap(() => loadPromise.then(() => ({ pending: false }))),
-      );
-    }),
-  );
 
   private cmpRef?: ComponentRef<any>;
 
-  private run$ = this.matchLoad$.pipe(
-    switchMap(({ pending }) => {
-      if (pending) {
-        if (this.defaultPendingComponent) {
-          return of({
-            component: this.defaultPendingComponent,
-            clearView: true,
-            matchId: null,
-          } as const);
-        }
-        return of(null);
-      }
-
-      return combineLatest([this.rootMatchId$, this.resetKey$]).pipe(
-        map(([matchId]) => {
-          if (!matchId) return null;
-          if (this.cmpRef) return { clearView: false } as const;
-          return {
-            component: RouteMatch,
-            matchId,
-            clearView: true,
-          } as const;
-        }),
-      );
+  private run$ = combineLatest([this.rootMatchId$, this.resetKey$]).pipe(
+    map(([matchId]) => {
+      if (!matchId) return null;
+      if (this.cmpRef) return { clearView: false } as const;
+      return {
+        component: RouteMatch,
+        matchId,
+        clearView: true,
+      } as const;
     }),
   );
 
