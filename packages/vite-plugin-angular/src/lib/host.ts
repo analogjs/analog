@@ -18,6 +18,7 @@ import { debugStyles } from './utils/debug.js';
 import { reportStylesheetError } from './utils/stylesheet-warning.js';
 import type { SourceFileCache } from './utils/source-file-cache.js';
 import { EXCLUDED_TS_EXT_REGEX, TS_EXT_REGEX } from './utils/plugin-config.js';
+import { printComponentStylesheet } from './utils/devkit.js';
 
 export function augmentHostWithModuleResolution(
   host: ts.CompilerHost,
@@ -192,7 +193,9 @@ export function augmentHostWithResources(
       return null;
     }
 
-    return { content: stylesheetResult.code };
+    return {
+      content: await printComponentStylesheet(stylesheetResult.code, filename),
+    };
   };
 
   resourceHost.resourceNameToFileName = function (

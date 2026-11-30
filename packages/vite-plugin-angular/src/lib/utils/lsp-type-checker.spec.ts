@@ -154,6 +154,69 @@ describe.each<TypeCheckerOption>(['tsgo', 'tsrs'])(
         }
       },
     );
+
+    it("relocates a generic directive's type constructor in build mode", async () => {
+      const dir = realpathSync(mkdtempSync(resolve(tmpdir(), 'lsp-checker-')));
+      try {
+        writeFileSync(
+          resolve(dir, 'tsconfig.json'),
+          JSON.stringify({ compilerOptions: { strict: true, noEmit: true } }),
+        );
+        writeFileSync(
+          resolve(dir, 'panel.ts'),
+          'export class Panel<T> { value?: T; }\n',
+        );
+        const host = resolve(dir, 'host.ts');
+        const hostSource = 'export class Host {}\n';
+        writeFileSync(host, hostSource);
+        const app = resolve(dir, 'app.ts');
+        const appSource = 'export class App {}\n';
+        writeFileSync(app, appSource);
+        // NGP's TCB for a generic directive: the type constructor's annotation names the
+        // directive through the TCB's import alias, so both the binding and the alias inside
+        // its annotation are renamed when the block is relocated into the host document. The
+        // block's `this: App` type (an exported class) is rewritten to the host's import too.
+        const tcb = `${appSource}import * as i1 from './panel';\n/*tcb1*/\nconst _ctor1: <T = void>(init: Pick<i1.Panel<T>, 'value'>) => i1.Panel<T> = null!;\nfunction _tcb1(this: App) {\n  const _t1 = _ctor1({ value: 1 });\n  (this).missing;\n}\n`;
+        checker = new LspTypeChecker(resolve(dir, 'tsconfig.json'), option);
+        checker.queueFile(
+          host,
+          hostSource,
+          `${hostSource}/*tcb1*/\nfunction _tcb1(this: Host) {}\n`,
+        );
+        checker.queueFile(app, appSource, tcb);
+
+        const errors = await checker.flushQueue();
+        expect(errors).toHaveLength(1);
+        expect(errors[0]).toContain(`${app} (template)`);
+        expect(errors[0]).toContain("'missing'");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("reads the component's own private members, as ngtsc does", async () => {
+      const dir = realpathSync(mkdtempSync(resolve(tmpdir(), 'lsp-checker-')));
+      try {
+        writeFileSync(
+          resolve(dir, 'tsconfig.json'),
+          JSON.stringify({ compilerOptions: { strict: true, noEmit: true } }),
+        );
+        const app = resolve(dir, 'app.ts');
+        const source = 'export class App {\n  private secret = 1;\n}\n';
+        writeFileSync(app, source);
+        // `this.secret` and `(this).secret` are the template reading its own component; a
+        // template reference to another instance (`other`) still may not reach a private member.
+        const tcb = `${source}/*tcb1*/\nfunction _tcb1(this: App) {\n  this.secret;\n  (this).secret;\n  const other = null! as App;\n  other.secret;\n}\n`;
+        checker = new LspTypeChecker(resolve(dir, 'tsconfig.json'), option);
+        checker.queueFile(app, source, tcb);
+
+        expect(await checker.flushQueue(true)).toEqual([
+          expect.stringMatching(/error TS2341: Property 'secret' is private/),
+        ]);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
   },
 );
 

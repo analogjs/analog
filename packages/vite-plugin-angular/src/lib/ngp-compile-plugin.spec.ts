@@ -405,3 +405,68 @@ export class App {}
     expect(result?.code).toMatch(/ɵɵtext\(\d+, ["']Fixed["']\)/);
   });
 });
+
+describe.each([
+  { compilation: 'ngp' as const },
+  { compilation: 'ngtsc' as const, liveReload: false },
+])('component styles ($compilation)', (backend) => {
+  const tmp = resolve(import.meta.dirname, '../../../../tmp');
+  let root: string;
+  let server: ViteDevServer | undefined;
+
+  afterEach(async () => {
+    await server?.close();
+    server = undefined;
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('scopes a selector written across lines as @angular/build does', async () => {
+    mkdirSync(tmp, { recursive: true });
+    root = normalizePath(mkdtempSync(resolve(tmp, 'ngp-styles-')));
+    writeFileSync(
+      resolve(root, 'tsconfig.json'),
+      JSON.stringify({
+        compilerOptions: { strict: true, skipLibCheck: true, types: [] },
+        files: ['app.ts'],
+      }),
+    );
+    writeFileSync(
+      resolve(root, 'app.ts'),
+      `import { Component } from '@angular/core';
+
+@Component({
+  selector: 'app-root',
+  template: '<div class="a"><p class="b">Hi</p></div>',
+  styleUrl: './app.css',
+})
+export class App {}
+`,
+    );
+    // A formatter's usual layout for a long selector: one compound per line.
+    writeFileSync(
+      resolve(root, 'app.css'),
+      ':host(:is(\n    [data-x],\n    [data-y]\n  ))\n  > .a\n  > .b {\n  color: red;\n}\n',
+    );
+    server = await createServer({
+      configFile: false,
+      root,
+      logLevel: 'silent',
+      server: { middlewareMode: true, ws: false, watch: null },
+      optimizeDeps: { noDiscovery: true },
+      plugins: angular({
+        ...backend,
+        jit: false,
+        disableTypeChecking: true,
+        tsconfig: resolve(root, 'tsconfig.json'),
+      }),
+    });
+    const { code } = (await server.transformRequest('/app.ts'))!;
+
+    // Each compound carries its scoping attribute and the child combinators survive.
+    expect(code).toMatch(
+      /\[_nghost-%COMP%\]:is\(\[data-x\], ?\[data-y\]\) *> *\.a\[_ngcontent-%COMP%\] *> *\.b\[_ngcontent-%COMP%\]/,
+    );
+    // Never an attribute standing alone after a line break, which reads as a descendant.
+    expect(code).not.toMatch(/\\n\[_ngcontent-%COMP%\]/);
+  });
+});

@@ -36,7 +36,10 @@ import {
   type TsConfigResolutionContext,
 } from './utils/plugin-config.js';
 import { releaseCssPreprocessorWorkers } from './utils/css-preprocessor-workers.js';
-import { angularFullVersion } from './utils/devkit.js';
+import {
+  angularFullVersion,
+  printComponentStylesheet,
+} from './utils/devkit.js';
 import { findHmrComponentUpdates } from './utils/hmr-component-updates.js';
 import {
   LspTypeChecker,
@@ -644,7 +647,7 @@ export function ngpCompilePlugin(
               activeConfig,
             );
             result.deps?.forEach(watch);
-            return result.code;
+            return printComponentStylesheet(result.code, path);
           };
           return {
             ...metadata,

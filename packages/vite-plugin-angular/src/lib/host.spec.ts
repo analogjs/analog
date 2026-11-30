@@ -42,7 +42,8 @@ describe('augmentHostWithResources', () => {
       '/* /project/src/app/demo.component.css */\n.demo { color: red; }',
       '/project/src/app/demo.component.css?direct',
     );
-    expect(result).toEqual({ content: '.demo{color:red}' });
+    // Printed by esbuild, as @angular/build hands stylesheets to Angular's compiler.
+    expect(result).toEqual({ content: '.demo {\n  color: red;\n}\n' });
   });
 
   it('warns when a stylesheet cannot be processed', async () => {

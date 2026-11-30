@@ -114,8 +114,47 @@ class JavaScriptTransformer extends AngularJavaScriptTransformerClass {
   }
 }
 
+// @angular/build's own esbuild, which bundles every component stylesheet before Angular's
+// compiler scopes it.
+interface EsbuildCssTransform {
+  transform(
+    code: string,
+    options: { loader: 'css'; sourcefile: string; logLevel: 'silent' },
+  ): Promise<{ code: string }>;
+}
+let angularEsbuild: EsbuildCssTransform | undefined;
+
+/**
+ * Prints a component stylesheet the way @angular/build hands it to Angular's compiler: through
+ * esbuild, which puts each selector on one line. Angular's style encapsulation (`ShadowCss`)
+ * does not expect a selector broken across lines: in `.a\n  > .b` it places the scoping attribute
+ * after the line break (`.a\n[_ngcontent-x] > .b`), which turns a child combinator into a
+ * descendant one. Stylesheets esbuild cannot parse are returned unchanged, to fail where they
+ * would have before.
+ */
+async function printComponentStylesheet(
+  code: string,
+  filename: string,
+): Promise<string> {
+  angularEsbuild ??= createRequire(
+    require.resolve('@angular/build/package.json'),
+  )('esbuild') as EsbuildCssTransform;
+  try {
+    return (
+      await angularEsbuild.transform(code, {
+        loader: 'css',
+        sourcefile: filename,
+        logLevel: 'silent',
+      })
+    ).code;
+  } catch {
+    return code;
+  }
+}
+
 export {
   createJitResourceTransformer,
+  printComponentStylesheet,
   JavaScriptTransformer,
   SourceFileCache,
   CompilerPluginOptions,

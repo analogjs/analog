@@ -40,6 +40,7 @@ interface FileMeta {
 /** NGP's footer comment mapping TCB ids to the template they were generated from. */
 export const TCB_TEMPLATE_SOURCES_PREFIX = 'ngp-tcb-template-sources:';
 
+// The same codes ngtsc's `shouldReportDiagnostic` drops from type-check blocks.
 const IGNORED_TCB_CODES = new Set([6133, 6199, 2695, 7006]);
 // "The inferred type of 'x' cannot be named": in-memory files are never emitted
 const IGNORED_IN_MEMORY_CODES = new Set([2742, 2883]);
@@ -48,6 +49,22 @@ const BATCH_SIZE = 32;
 const TCB_IMPORT_ALIAS = /^(?:_tcb_)?_?i\d+$/;
 const TCB_LOCAL_NAME = /^(?:_tcb|_ctor|_pipe)\d+$/;
 const SPAN_COMMENT = /^(\d+),(\d+)$/;
+
+/**
+ * ngtsc's `shouldReportDiagnostic` lets a template read its own component's private members:
+ * TS2341 is not reported when the type-check block reaches the member through `this.` or
+ * `(this).`. A private member read through anything else (a template reference to another
+ * component, say) is still an error.
+ */
+function isPrivateAccessOnThis(
+  code: number,
+  lineText: string,
+  character: number,
+) {
+  if (code !== 2341) return false;
+  const before = lineText.slice(0, character);
+  return before.endsWith('this.') || before.endsWith('(this).');
+}
 
 export function readSpanComment(
   value: string,
@@ -314,11 +331,14 @@ function relocateTcb(
   }
 
   const ms = new MagicString(tcbCode);
+  // A binding identifier's span covers its type annotation (`_ctor1: <T>(...) => i1.Dir<T>`),
+  // so only its name is rewritten; the identifiers inside the annotation get their own edits.
+  const nameEnd = (node: any) => node.start + node.name.length;
   for (const node of identifiers) {
     if (TCB_LOCAL_NAME.test(node.name)) {
-      ms.overwrite(node.start, node.end, `_f${fileIdx}_${node.name}`);
+      ms.overwrite(node.start, nameEnd(node), `_f${fileIdx}_${node.name}`);
     } else if (aliasMap.has(node.name)) {
-      ms.overwrite(node.start, node.end, aliasMap.get(node.name)!);
+      ms.overwrite(node.start, nameEnd(node), aliasMap.get(node.name)!);
     }
   }
   if (thisTypes.length > 0) {
@@ -328,7 +348,7 @@ function relocateTcb(
     );
     const selfAlias = sharedAliasFor(selfSpec, sharedImports);
     for (const { node, exportProp } of thisTypes) {
-      ms.overwrite(node.start, node.end, `${selfAlias}.${exportProp}`);
+      ms.overwrite(node.start, nameEnd(node), `${selfAlias}.${exportProp}`);
     }
   }
 
@@ -566,7 +586,12 @@ export class LspTypeChecker {
       if (sourceLineCount !== undefined && line >= sourceLineCount) {
         if (
           !IGNORED_TCB_CODES.has(Number(item.code)) &&
-          !lines?.[line]?.includes('/*D:ignore*/')
+          !lines?.[line]?.includes('/*D:ignore*/') &&
+          !isPrivateAccessOnThis(
+            Number(item.code),
+            lines?.[line] ?? '',
+            item.range.start.character,
+          )
         ) {
           const range = tcbRanges?.find(
             (r) => line >= r.startLine && line < r.endLine,
