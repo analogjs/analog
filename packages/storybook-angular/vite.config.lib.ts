@@ -3,6 +3,7 @@ import {
   mkdirSync,
   copyFileSync,
   readdirSync,
+  readFileSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
@@ -33,8 +34,14 @@ function copyAssetsPlugin(): Plugin {
         copyFileSync(file, dest);
       }
 
-      // Copy preset.js from package root
-      copyFileSync(join(pkgDir, 'preset.js'), join(outDir, 'preset.js'));
+      // Copy preset.js from package root with dist-prefix stripping
+      writeFileSync(
+        join(outDir, 'preset.js'),
+        readFileSync(join(pkgDir, 'preset.js'), 'utf-8').replace(
+          './dist/',
+          './',
+        ),
+      );
     },
   };
 }
@@ -85,6 +92,7 @@ export default defineConfig({
         /^storybook\//,
         /^vite/,
         /^node:/,
+        'obug',
         'tslib',
       ],
       output: {
