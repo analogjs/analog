@@ -3,6 +3,7 @@ import {
   mkdirSync,
   copyFileSync,
   readdirSync,
+  readFileSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
@@ -33,10 +34,13 @@ function copyAssetsPlugin(): Plugin {
         copyFileSync(file, dest);
       }
 
-      // Emit preset.js at dist root pointing to the compiled preset module
+      // Copy preset.js from package root with dist-prefix stripping
       writeFileSync(
         join(outDir, 'preset.js'),
-        "export * from './src/lib/preset.js';\n",
+        readFileSync(join(pkgDir, 'preset.js'), 'utf-8').replace(
+          './dist/',
+          './',
+        ),
       );
     },
   };
