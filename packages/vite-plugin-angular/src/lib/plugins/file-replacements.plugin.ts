@@ -1,4 +1,5 @@
 // source: https://github.com/Myrmod/vitejs-theming/blob/master/build-plugins/rollup/replace-files.js
+import { realpathSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import { normalizePath, type Plugin } from 'vite';
 import {
@@ -32,34 +33,47 @@ export function replaceFiles(
     return false;
   }
 
+  let preserveSymlinks = false;
+  let mappedReplacements: MappedReplacement[] | undefined;
+
+  const mapReplacements = (): MappedReplacement[] =>
+    replacements.map((fr: FileReplacement) => {
+      const frSSR = fr as FileReplacementSSR;
+      const frWith = fr as FileReplacementWith;
+
+      return {
+        ...fr,
+        replace: toResolvedId(
+          resolve(workspaceRoot, fr.replace),
+          preserveSymlinks,
+        ),
+        ssr: frSSR.ssr
+          ? isAbsolute(frSSR.ssr)
+            ? frSSR.ssr
+            : resolve(workspaceRoot, frSSR.ssr)
+          : '',
+        with: frWith.with
+          ? isAbsolute(frWith.with)
+            ? frWith.with
+            : resolve(workspaceRoot, frWith.with)
+          : '',
+      };
+    });
+
   return {
     name: 'rollup-plugin-replace-files',
     enforce: 'pre',
+    configResolved(config) {
+      preserveSymlinks = !!config.resolve?.preserveSymlinks;
+      mappedReplacements = undefined;
+    },
     async resolveId(source, importer, options) {
       const resolved = await this.resolve(source, importer, {
         ...options,
         skipSelf: true,
       });
       const resolvedId = resolved?.id && normalizePath(resolved.id);
-      const mappedReplacements = replacements.map((fr: FileReplacement) => {
-        const frSSR = fr as FileReplacementSSR;
-        const frWith = fr as FileReplacementWith;
-
-        return {
-          ...fr,
-          replace: normalizePath(resolve(workspaceRoot, fr.replace)),
-          ssr: frSSR.ssr
-            ? isAbsolute(frSSR.ssr)
-              ? frSSR.ssr
-              : resolve(workspaceRoot, frSSR.ssr)
-            : '',
-          with: frWith.with
-            ? isAbsolute(frWith.with)
-              ? frWith.with
-              : resolve(workspaceRoot, frWith.with)
-            : '',
-        };
-      });
+      mappedReplacements ??= mapReplacements();
       const foundReplace = mappedReplacements.find(
         (replacement) => resolvedId === replacement.replace,
       );
@@ -90,6 +104,25 @@ export function replaceFiles(
       return null;
     },
   };
+}
+
+// Vite resolves module ids to their real path unless
+// `resolve.preserveSymlinks` is set, so apply the same policy to the key.
+function toResolvedId(path: string, preserveSymlinks: boolean): string {
+  if (!preserveSymlinks) {
+    try {
+      return normalizePath(realpathSync.native(path));
+    } catch {
+      // The file does not exist; keep the path as configured.
+    }
+  }
+  return normalizePath(path);
+}
+
+interface MappedReplacement {
+  replace: string;
+  ssr: string;
+  with: string;
 }
 
 export type FileReplacement = FileReplacementWith | FileReplacementSSR;
