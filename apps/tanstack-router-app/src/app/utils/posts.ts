@@ -1,29 +1,27 @@
-import { notFound } from 'tanstack-angular-router-experimental';
+import { inject } from '@angular/core';
+import { createServerFn } from '@tanstack/angular-start';
+import { START_REQUEST } from '@tanstack/angular-start/server';
+import { PostsApiService, type PostType } from '../services/posts-api.service';
+import { logMiddleware } from './logging-middleware';
 
-export type PostType = {
-  id: number;
-  title: string;
-  body: string;
-};
+export type { PostType };
 
-export async function fetchPosts(): Promise<Array<PostType>> {
-  const res = await fetch('/api/posts');
-  if (!res.ok) {
-    throw new Error('Failed to fetch posts');
-  }
+export const fetchPost = createServerFn({ method: 'POST' })
+  .validator((d: string) => d)
+  .handler(async ({ data }) => {
+    const postsApi = inject(PostsApiService);
+    const request = inject(START_REQUEST, { optional: true });
+    console.info(
+      `Fetching post with id ${data}...`,
+      request ? `(${request.method} ${new URL(request.url).pathname})` : '',
+    );
+    return postsApi.getPost(data);
+  });
 
-  return (await res.json()) as Array<PostType>;
-}
-
-export async function fetchPost(postId: string): Promise<PostType> {
-  const res = await fetch(`/api/posts/${encodeURIComponent(postId)}`);
-  if (!res.ok) {
-    if (res.status === 404) {
-      throw notFound();
-    }
-
-    throw new Error('Failed to fetch post');
-  }
-
-  return (await res.json()) as PostType;
-}
+export const fetchPosts = createServerFn({ method: 'GET' })
+  .middleware([logMiddleware])
+  .handler(async () => {
+    const postsApi = inject(PostsApiService);
+    console.info('Fetching posts via Angular DI PostsApiService...');
+    return postsApi.listPosts(10);
+  });

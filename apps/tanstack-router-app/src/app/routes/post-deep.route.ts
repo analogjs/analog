@@ -8,7 +8,7 @@ import { rootRoute } from './root.route';
 export const postDeepRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/posts/$postId/deep',
-  loader: ({ params: { postId } }) => fetchPost(postId),
+  loader: ({ params: { postId } }) => fetchPost({ data: postId }),
   errorComponent: () => PostErrorComponent,
   notFoundComponent: () => PostNotFoundComponent,
   component: () => PostDeepComponent,

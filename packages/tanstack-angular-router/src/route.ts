@@ -526,8 +526,14 @@ function runFnInInjectionContext<TFn extends (...args: Array<any>) => any>(
 ) {
   const originalFn = fn;
   return (...args: Parameters<TFn>) => {
-    const { context, location, route } = args[0];
-    const routeInjector = context.getRouteInjector(route?.id || location.href);
+    const firstArg = args[0];
+    const getRouteInjector = firstArg?.context?.getRouteInjector;
+    if (typeof getRouteInjector !== 'function') {
+      return originalFn(...args);
+    }
+    const routeInjector = getRouteInjector(
+      firstArg.route?.id || firstArg.location?.href,
+    );
     return runInInjectionContext(routeInjector, originalFn.bind(null, ...args));
   };
 }

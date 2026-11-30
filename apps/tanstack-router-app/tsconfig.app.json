@@ -5,7 +5,7 @@
     "types": ["vite/client"],
     "composite": false
   },
-  "files": ["src/main.ts", "src/vite-env.d.ts"],
+  "files": ["src/router.ts", "src/vite-env.d.ts"],
   "include": ["src/**/*.ts"],
   "exclude": ["**/*.spec.ts", "**/*.test.ts", "src/test-setup.ts"]
 }

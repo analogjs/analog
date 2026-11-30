@@ -57,6 +57,10 @@ export class Transitioner implements OnInit {
   }
 
   ngOnInit() {
+    if (this.router.isServer) {
+      return;
+    }
+
     // Subscribe to location changes
     // and try to load the new location
     const unsub = this.router.history.subscribe(() => this.router.load());

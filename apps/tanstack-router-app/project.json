@@ -11,7 +11,8 @@
       "dependsOn": [
         "vite-plugin-angular:build",
         "tanstack-angular-router:build",
-        "tanstack-angular-router-devtools:build"
+        "tanstack-angular-router-devtools:build",
+        "tanstack-angular-start:build"
       ],
       "outputs": ["{workspaceRoot}/dist/apps/tanstack-router-app"],
       "options": {
@@ -24,7 +25,8 @@
       "dependsOn": [
         "vite-plugin-angular:build",
         "tanstack-angular-router:build",
-        "tanstack-angular-router-devtools:build"
+        "tanstack-angular-router-devtools:build",
+        "tanstack-angular-start:build"
       ],
       "options": {
         "cwd": "apps/tanstack-router-app",
@@ -47,7 +49,8 @@
         "vite-plugin-angular:build",
         "vitest-angular:build",
         "tanstack-angular-router:build",
-        "tanstack-angular-router-devtools:build"
+        "tanstack-angular-router-devtools:build",
+        "tanstack-angular-start:build"
       ],
       "outputs": [
         "{projectRoot}/coverage",

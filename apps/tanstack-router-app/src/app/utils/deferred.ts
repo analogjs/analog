@@ -1,21 +1,19 @@
+import { createServerFn } from '@tanstack/angular-start';
+
 export type PersonData = {
   name: string;
   randomNumber: number;
 };
 
-export async function fetchPerson(
-  name: string,
-  slow = false,
-): Promise<PersonData> {
-  const params = new URLSearchParams({ name });
-  if (slow) {
-    params.set('slow', 'true');
-  }
+export const personServerFn = createServerFn({ method: 'GET' })
+  .validator((d: string) => d)
+  .handler(({ data: name }): PersonData => {
+    return { name, randomNumber: Math.floor(Math.random() * 100) };
+  });
 
-  const res = await fetch(`/api/deferred?${params.toString()}`);
-  if (!res.ok) {
-    throw new Error('Failed to fetch person');
-  }
-
-  return (await res.json()) as PersonData;
-}
+export const slowServerFn = createServerFn({ method: 'GET' })
+  .validator((d: string) => d)
+  .handler(async ({ data: name }): Promise<PersonData> => {
+    await new Promise((r) => setTimeout(r, 1000));
+    return { name, randomNumber: Math.floor(Math.random() * 100) };
+  });

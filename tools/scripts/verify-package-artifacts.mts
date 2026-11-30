@@ -161,6 +161,30 @@ const packageConfigs: Record<string, PackageValidationConfig> = {
       'packages/tanstack-angular-router-devtools/dist/fesm2022/analogjs-tanstack-angular-router-devtools.mjs',
     ],
   },
+  'tanstack-angular-start-client': {
+    packageJsonPath: 'packages/tanstack-angular-start-client/dist/package.json',
+    requiredPaths: [
+      'packages/tanstack-angular-start-client/dist/fesm2022/analogjs-tanstack-angular-start-client.mjs',
+    ],
+  },
+  'tanstack-angular-start-server': {
+    packageJsonPath: 'packages/tanstack-angular-start-server/dist/package.json',
+    requiredPaths: [
+      'packages/tanstack-angular-start-server/dist/fesm2022/analogjs-tanstack-angular-start-server.mjs',
+    ],
+  },
+  'tanstack-angular-start': {
+    packageJsonPath: 'packages/tanstack-angular-start/dist/package.json',
+    requiredPaths: [
+      'packages/tanstack-angular-start/dist/src/index.js',
+      'packages/tanstack-angular-start/dist/src/client.js',
+      'packages/tanstack-angular-start/dist/src/server.js',
+      'packages/tanstack-angular-start/dist/src/client-rpc.js',
+      'packages/tanstack-angular-start/dist/src/server-rpc.js',
+      'packages/tanstack-angular-start/dist/src/ssr-rpc.js',
+      'packages/tanstack-angular-start/dist/src/plugin/vite.js',
+    ],
+  },
   'vite-plugin-nitro': {
     packageJsonPath: 'packages/vite-plugin-nitro/dist/package.json',
     requiredPaths: ['packages/vite-plugin-nitro/dist/src/index.js'],

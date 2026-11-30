@@ -2,6 +2,7 @@
 
 import angular from '@analogjs/vite-plugin-angular';
 import tailwindcss from '@tailwindcss/vite';
+import { tanstackStart } from '@tanstack/angular-start/plugin/vite';
 import { nitro } from 'nitro/vite';
 import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
@@ -24,6 +25,13 @@ export default defineConfig(({ mode }) => {
     },
     plugins: [
       tailwindcss(),
+      ...(!isTest
+        ? [
+            tanstackStart({
+              srcDirectory: 'src',
+            }),
+          ]
+        : []),
       angular(),
       ...(!isTest
         ? [

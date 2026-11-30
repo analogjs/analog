@@ -3,7 +3,6 @@ import {
   Directive,
   Injector,
   ViewContainerRef,
-  afterNextRender,
   assertInInjectionContext,
   inject,
   runInInjectionContext,
@@ -25,13 +24,14 @@ import type {
 } from '@tanstack/router-core';
 import type { RegisteredRouter } from './register';
 import type { Observable, Subscription } from 'rxjs';
-import type { ComponentRef, Signal } from '@angular/core';
+import type { ComponentRef, OnInit, Signal } from '@angular/core';
 
 @Directive({ hostDirectives: [Transitioner] })
-export class Matches {
+export class Matches implements OnInit {
   private router = injectRouter();
   private injector = inject(Injector);
   private vcr = inject(ViewContainerRef);
+  private destroyRef = inject(DestroyRef);
 
   private resetKey$ = routerState$({
     select: (s) => s.location.state.__TSR_key ?? s.location.href,
@@ -39,6 +39,7 @@ export class Matches {
   private rootMatchId$ = routerState$({ select: (s) => s.matches[0]?.id });
 
   private cmpRef?: ComponentRef<any>;
+  private subscription?: Subscription;
 
   private run$ = combineLatest([this.rootMatchId$, this.resetKey$]).pipe(
     map(([matchId]) => {
@@ -53,50 +54,49 @@ export class Matches {
   );
 
   constructor() {
-    let subscription: Subscription;
-    afterNextRender(() => {
-      subscription = this.run$.subscribe({
-        next: (runData) => {
-          if (!runData) return;
-          if (!runData.clearView) {
-            this.cmpRef?.changeDetectorRef.markForCheck();
-            return;
-          }
-          const { component, matchId } = runData;
-          this.vcr.clear();
-          this.cmpRef = this.vcr.createComponent(component);
-          if (matchId) {
-            this.cmpRef.setInput('matchId', matchId);
-          }
-          this.cmpRef.changeDetectorRef.markForCheck();
-        },
-        error: (error) => {
-          console.error(error);
-          const injector = Injector.create({
-            providers: [
-              {
-                provide: ERROR_COMPONENT_CONTEXT,
-                useValue: {
-                  error: error,
-                  info: { componentStack: '' },
-                  reset: () => void this.router.invalidate(),
-                },
-              },
-            ],
-            parent: this.injector,
-          });
-          this.vcr.clear();
-          const ref = this.vcr.createComponent(DefaultError, { injector });
-          ref.changeDetectorRef.markForCheck();
-          this.cmpRef = undefined;
-        },
-      });
-    });
-
-    inject(DestroyRef).onDestroy(() => {
-      subscription.unsubscribe();
+    this.destroyRef.onDestroy(() => {
+      this.subscription?.unsubscribe();
       this.vcr.clear();
       this.cmpRef = undefined;
+    });
+  }
+
+  ngOnInit() {
+    this.subscription = this.run$.subscribe({
+      next: (runData) => {
+        if (!runData) return;
+        if (!runData.clearView) {
+          this.cmpRef?.changeDetectorRef.markForCheck();
+          return;
+        }
+        const { component, matchId } = runData;
+        this.vcr.clear();
+        this.cmpRef = this.vcr.createComponent(component);
+        if (matchId) {
+          this.cmpRef.setInput('matchId', matchId);
+        }
+        this.cmpRef.changeDetectorRef.markForCheck();
+      },
+      error: (error) => {
+        console.error(error);
+        const injector = Injector.create({
+          providers: [
+            {
+              provide: ERROR_COMPONENT_CONTEXT,
+              useValue: {
+                error: error,
+                info: { componentStack: '' },
+                reset: () => void this.router.invalidate(),
+              },
+            },
+          ],
+          parent: this.injector,
+        });
+        this.vcr.clear();
+        const ref = this.vcr.createComponent(DefaultError, { injector });
+        ref.changeDetectorRef.markForCheck();
+        this.cmpRef = undefined;
+      },
     });
   }
 }

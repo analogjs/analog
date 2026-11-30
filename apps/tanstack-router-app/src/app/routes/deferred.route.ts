@@ -1,7 +1,7 @@
 import { AsyncPipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, signal } from '@angular/core';
 import { createRoute } from 'tanstack-angular-router-experimental';
-import { fetchPerson } from '../utils/deferred';
+import { personServerFn, slowServerFn } from '../utils/deferred';
 import { rootRoute } from './root.route';
 
 export const deferredRoute = createRoute({
@@ -12,8 +12,8 @@ export const deferredRoute = createRoute({
       deferredStuff: new Promise<string>((resolve) =>
         setTimeout(() => resolve('Hello deferred!'), 2000),
       ),
-      deferredPerson: fetchPerson('Tanner Linsley', true),
-      person: await fetchPerson('John Doe'),
+      deferredPerson: slowServerFn({ data: 'Tanner Linsley' }),
+      person: await personServerFn({ data: 'John Doe' }),
     };
   },
   component: () => DeferredComponent,

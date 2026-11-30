@@ -1,27 +1,51 @@
+import { createServerFn } from '@tanstack/angular-start';
+
 export type User = {
   id: number;
   name: string;
   email: string;
 };
 
-export async function fetchUsers(): Promise<Array<User>> {
-  const res = await fetch('/api/users');
-  if (!res.ok) {
-    throw new Error('Unexpected status code');
-  }
+type UpstreamUser = {
+  id: number;
+  name: string;
+  email: string;
+};
 
-  return (await res.json()) as Array<User>;
-}
-
-export async function fetchUser(userId: string): Promise<User> {
-  try {
-    const res = await fetch(`/api/users/${encodeURIComponent(userId)}`);
+export const fetchUsers = createServerFn({ method: 'GET' }).handler(
+  async (): Promise<Array<User>> => {
+    const res = await fetch('https://jsonplaceholder.typicode.com/users');
     if (!res.ok) {
       throw new Error('Unexpected status code');
     }
 
-    return (await res.json()) as User;
-  } catch {
-    throw new Error('Failed to fetch user');
-  }
-}
+    const data = (await res.json()) as Array<UpstreamUser>;
+    return data.slice(0, 10).map((u) => ({
+      id: u.id,
+      name: u.name,
+      email: u.email,
+    }));
+  },
+);
+
+export const fetchUser = createServerFn({ method: 'GET' })
+  .validator((userId: string) => userId)
+  .handler(async ({ data: userId }): Promise<User> => {
+    try {
+      const res = await fetch(
+        `https://jsonplaceholder.typicode.com/users/${encodeURIComponent(userId)}`,
+      );
+      if (!res.ok) {
+        throw new Error('Unexpected status code');
+      }
+
+      const user = (await res.json()) as UpstreamUser;
+      return {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+      };
+    } catch {
+      throw new Error('Failed to fetch user');
+    }
+  });

@@ -5,6 +5,7 @@ import {
   createRootRoute,
 } from 'tanstack-angular-router-experimental';
 import { TanstackRouterDevtools } from 'tanstack-angular-router-devtools-experimental';
+import appCss from '../../styles.css?url';
 import { DefaultCatchBoundaryComponent } from '../components/default-catch-boundary.component';
 import { NotFoundComponent } from '../components/not-found.component';
 
@@ -33,6 +34,29 @@ export class RootLayoutComponent {
 }
 
 export const rootRoute = createRootRoute({
+  head: () => ({
+    meta: [
+      {
+        title:
+          'TanStack Start for Angular | Type-Safe, Client-First, Full-Stack Angular Framework',
+      },
+      {
+        name: 'description',
+        content:
+          'TanStack Start for Angular start-basic example powered by Vite, AnalogJS, and Nitro.',
+      },
+    ],
+    links: [
+      { rel: 'stylesheet', href: appCss },
+      { rel: 'icon', type: 'image/x-icon', href: '/favicon.ico' },
+    ],
+    scripts: [
+      {
+        src: '/customScript.js',
+        type: 'text/javascript',
+      },
+    ],
+  }),
   component: () => RootLayoutComponent,
   errorComponent: () => DefaultCatchBoundaryComponent,
   notFoundComponent: () => NotFoundComponent,

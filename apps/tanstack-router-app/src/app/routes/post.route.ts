@@ -16,7 +16,7 @@ export class PostNotFoundComponent {}
 export const postRoute = createRoute({
   getParentRoute: () => postsRoute,
   path: '$postId',
-  loader: ({ params: { postId } }) => fetchPost(postId),
+  loader: ({ params: { postId } }) => fetchPost({ data: postId }),
   errorComponent: () => PostErrorComponent,
   notFoundComponent: () => PostNotFoundComponent,
   component: () => PostComponent,

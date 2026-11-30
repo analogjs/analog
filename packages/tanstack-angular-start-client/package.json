@@ -1,0 +1,36 @@
+{
+  "name": "@tanstack/angular-start-client",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Client runtime for TanStack Start in Angular applications",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "peerDependencies": {
+    "@angular/common": ">=20.0.0",
+    "@angular/core": ">=20.0.0",
+    "@angular/platform-browser": ">=20.0.0",
+    "tanstack-angular-router-experimental": "*"
+  },
+  "dependencies": {
+    "@tanstack/router-core": "catalog:",
+    "@tanstack/start-client-core": "catalog:",
+    "tslib": "catalog:"
+  },
+  "devDependencies": {
+    "@analogjs/vite-plugin-angular": "workspace:*",
+    "@analogjs/vitest-angular": "workspace:*",
+    "tanstack-angular-router-experimental": "workspace:*",
+    "typescript": "catalog:"
+  },
+  "exports": {
+    "./package.json": {
+      "default": "./package.json"
+    },
+    ".": {
+      "types": "./dist/types/src/index.d.ts",
+      "import": "./dist/fesm2022/analogjs-tanstack-angular-start-client.mjs",
+      "default": "./dist/fesm2022/analogjs-tanstack-angular-start-client.mjs"
+    }
+  }
+}

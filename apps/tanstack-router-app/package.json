@@ -4,6 +4,7 @@
   "version": "0.0.0",
   "type": "module",
   "dependencies": {
+    "@tanstack/angular-start": "workspace:*",
     "tanstack-angular-router-devtools-experimental": "workspace:*",
     "tanstack-angular-router-experimental": "workspace:*"
   },

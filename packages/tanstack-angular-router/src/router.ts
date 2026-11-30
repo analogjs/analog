@@ -94,13 +94,21 @@ export function provideRouter(router: AnyRouter) {
         const state = new BehaviorSubject(router.state);
         const appRef = inject(ApplicationRef);
 
-        const subscription = router.stores.__store.subscribe((routerState) => {
-          state.next(routerState);
-        });
+        const store = router.stores.__store as {
+          subscribe?: (listener: (value: RouterState<AnyRoute>) => void) => {
+            unsubscribe: () => void;
+          };
+        };
+        const subscription =
+          typeof store.subscribe === 'function'
+            ? store.subscribe((routerState) => {
+                state.next(routerState);
+              })
+            : undefined;
 
         appRef.onDestroy(() => {
           state.complete();
-          subscription.unsubscribe();
+          subscription?.unsubscribe();
         });
 
         return state.asObservable();
@@ -139,6 +147,22 @@ export class NgRouter<
     >,
   ) {
     super(options, getStoreFactory);
+  }
+
+  attachEnvironmentInjector(environmentInjector: EnvironmentInjector) {
+    this.update({
+      ...this.options,
+      context: {
+        ...this.options.context,
+        getRouteInjector: (routeId: string, providers: Array<Provider> = []) =>
+          this.getRouteEnvInjector(
+            routeId,
+            environmentInjector,
+            providers,
+            this,
+          ),
+      },
+    } as any);
   }
 
   getRouteInjector(

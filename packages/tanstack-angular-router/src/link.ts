@@ -8,18 +8,15 @@ import {
   signal,
   untracked,
 } from '@angular/core';
-import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 import {
   deepEqual,
   exactPathTest,
   preloadWarning,
   removeTrailingSlash,
 } from '@tanstack/router-core';
-import { combineLatest, distinctUntilChanged, map } from 'rxjs';
-import { matches$ } from './matches';
+import { matches } from './matches';
 import { injectRouter } from './router';
-import { routerState, routerState$ } from './router-state';
-import { shallow } from './utils';
+import { routerState } from './router-state';
 
 import type {
   AnyRouter,
@@ -120,17 +117,14 @@ export class Link {
     }
   });
 
+  private leafMatchFullPath = matches({
+    select: (allMatches) => allMatches[allMatches.length - 1]?.fullPath,
+  });
+  private currentLocation = routerState({ select: (s) => s.location });
+
   // when `from` is not supplied, use the leaf route of the current matches as the `from` location
   // so relative routing works as expected
-  protected from = toSignal(
-    combineLatest([
-      toObservable(this.userFrom),
-      matches$({ select: (matches) => matches[matches.length - 1]?.fullPath }),
-    ]).pipe(
-      map(([userFrom, from]) => userFrom ?? from),
-      distinctUntilChanged(shallow),
-    ),
-  );
+  protected from = computed(() => this.userFrom() ?? this.leafMatchFullPath());
 
   private navigateOptions = computed(() => {
     return { ...this.linkOptions(), from: this.from() };
@@ -176,72 +170,56 @@ export class Link {
 
   transitioning = signal(false);
 
-  isActive = toSignal(
-    combineLatest([
-      toObservable(this.next),
-      toObservable(this.exactActiveOptions),
-      toObservable(this.includeSearchActiveOptions),
-      toObservable(this.explicitUndefinedActiveOptions),
-      toObservable(this.includeHashActiveOptions),
-      routerState$({ select: (s) => s.location }),
-    ]).pipe(
-      map(
-        ([
-          next,
-          exact,
-          includeSearchOptions,
-          explicitUndefinedOptions,
-          includeHashOptions,
-          location,
-        ]) => {
-          if (!next) return false;
-          if (exact) {
-            const testExact = exactPathTest(
-              location.pathname,
-              next.pathname,
-              this.router.basepath,
-            );
-            if (!testExact) return false;
-          } else {
-            const currentPathSplit = removeTrailingSlash(
-              location.pathname,
-              this.router.basepath,
-            ).split('/');
-            const nextPathSplit = removeTrailingSlash(
-              next.pathname,
-              this.router.basepath,
-            ).split('/');
-            const pathIsFuzzyEqual = nextPathSplit.every(
-              (d, i) => d === currentPathSplit[i],
-            );
-            if (!pathIsFuzzyEqual) {
-              return false;
-            }
-          }
+  isActive = computed(() => {
+    const next = this.next();
+    const location = this.currentLocation();
+    if (!next || !location) return false;
 
-          const includeSearch = includeSearchOptions ?? true;
-          if (includeSearch) {
-            const searchTest = deepEqual(
-              location.search,
-              next.search,
-              !exact,
-              explicitUndefinedOptions ?? false,
-            );
-            if (!searchTest) {
-              return false;
-            }
-          }
+    const exact = this.exactActiveOptions();
+    if (exact) {
+      const testExact = exactPathTest(
+        location.pathname,
+        next.pathname,
+        this.router.basepath,
+      );
+      if (!testExact) return false;
+    } else {
+      const currentPathSplit = removeTrailingSlash(
+        location.pathname,
+        this.router.basepath,
+      ).split('/');
+      const nextPathSplit = removeTrailingSlash(
+        next.pathname,
+        this.router.basepath,
+      ).split('/');
+      const pathIsFuzzyEqual = nextPathSplit.every(
+        (d, i) => d === currentPathSplit[i],
+      );
+      if (!pathIsFuzzyEqual) {
+        return false;
+      }
+    }
 
-          const includeHash = includeHashOptions ?? true;
-          if (includeHash) {
-            return location.hash === next.hash;
-          }
+    const includeSearch = this.includeSearchActiveOptions() ?? true;
+    if (includeSearch) {
+      const searchTest = deepEqual(
+        location.search,
+        next.search,
+        !exact,
+        this.explicitUndefinedActiveOptions() ?? false,
+      );
+      if (!searchTest) {
+        return false;
+      }
+    }
 
-          return true;
-        },
-      ),
-    ),
-  );
+    const includeHash = this.includeHashActiveOptions() ?? true;
+    if (includeHash) {
+      return location.hash === next.hash;
+    }
+
+    return true;
+  });
   protected activeClass = computed(() =>
     this.isActive() ? this.activeOptions().class || 'active' : '',
   );

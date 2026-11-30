@@ -1,0 +1,30 @@
+{
+  "name": "tanstack-angular-start",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "projectType": "library",
+  "sourceRoot": "packages/tanstack-angular-start/src",
+  "prefix": "analogjs",
+  "tags": [],
+  "targets": {
+    "build": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "dependsOn": [
+        "tanstack-angular-router:build",
+        "tanstack-angular-start-client:build",
+        "tanstack-angular-start-server:build"
+      ],
+      "outputs": ["{projectRoot}/dist"],
+      "options": {
+        "commands": [
+          "pnpm exec vite build -c packages/tanstack-angular-start/vite.config.lib.ts",
+          "node tools/scripts/verify-package-artifacts.mts tanstack-angular-start"
+        ],
+        "parallel": false
+      }
+    },
+    "test": {
+      "dependsOn": ["build", "^build"]
+    }
+  }
+}

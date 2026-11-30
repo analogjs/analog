@@ -1,0 +1,38 @@
+{
+  "name": "tanstack-angular-start-client",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "projectType": "library",
+  "sourceRoot": "packages/tanstack-angular-start-client/src",
+  "implicitDependencies": ["vite-plugin-angular"],
+  "prefix": "analogjs",
+  "tags": [],
+  "targets": {
+    "assert-deps": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "node tools/scripts/assert-project-dependency.mts tanstack-angular-start-client build vite-plugin-angular:build tanstack-angular-router:build"
+      }
+    },
+    "build": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "dependsOn": [
+        "assert-deps",
+        "vite-plugin-angular:build",
+        "vitest-angular:build",
+        "tanstack-angular-router:build"
+      ],
+      "outputs": ["{projectRoot}/dist"],
+      "options": {
+        "commands": [
+          "node tools/scripts/build-lib.mts tanstack-angular-start-client",
+          "node tools/scripts/verify-package-artifacts.mts tanstack-angular-start-client"
+        ],
+        "parallel": false
+      }
+    },
+    "test": {
+      "dependsOn": ["build", "^build"]
+    }
+  }
+}

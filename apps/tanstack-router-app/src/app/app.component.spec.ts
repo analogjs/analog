@@ -1,11 +1,10 @@
 import { fireEvent, render, screen } from '@testing-library/angular';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   createMemoryHistory,
+  notFound,
   provideRouter,
 } from 'tanstack-angular-router-experimental';
-import { AppComponent } from './app.component';
-import { createAppRouter } from './router';
 
 const MOCK_POSTS = [
   { id: 1, title: 'First Post Title', body: 'First post body content' },
@@ -17,52 +16,43 @@ const MOCK_USERS = [
   { id: 2, name: 'Ervin Howell', email: 'ervin@example.com' },
 ];
 
-describe('TanStack Angular Router start-basic app', () => {
-  beforeEach(() => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: string | URL | Request) => {
-        const url = typeof input === 'string' ? input : input.toString();
+vi.mock('./utils/posts', () => ({
+  fetchPosts: vi.fn(async () => MOCK_POSTS),
+  fetchPost: vi.fn(async ({ data }: { data: string }) => {
+    const match = MOCK_POSTS.find((post) => String(post.id) === data);
+    if (!match) {
+      throw notFound();
+    }
+    return match;
+  }),
+}));
 
-        if (url === '/api/posts') {
-          return new Response(JSON.stringify(MOCK_POSTS), { status: 200 });
-        }
-        if (url === '/api/posts/1') {
-          return new Response(JSON.stringify(MOCK_POSTS[0]), { status: 200 });
-        }
-        if (url.startsWith('/api/posts/')) {
-          return new Response(JSON.stringify({ error: 'Post not found' }), {
-            status: 404,
-          });
-        }
-        if (url === '/api/users') {
-          return new Response(JSON.stringify(MOCK_USERS), { status: 200 });
-        }
-        if (url === '/api/users/1') {
-          return new Response(JSON.stringify(MOCK_USERS[0]), { status: 200 });
-        }
-        if (url.startsWith('/api/users/')) {
-          return new Response(JSON.stringify({ error: 'User not found' }), {
-            status: 404,
-          });
-        }
-        if (url.startsWith('/api/deferred')) {
-          const parsed = new URL(url, 'http://localhost');
-          const name = parsed.searchParams.get('name') ?? 'Unknown';
-          return new Response(JSON.stringify({ name, randomNumber: 42 }), {
-            status: 200,
-          });
-        }
+vi.mock('./utils/users', () => ({
+  fetchUsers: vi.fn(async () => MOCK_USERS),
+  fetchUser: vi.fn(async ({ data }: { data: string }) => {
+    const match = MOCK_USERS.find((user) => String(user.id) === data);
+    if (!match) {
+      throw new Error('Failed to fetch user');
+    }
+    return match;
+  }),
+}));
 
-        return new Response('Not Found', { status: 404 });
-      }),
-    );
-  });
+vi.mock('./utils/deferred', () => ({
+  personServerFn: vi.fn(async ({ data }: { data: string }) => ({
+    name: data,
+    randomNumber: 42,
+  })),
+  slowServerFn: vi.fn(async ({ data }: { data: string }) => ({
+    name: data,
+    randomNumber: 42,
+  })),
+}));
 
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
+import { AppComponent } from './app.component';
+import { createAppRouter } from '../router';
 
+describe('TanStack Angular Start start-basic app', () => {
   async function renderAt(initialPath: string) {
     const router = createAppRouter({
       history: createMemoryHistory({ initialEntries: [initialPath] }),

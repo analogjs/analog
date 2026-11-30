@@ -65,6 +65,10 @@ catalog:
   '@tanstack/query-core': 5.108.0
   '@tanstack/router-core': ^1.171.39
   '@tanstack/router-devtools-core': ^1.168.4
+  '@tanstack/start-client-core': ^1.170.39
+  '@tanstack/start-plugin-core': ^1.173.0
+  '@tanstack/start-server-core': ^1.169.45
+  '@tanstack/start-storage-context': ^1.167.41
   '@testing-library/angular': ^19.6.0
   '@testing-library/dom': ^10.4.0
   '@testing-library/jest-dom': ^6.6.3

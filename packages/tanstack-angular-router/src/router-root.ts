@@ -53,8 +53,10 @@ export class RouterRoot<
 
   constructor() {
     const environmentInjector = inject(EnvironmentInjector);
-    effect(() => {
-      const [router, options] = [this.router(), this.options()];
+    const applyRouterOptions = (
+      router: TRouter,
+      options: Omit<RouterRootOptions<TRouter, TDehydrated>, 'router'>,
+    ) => {
       router.update({
         ...router.options,
         ...options,
@@ -73,6 +75,11 @@ export class RouterRoot<
           },
         },
       });
+    };
+
+    applyRouterOptions(this.router(), this.options());
+    effect(() => {
+      applyRouterOptions(this.router(), this.options());
     });
   }
 }

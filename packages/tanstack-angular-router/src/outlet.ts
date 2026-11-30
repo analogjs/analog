@@ -7,13 +7,13 @@ import {
   InjectionToken,
   Injector,
   ViewContainerRef,
-  afterNextRender,
+  effect,
   inject,
   input,
 } from '@angular/core';
-import { toObservable } from '@angular/core/rxjs-interop';
 import { isNotFound } from '@tanstack/router-core';
 import {
+  BehaviorSubject,
   catchError,
   combineLatest,
   distinctUntilChanged,
@@ -34,7 +34,7 @@ import { injectRouter } from './router';
 import { routerState$ } from './router-state';
 import { pick, shallow } from './utils';
 
-import type { ComponentRef, Type } from '@angular/core';
+import type { ComponentRef, OnInit, Type } from '@angular/core';
 import type { Subscription } from 'rxjs';
 
 @Directive()
@@ -48,7 +48,7 @@ export const MATCH_ID = new InjectionToken<string>('MATCH_ID');
   hostDirectives: [OnRendered],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class RouteMatch {
+export class RouteMatch implements OnInit {
   matchId = input.required<string>();
 
   private isDevMode = isDevMode();
@@ -56,8 +56,13 @@ export class RouteMatch {
   private vcr = inject(ViewContainerRef);
   private injector = inject(Injector);
   private environmentInjector = inject(EnvironmentInjector);
+  private destroyRef = inject(DestroyRef);
 
-  matchId$ = toObservable(this.matchId);
+  private matchIdSubject = new BehaviorSubject<string | undefined>(undefined);
+  matchId$ = this.matchIdSubject.pipe(
+    filter((id): id is string => Boolean(id)),
+    distinctUntilChanged(),
+  );
   private resetKey$ = routerState$({
     select: (s) => s.location.state.__TSR_key ?? s.location.href,
   });
@@ -252,44 +257,49 @@ export class RouteMatch {
 
   private cmp?: Type<any>;
   private cmpRef?: ComponentRef<any>;
+  private subscription?: Subscription;
 
   constructor() {
-    let subscription: Subscription | undefined = undefined;
-
-    afterNextRender(() => {
-      subscription = this.run$.subscribe({
-        next: (runData) => {
-          if (!runData) return;
-          if (!runData.clearView) {
-            this.cmpRef?.changeDetectorRef.markForCheck();
-            return;
-          }
-          const { component, injector, environmentInjector } = runData;
-          this.vcr.clear();
-
-          this.cmpRef = this.vcr.createComponent(component, {
-            injector: injector || undefined,
-            environmentInjector: environmentInjector || undefined,
-          });
-          this.cmpRef.changeDetectorRef.markForCheck();
-        },
-        error: (error) => {
-          if (Array.isArray(error)) {
-            const [errorToThrow, onCatch] = error;
-            if (onCatch) onCatch(errorToThrow);
-            console.error(errorToThrow);
-            return;
-          }
-          console.error(error);
-        },
-      });
+    effect(() => {
+      this.matchIdSubject.next(this.matchId());
     });
 
-    inject(DestroyRef).onDestroy(() => {
-      subscription?.unsubscribe();
+    this.destroyRef.onDestroy(() => {
+      this.subscription?.unsubscribe();
+      this.matchIdSubject.complete();
       this.vcr.clear();
       this.cmp = undefined;
       this.cmpRef = undefined;
+    });
+  }
+
+  ngOnInit() {
+    this.matchIdSubject.next(this.matchId());
+    this.subscription = this.run$.subscribe({
+      next: (runData) => {
+        if (!runData) return;
+        if (!runData.clearView) {
+          this.cmpRef?.changeDetectorRef.markForCheck();
+          return;
+        }
+        const { component, injector, environmentInjector } = runData;
+        this.vcr.clear();
+
+        this.cmpRef = this.vcr.createComponent(component, {
+          injector: injector || undefined,
+          environmentInjector: environmentInjector || undefined,
+        });
+        this.cmpRef.changeDetectorRef.markForCheck();
+      },
+      error: (error) => {
+        if (Array.isArray(error)) {
+          const [errorToThrow, onCatch] = error;
+          if (onCatch) onCatch(errorToThrow);
+          console.error(errorToThrow);
+          return;
+        }
+        console.error(error);
+      },
     });
   }
 }
@@ -299,10 +309,11 @@ export class RouteMatch {
   template: ``,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class Outlet {
+export class Outlet implements OnInit {
   private matchId = inject(MATCH_ID);
   private router = injectRouter();
   private vcr = inject(ViewContainerRef);
+  private destroyRef = inject(DestroyRef);
   private isDevMode = isDevMode();
 
   protected readonly defaultPendingComponent =
@@ -406,38 +417,39 @@ export class Outlet {
     catchError((error) => throwError(() => error)),
   );
 
-  constructor() {
-    let subscription: Subscription | undefined = undefined;
-    afterNextRender(() => {
-      subscription = this.run$.subscribe({
-        next: (runData) => {
-          if (!runData) return;
-          if (!runData.clearView) {
-            this.cmpRef?.changeDetectorRef.markForCheck();
-            return;
-          }
-          const { component, injector, childMatchId } = runData;
-          this.vcr.clear();
-          if (!component) return;
-          this.cmpRef = this.vcr.createComponent(component, {
-            injector: injector || undefined,
-          });
-          if (childMatchId) {
-            this.cmpRef.setInput('matchId', childMatchId);
-          }
-          this.cmpRef.changeDetectorRef.markForCheck();
-        },
-        error: (error) => {
-          console.error(error);
-        },
-      });
-    });
+  private subscription?: Subscription;
 
-    inject(DestroyRef).onDestroy(() => {
-      subscription?.unsubscribe();
+  constructor() {
+    this.destroyRef.onDestroy(() => {
+      this.subscription?.unsubscribe();
       this.vcr.clear();
       this.cmpRef = undefined;
       this.renderedId = undefined;
+    });
+  }
+
+  ngOnInit() {
+    this.subscription = this.run$.subscribe({
+      next: (runData) => {
+        if (!runData) return;
+        if (!runData.clearView) {
+          this.cmpRef?.changeDetectorRef.markForCheck();
+          return;
+        }
+        const { component, injector, childMatchId } = runData;
+        this.vcr.clear();
+        if (!component) return;
+        this.cmpRef = this.vcr.createComponent(component, {
+          injector: injector || undefined,
+        });
+        if (childMatchId) {
+          this.cmpRef.setInput('matchId', childMatchId);
+        }
+        this.cmpRef.changeDetectorRef.markForCheck();
+      },
+      error: (error) => {
+        console.error(error);
+      },
     });
   }
 }

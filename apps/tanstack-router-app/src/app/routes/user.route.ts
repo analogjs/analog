@@ -16,7 +16,7 @@ export class UserNotFoundComponent {}
 export const userRoute = createRoute({
   getParentRoute: () => usersRoute,
   path: '$userId',
-  loader: ({ params: { userId } }) => fetchUser(userId),
+  loader: ({ params: { userId } }) => fetchUser({ data: userId }),
   errorComponent: () => UserErrorComponent,
   notFoundComponent: () => UserNotFoundComponent,
   component: () => UserComponent,

@@ -9,6 +9,15 @@
       "path": "../../packages/tanstack-angular-router-devtools"
     },
     {
+      "path": "../../packages/tanstack-angular-start"
+    },
+    {
+      "path": "../../packages/tanstack-angular-start-client"
+    },
+    {
+      "path": "../../packages/tanstack-angular-start-server"
+    },
+    {
       "path": "../../packages/vitest-angular"
     },
     {
