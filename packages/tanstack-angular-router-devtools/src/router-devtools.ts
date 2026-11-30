@@ -12,7 +12,7 @@ import {
 } from '@angular/core';
 import { TanStackRouterDevtoolsCore } from '@tanstack/router-devtools-core';
 // @ts-ignore
-import { injectRouter, isDevMode } from 'tanstack-angular-router-experimental';
+import { injectRouter, isDevMode } from '@analogjs/tanstack-angular-router';
 
 @Directive({
   selector: 'tanstack-router-devtools,TanstackRouterDevtools',

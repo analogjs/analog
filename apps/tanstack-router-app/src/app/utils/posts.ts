@@ -1,6 +1,6 @@
 import { inject } from '@angular/core';
-import { createServerFn } from '@tanstack/angular-start';
-import { START_REQUEST } from '@tanstack/angular-start/server';
+import { createServerFn } from '@analogjs/tanstack-angular-start';
+import { START_REQUEST } from '@analogjs/tanstack-angular-start/server';
 import { PostsApiService, type PostType } from '../services/posts-api.service';
 import { logMiddleware } from './logging-middleware';
 

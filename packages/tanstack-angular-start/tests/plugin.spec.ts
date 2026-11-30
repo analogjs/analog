@@ -32,5 +32,24 @@ describe('tanstack-angular-start vite plugin', () => {
     for (const plugin of serverFnPlugins) {
       expect(plugin.enforce).toBe('post');
     }
+
+    const configPlugin = plugins.find(
+      (plugin) => plugin.name === 'tanstack-angular-start:config',
+    );
+    const configResult =
+      typeof configPlugin?.config === 'function'
+        ? configPlugin.config({}, { command: 'build', mode: 'production' })
+        : undefined;
+    const aliases = (
+      configResult as { resolve?: { alias?: Array<{ find: RegExp }> } }
+    )?.resolve?.alias;
+    expect(
+      aliases?.some((entry) => entry.find.test('@tanstack/angular-start')),
+    ).toBe(true);
+    expect(
+      aliases?.some((entry) =>
+        entry.find.test('@tanstack/angular-start/server-rpc'),
+      ),
+    ).toBe(true);
   });
 });

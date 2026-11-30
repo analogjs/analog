@@ -18,7 +18,7 @@ import {
 export const START_REQUEST = new InjectionToken<Request>('START_REQUEST');
 
 const RUN_IN_INJECTION_CONTEXT_SYMBOL = Symbol.for(
-  '@tanstack/angular-start/runInInjectionContext',
+  '@analogjs/tanstack-angular-start/runInInjectionContext',
 );
 
 const serverInjectorStorage = new AsyncLocalStorage<EnvironmentInjector>();

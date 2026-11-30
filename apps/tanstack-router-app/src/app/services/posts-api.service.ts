@@ -1,5 +1,5 @@
 import { Injectable } from '@angular/core';
-import { notFound } from 'tanstack-angular-router-experimental';
+import { notFound } from '@analogjs/tanstack-angular-router';
 
 export type PostType = {
   id: number;

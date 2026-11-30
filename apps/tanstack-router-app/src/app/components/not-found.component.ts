@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, input } from '@angular/core';
-import { Link } from 'tanstack-angular-router-experimental';
+import { Link } from '@analogjs/tanstack-angular-router';
 
 @Component({
   selector: 'app-not-found',

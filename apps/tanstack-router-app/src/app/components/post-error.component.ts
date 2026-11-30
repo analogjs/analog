@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component } from '@angular/core';
-import { DefaultError } from 'tanstack-angular-router-experimental';
+import { DefaultError } from '@analogjs/tanstack-angular-router';
 
 @Component({
   selector: 'app-post-error',

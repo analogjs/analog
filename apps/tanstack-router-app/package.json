@@ -4,9 +4,9 @@
   "version": "0.0.0",
   "type": "module",
   "dependencies": {
-    "@tanstack/angular-start": "workspace:*",
-    "tanstack-angular-router-devtools-experimental": "workspace:*",
-    "tanstack-angular-router-experimental": "workspace:*"
+    "@analogjs/tanstack-angular-router": "workspace:*",
+    "@analogjs/tanstack-angular-router-devtools": "workspace:*",
+    "@analogjs/tanstack-angular-start": "workspace:*"
   },
   "devDependencies": {
     "@analogjs/vite-plugin-angular": "workspace:*",

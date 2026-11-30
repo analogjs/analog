@@ -1,4 +1,4 @@
-import { createRoute, redirect } from 'tanstack-angular-router-experimental';
+import { createRoute, redirect } from '@analogjs/tanstack-angular-router';
 import { rootRoute } from './root.route';
 
 export const redirectRoute = createRoute({

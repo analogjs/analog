@@ -4,7 +4,7 @@ import {
 } from '@tanstack/start-client-core';
 
 const RUN_IN_INJECTION_CONTEXT_SYMBOL = Symbol.for(
-  '@tanstack/angular-start/runInInjectionContext',
+  '@analogjs/tanstack-angular-start/runInInjectionContext',
 );
 
 type InjectionContextRunner = <T>(fn: () => T | Promise<T>) => Promise<T>;

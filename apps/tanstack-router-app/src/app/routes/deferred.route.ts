@@ -1,6 +1,6 @@
 import { AsyncPipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, signal } from '@angular/core';
-import { createRoute } from 'tanstack-angular-router-experimental';
+import { createRoute } from '@analogjs/tanstack-angular-router';
 import { personServerFn, slowServerFn } from '../utils/deferred';
 import { rootRoute } from './root.route';
 

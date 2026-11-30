@@ -2,7 +2,7 @@
 
 import angular from '@analogjs/vite-plugin-angular';
 import tailwindcss from '@tailwindcss/vite';
-import { tanstackStart } from '@tanstack/angular-start/plugin/vite';
+import { tanstackStart } from '@analogjs/tanstack-angular-start/plugin/vite';
 import { nitro } from 'nitro/vite';
 import { resolve } from 'node:path';
 import { defineConfig } from 'vite';

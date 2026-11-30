@@ -1,7 +1,7 @@
 import {
   createRouter,
   type RouterHistory,
-} from 'tanstack-angular-router-experimental';
+} from '@analogjs/tanstack-angular-router';
 import { DefaultCatchBoundaryComponent } from './app/components/default-catch-boundary.component';
 import { NotFoundComponent } from './app/components/not-found.component';
 import { deferredRoute } from './app/routes/deferred.route';
@@ -47,7 +47,7 @@ export function getRouter() {
   return createAppRouter();
 }
 
-declare module 'tanstack-angular-router-experimental' {
+declare module '@analogjs/tanstack-angular-router' {
   interface Register {
     router: ReturnType<typeof getRouter>;
   }

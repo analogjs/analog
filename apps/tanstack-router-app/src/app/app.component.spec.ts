@@ -4,7 +4,7 @@ import {
   createMemoryHistory,
   notFound,
   provideRouter,
-} from 'tanstack-angular-router-experimental';
+} from '@analogjs/tanstack-angular-router';
 
 const MOCK_POSTS = [
   { id: 1, title: 'First Post Title', body: 'First post body content' },

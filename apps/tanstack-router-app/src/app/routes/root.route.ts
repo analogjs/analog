@@ -3,8 +3,8 @@ import {
   Link,
   Outlet,
   createRootRoute,
-} from 'tanstack-angular-router-experimental';
-import { TanstackRouterDevtools } from 'tanstack-angular-router-devtools-experimental';
+} from '@analogjs/tanstack-angular-router';
+import { TanstackRouterDevtools } from '@analogjs/tanstack-angular-router-devtools';
 import appCss from '../../styles.css?url';
 import { DefaultCatchBoundaryComponent } from '../components/default-catch-boundary.component';
 import { NotFoundComponent } from '../components/not-found.component';

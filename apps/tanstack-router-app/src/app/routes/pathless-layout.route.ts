@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component } from '@angular/core';
-import { Outlet, createRoute } from 'tanstack-angular-router-experimental';
+import { Outlet, createRoute } from '@analogjs/tanstack-angular-router';
 import { rootRoute } from './root.route';
 
 @Component({

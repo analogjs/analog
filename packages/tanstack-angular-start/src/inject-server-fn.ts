@@ -1,4 +1,4 @@
-import { injectRouter, isRedirect } from 'tanstack-angular-router-experimental';
+import { injectRouter, isRedirect } from '@analogjs/tanstack-angular-router';
 
 export function injectServerFn<T extends (...args: Array<any>) => Promise<any>>(
   serverFn: T,

@@ -5,7 +5,7 @@ import { runWithStartContext } from '@tanstack/start-storage-context';
 import {
   START_REQUEST,
   runWithAngularServerContext,
-} from '@tanstack/angular-start-server';
+} from '@analogjs/tanstack-angular-start-server';
 import { createMiddleware, createServerFn } from '../src/index';
 
 const TEST_GREETING_SERVICE = new InjectionToken<{

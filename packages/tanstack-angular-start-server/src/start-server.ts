@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component } from '@angular/core';
-import { RouterRoot } from 'tanstack-angular-router-experimental';
+import { RouterRoot } from '@analogjs/tanstack-angular-router';
 
 @Component({
   selector: 'app-root,start-server,StartServer',

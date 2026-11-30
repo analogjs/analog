@@ -3,7 +3,7 @@ import {
   Component,
   afterNextRender,
 } from '@angular/core';
-import { RouterRoot } from 'tanstack-angular-router-experimental';
+import { RouterRoot } from '@analogjs/tanstack-angular-router';
 
 declare global {
   interface Window {

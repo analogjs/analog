@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component } from '@angular/core';
-import { Link, createRoute } from 'tanstack-angular-router-experimental';
+import { Link, createRoute } from '@analogjs/tanstack-angular-router';
 import { PostErrorComponent } from '../components/post-error.component';
 import { fetchPost } from '../utils/posts';
 import { PostNotFoundComponent } from './post.route';

@@ -1,5 +1,5 @@
 {
-  "name": "tanstack-angular-router-devtools-experimental",
+  "name": "@analogjs/tanstack-angular-router-devtools",
   "version": "0.1.5",
   "description": "Modern and scalable routing for Angular applications",
   "author": "Brandon Roberts",
@@ -28,7 +28,7 @@
   "peerDependencies": {
     "@angular/common": ">=20.0.0",
     "@angular/core": ">=20.0.0",
-    "tanstack-angular-router-experimental": "*",
+    "@analogjs/tanstack-angular-router": "*",
     "rxjs": "^7.8.0"
   },
   "dependencies": {
@@ -40,7 +40,7 @@
     "@analogjs/vite-plugin-angular": "workspace:*",
     "@analogjs/vitest-angular": "workspace:*",
     "ng-packagr": "catalog:",
-    "tanstack-angular-router-experimental": "workspace:*",
+    "@analogjs/tanstack-angular-router": "workspace:*",
     "typescript": "catalog:"
   },
   "sideEffects": false,

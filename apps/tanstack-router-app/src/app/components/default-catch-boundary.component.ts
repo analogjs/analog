@@ -5,7 +5,7 @@ import {
   Link,
   injectRouter,
   location,
-} from 'tanstack-angular-router-experimental';
+} from '@analogjs/tanstack-angular-router';
 
 @Component({
   selector: 'app-default-catch-boundary',

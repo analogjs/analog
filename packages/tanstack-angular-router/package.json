@@ -1,5 +1,5 @@
 {
-  "name": "tanstack-angular-router-experimental",
+  "name": "@analogjs/tanstack-angular-router",
   "version": "0.1.5",
   "description": "Modern and scalable routing for Angular applications",
   "author": "Brandon Roberts",

@@ -1,5 +1,5 @@
 {
-  "name": "@tanstack/angular-start",
+  "name": "@analogjs/tanstack-angular-start",
   "version": "0.1.0",
   "private": true,
   "description": "Full-stack TanStack Start framework adapter for Angular",
@@ -11,7 +11,7 @@
     "@angular/core": ">=20.0.0",
     "@angular/platform-browser": ">=20.0.0",
     "@angular/platform-server": ">=20.0.0",
-    "tanstack-angular-router-experimental": "*",
+    "@analogjs/tanstack-angular-router": "*",
     "vite": ">=6.0.0"
   },
   "peerDependenciesMeta": {
@@ -20,8 +20,8 @@
     }
   },
   "dependencies": {
-    "@tanstack/angular-start-client": "workspace:*",
-    "@tanstack/angular-start-server": "workspace:*",
+    "@analogjs/tanstack-angular-start-client": "workspace:*",
+    "@analogjs/tanstack-angular-start-server": "workspace:*",
     "@tanstack/router-core": "catalog:",
     "@tanstack/start-client-core": "catalog:",
     "@tanstack/start-plugin-core": "catalog:",
@@ -31,7 +31,7 @@
     "@analogjs/vite-plugin-angular": "workspace:*",
     "@analogjs/vitest-angular": "workspace:*",
     "@tanstack/start-storage-context": "catalog:",
-    "tanstack-angular-router-experimental": "workspace:*",
+    "@analogjs/tanstack-angular-router": "workspace:*",
     "typescript": "catalog:"
   },
   "exports": {

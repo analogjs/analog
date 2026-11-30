@@ -1,6 +1,6 @@
 import { createServerRpc as coreCreateServerRpc } from '@tanstack/start-server-core/createServerRpc';
 import type { ServerFnMeta } from '@tanstack/start-client-core';
-import { runInStartInjectionContext } from '@tanstack/angular-start-server';
+import { runInStartInjectionContext } from '@analogjs/tanstack-angular-start-server';
 
 export const createServerRpc = <TFn extends (...args: Array<any>) => any>(
   serverFnMeta: ServerFnMeta,

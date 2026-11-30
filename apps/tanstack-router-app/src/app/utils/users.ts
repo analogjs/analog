@@ -1,4 +1,4 @@
-import { createServerFn } from '@tanstack/angular-start';
+import { createServerFn } from '@analogjs/tanstack-angular-start';
 
 export type User = {
   id: number;

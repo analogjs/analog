@@ -1,9 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed } from '@angular/core';
-import {
-  Link,
-  Outlet,
-  createRoute,
-} from 'tanstack-angular-router-experimental';
+import { Link, Outlet, createRoute } from '@analogjs/tanstack-angular-router';
 import { fetchPosts } from '../utils/posts';
 import { rootRoute } from './root.route';
 

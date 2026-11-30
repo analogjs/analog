@@ -1,4 +1,4 @@
-import { createMiddleware } from '@tanstack/angular-start';
+import { createMiddleware } from '@analogjs/tanstack-angular-start';
 
 const preLogMiddleware = createMiddleware({ type: 'function' })
   .client(async (ctx) => {

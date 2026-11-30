@@ -1,9 +1,5 @@
 import { ChangeDetectionStrategy, Component } from '@angular/core';
-import {
-  Link,
-  Outlet,
-  createRoute,
-} from 'tanstack-angular-router-experimental';
+import { Link, Outlet, createRoute } from '@analogjs/tanstack-angular-router';
 import { pathlessLayoutRoute } from './pathless-layout.route';
 
 @Component({

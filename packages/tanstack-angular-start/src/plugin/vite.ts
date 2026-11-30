@@ -6,16 +6,56 @@ import {
   type TanStackStartViteInputConfig,
   type TanStackStartVitePluginCoreOptions,
 } from '@tanstack/start-plugin-core/vite';
-import type { Plugin, PluginOption } from 'vite';
+import type { Alias, Plugin, PluginOption } from 'vite';
 
 const currentDir = dirname(fileURLToPath(import.meta.url));
-const defaultEntryDir = resolve(currentDir, '..', 'default-entry');
+const pkgSrcDir = resolve(currentDir, '..');
+const defaultEntryDir = resolve(pkgSrcDir, 'default-entry');
 
 export const angularStartDefaultEntryPaths = {
   client: resolve(defaultEntryDir, 'client.js'),
   server: resolve(defaultEntryDir, 'server.js'),
   start: resolve(defaultEntryDir, 'start.js'),
 };
+
+// `@tanstack/start-plugin-core` resolves compiler root imports and emits RPC
+// imports using `@tanstack/${framework}-start*`. Map those specifiers to this
+// package's built entry points so `@analogjs/tanstack-angular-start` works
+// seamlessly without patching upstream Start.
+const startPackageAliases: Array<Alias> = [
+  {
+    find: /^@tanstack\/angular-start$/,
+    replacement: resolve(pkgSrcDir, 'index.js'),
+  },
+  {
+    find: /^@tanstack\/angular-start\/client$/,
+    replacement: resolve(pkgSrcDir, 'client.js'),
+  },
+  {
+    find: /^@tanstack\/angular-start\/server$/,
+    replacement: resolve(pkgSrcDir, 'server.js'),
+  },
+  {
+    find: /^@tanstack\/angular-start\/client-rpc$/,
+    replacement: resolve(pkgSrcDir, 'client-rpc.js'),
+  },
+  {
+    find: /^@tanstack\/angular-start\/server-rpc$/,
+    replacement: resolve(pkgSrcDir, 'server-rpc.js'),
+  },
+  {
+    find: /^@tanstack\/angular-start\/ssr-rpc$/,
+    replacement: resolve(pkgSrcDir, 'ssr-rpc.js'),
+  },
+  {
+    find: /^@tanstack\/angular-start\/server-only$/,
+    replacement: resolve(pkgSrcDir, 'server-only.js'),
+  },
+  {
+    find: /^@tanstack\/angular-start\/client-only$/,
+    replacement: resolve(pkgSrcDir, 'client-only.js'),
+  },
+];
 
 const FILE_ROUTER_PLUGIN_PREFIXES = [
   'tanstack-start:route-tree-client-plugin',
@@ -78,13 +118,35 @@ export function tanstackStart(
     },
   };
 
+  const mergedOptions: TanStackStartViteInputConfig = {
+    ...options,
+    importProtection: {
+      ...options?.importProtection,
+      client: {
+        ...options?.importProtection?.client,
+        specifiers: [
+          '@analogjs/tanstack-angular-start/server',
+          '@analogjs/tanstack-angular-start-server',
+          ...(options?.importProtection?.client?.specifiers ?? []),
+        ],
+      },
+    },
+  };
+
   const corePlugins = filterPluginOptions(
-    tanStackStartVite(corePluginOpts, options),
+    tanStackStartVite(corePluginOpts, mergedOptions),
   );
 
   return [
     {
       name: 'tanstack-angular-start:config',
+      config() {
+        return {
+          resolve: {
+            alias: startPackageAliases,
+          },
+        };
+      },
       configResolved() {
         const g = globalThis as Record<string, unknown>;
         g['TSS_ROUTES_MANIFEST'] ??= {};
@@ -97,11 +159,11 @@ export function tanstackStart(
               envOptions.optimizeDeps?.noDiscovery === false)
               ? {
                   exclude: [
-                    '@tanstack/angular-start',
-                    '@tanstack/angular-start-client',
-                    '@tanstack/angular-start-server',
-                    'tanstack-angular-router-experimental',
-                    'tanstack-angular-router-devtools-experimental',
+                    '@analogjs/tanstack-angular-start',
+                    '@analogjs/tanstack-angular-start-client',
+                    '@analogjs/tanstack-angular-start-server',
+                    '@analogjs/tanstack-angular-router',
+                    '@analogjs/tanstack-angular-router-devtools',
                   ],
                 }
               : undefined,

@@ -14,7 +14,7 @@ import {
   type RouterManagedTag,
 } from '@tanstack/router-core';
 import { renderSsrHtmlResponse } from '@tanstack/router-core/ssr/server';
-import { provideRouter } from 'tanstack-angular-router-experimental';
+import { provideRouter } from '@analogjs/tanstack-angular-router';
 import {
   START_REQUEST,
   getConfiguredAngularServerProviders,

@@ -1,5 +1,5 @@
 {
-  "name": "@tanstack/angular-start-client",
+  "name": "@analogjs/tanstack-angular-start-client",
   "version": "0.1.0",
   "private": true,
   "description": "Client runtime for TanStack Start in Angular applications",
@@ -10,7 +10,7 @@
     "@angular/common": ">=20.0.0",
     "@angular/core": ">=20.0.0",
     "@angular/platform-browser": ">=20.0.0",
-    "tanstack-angular-router-experimental": "*"
+    "@analogjs/tanstack-angular-router": "*"
   },
   "dependencies": {
     "@tanstack/router-core": "catalog:",
@@ -20,7 +20,7 @@
   "devDependencies": {
     "@analogjs/vite-plugin-angular": "workspace:*",
     "@analogjs/vitest-angular": "workspace:*",
-    "tanstack-angular-router-experimental": "workspace:*",
+    "@analogjs/tanstack-angular-router": "workspace:*",
     "typescript": "catalog:"
   },
   "exports": {

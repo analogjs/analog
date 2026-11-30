@@ -1,1 +1,1 @@
-export * from '@tanstack/angular-start-server';
+export * from '@analogjs/tanstack-angular-start-server';

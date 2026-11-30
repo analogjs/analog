@@ -3,8 +3,8 @@ import {
   createStartHandler,
   defaultRenderHandler,
   type RequestHandler,
-} from '@tanstack/angular-start/server';
-import type { Register } from 'tanstack-angular-router-experimental';
+} from '@analogjs/tanstack-angular-start/server';
+import type { Register } from '@analogjs/tanstack-angular-router';
 
 const fetch = createStartHandler(defaultRenderHandler);
 
