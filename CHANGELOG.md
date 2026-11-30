@@ -1,3 +1,9 @@
+## [3.0.1-beta.8](https://github.com/analogjs/analog/compare/v3.0.1-beta.7...v3.0.1-beta.8) (2026-11-30)
+
+### Bug Fixes
+
+- **storybook-angular:** update preset file location ([#2885](https://github.com/analogjs/analog/issues/2885)) ([0bf5b6f](https://github.com/analogjs/analog/commit/0bf5b6feac2fb83ab3125abcc4700bcea21b3a73))
+
 ## [3.0.1-beta.7](https://github.com/analogjs/analog/compare/v3.0.1-beta.6...v3.0.1-beta.7) (2026-11-27)
 
 ### Bug Fixes
