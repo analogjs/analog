@@ -49,6 +49,7 @@ import {
   findTemplateOwnerModules,
   findComponentStylesheetWrapperModules,
   getModulesForChangedFile,
+  handleDirectComponentStyleHmr,
   isModuleForChangedResource,
   isIgnoredHmrFile,
   injectViteIgnoreForHmrMetadata,
@@ -631,6 +632,61 @@ describe('findComponentStylesheetWrapperModules', () => {
   });
 });
 
+describe('handleDirectComponentStyleHmr', () => {
+  // A browser loads an external component stylesheet through a <link>, so
+  // only the `?direct&ngcomp=` CSS module exists, with no JS wrapper module.
+  async function editLinkedStylesheet(encapsulation: string) {
+    const file = '/workspace/src/app/demo.component.css';
+    const sourceModule = { id: file, file, url: file, type: 'css' } as any;
+    const directId = `${file}?direct&ngcomp=ng-c1&e=${encapsulation}`;
+    const directModule = { id: directId, file, url: directId, type: 'css' };
+    const server = {
+      ws: { send: vi.fn() },
+      moduleGraph: {
+        invalidateModule: vi.fn(),
+        getModuleByUrl: vi.fn(),
+        getModuleById: vi.fn(),
+      },
+    } as any;
+
+    await handleDirectComponentStyleHmr({
+      server,
+      file,
+      directModule: directModule as any,
+      fileModules: [sourceModule, directModule as any],
+      stylesheetRegistry: new AnalogStylesheetRegistry(),
+    });
+
+    return server.ws.send.mock.calls.map(([payload]: unknown[]) => payload);
+  }
+
+  it('sends a css-update for a stylesheet loaded through a link element', async () => {
+    const payloads = await editLinkedStylesheet('0');
+
+    expect(payloads).toEqual([
+      {
+        type: 'update',
+        updates: [
+          expect.objectContaining({
+            type: 'css-update',
+            path: '/workspace/src/app/demo.component.css?direct&ngcomp=ng-c1&e=0',
+            acceptedPath: '/workspace/src/app/demo.component.css',
+          }),
+        ],
+      },
+    ]);
+  });
+
+  it('reloads for a shadow DOM stylesheet', async () => {
+    const payloads = await editLinkedStylesheet('3');
+
+    expect(payloads).toContainEqual({ type: 'full-reload' });
+    expect(payloads).not.toContainEqual(
+      expect.objectContaining({ type: 'update' }),
+    );
+  });
+});
+
 describe('refreshStylesheetRegistryForFile', () => {
   it('updates served stylesheet content from the changed source file', () => {
     const tempDir = mkdtempSync(join(tmpdir(), 'analog-styles-'));
@@ -1102,8 +1158,11 @@ describe('createFsWatcherCacheInvalidator', () => {
 
 describe('evictDeletedFileMetadata', () => {
   it('removes class name and transform entries for deleted files', () => {
-    const classNamesMap = new Map<string, string>([
-      ['/workspace/apps/demo/src/app/demo.component.ts', 'DemoComponent'],
+    const classNamesMap = new Map<string, Set<string>>([
+      [
+        '/workspace/apps/demo/src/app/demo.component.ts',
+        new Set(['DemoComponent']),
+      ],
     ]);
     const fileTransformMap = new Map<string, string>([
       ['/workspace/apps/demo/src/app/demo.component.ts', '@Component({})'],
@@ -1225,10 +1284,7 @@ describe('mapTemplateUpdatesToFiles', () => {
 
     expect(
       updates.get(`${process.cwd()}/apps/demo/src/app/demo.component.ts`),
-    ).toEqual({
-      className: 'DemoComponent',
-      code: 'export const hmr = true;',
-    });
+    ).toEqual(new Map([['DemoComponent', 'export const hmr = true;']]));
   });
 
   it('returns an empty map when input is undefined', () => {
@@ -1252,8 +1308,7 @@ describe('mapTemplateUpdatesToFiles', () => {
     );
 
     const entry = [...updates.values()][0];
-    expect(entry.className).toBe('');
-    expect(entry.code).toBe('export const hmr = true;');
+    expect(entry).toEqual(new Map([['', 'export const hmr = true;']]));
   });
 
   it('maps multiple updates across different files', () => {
@@ -1271,10 +1326,38 @@ describe('mapTemplateUpdatesToFiles', () => {
     );
 
     expect(updates.size).toBe(2);
-    expect([...updates.values()].map((v) => v.className).sort()).toEqual([
+    expect([...updates.values()].flatMap((v) => [...v.keys()]).sort()).toEqual([
       'BarComponent',
       'FooComponent',
     ]);
+  });
+
+  it('preserves updates for multiple components declared in the same file', () => {
+    const updates = mapTemplateUpdatesToFiles(
+      new Map([
+        [
+          encodeURIComponent('src/app/columns.ts@DateColumn'),
+          'export default function DateColumn_UpdateMetadata() {}',
+        ],
+        [
+          encodeURIComponent('src/app/columns.ts@ResizableDateColumn'),
+          'export default function ResizableDateColumn_UpdateMetadata() {}',
+        ],
+      ]),
+    );
+
+    expect(updates.get(`${process.cwd()}/src/app/columns.ts`)).toEqual(
+      new Map([
+        [
+          'DateColumn',
+          'export default function DateColumn_UpdateMetadata() {}',
+        ],
+        [
+          'ResizableDateColumn',
+          'export default function ResizableDateColumn_UpdateMetadata() {}',
+        ],
+      ]),
+    );
   });
 });
 

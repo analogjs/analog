@@ -22,8 +22,9 @@
  */
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { resolve, dirname } from 'node:path';
+import { resolve, dirname, relative, isAbsolute } from 'node:path';
 import { Console, Effect, Schema } from 'effect';
+import { parseSync } from 'oxc-parser';
 import {
   resolveCatalogReferences,
   hasUnresolvedCatalogReferences,
@@ -118,6 +119,11 @@ const packageConfigs: Record<string, PackageValidationConfig> = {
     packageJsonPath: 'packages/platform/dist/package.json',
     manifestFields: ['builders', 'executors', 'generators', 'schematics'],
     requiredPaths: [
+      'packages/platform/dist/AGENTS.md',
+      'packages/platform/dist/README.md',
+      'packages/platform/dist/plugin.json',
+      'packages/platform/dist/skills/analogjs/SKILL.md',
+      'packages/platform/dist/migrations/migration.json',
       'packages/platform/dist/src/lib/nx-plugin',
       'packages/platform/dist/src/lib/nx-plugin/src/builders/vite/vite-build.js',
       'packages/platform/dist/src/lib/nx-plugin/src/builders/vite-dev-server/dev-server.js',
@@ -136,6 +142,7 @@ const packageConfigs: Record<string, PackageValidationConfig> = {
     packageJsonPath: 'packages/storybook-angular/dist/package.json',
     manifestFields: ['builders'],
     requiredPaths: [
+      'packages/storybook-angular/dist/src/lib/preset.js',
       'packages/storybook-angular/dist/src/lib/testing.js',
       'packages/storybook-angular/dist/src/lib/build-storybook/build-storybook.js',
       'packages/storybook-angular/dist/src/lib/start-storybook/start-storybook.js',
@@ -266,6 +273,66 @@ function validateManifestReferences(
   }
 }
 
+function validateRelativeModuleSpecifiers(
+  resolvedPath: string,
+  distDir: string,
+  subpath: string,
+  errors: string[],
+  visited: Set<string>,
+): void {
+  if (visited.has(resolvedPath) || !/\.[cm]?js$/.test(resolvedPath)) {
+    return;
+  }
+  visited.add(resolvedPath);
+
+  const parsed = parseSync(resolvedPath, readFileSync(resolvedPath, 'utf-8'));
+  const specifiers = [
+    ...parsed.module.staticImports.map((imp) => imp.moduleRequest.value),
+    ...parsed.module.staticExports.flatMap((exp) =>
+      exp.entries.flatMap((entry) =>
+        entry.moduleRequest ? [entry.moduleRequest.value] : [],
+      ),
+    ),
+  ];
+
+  const displayFile = relative(distDir, resolvedPath);
+  for (const specifier of specifiers) {
+    if (!specifier.startsWith('./') && !specifier.startsWith('../')) {
+      continue;
+    }
+
+    const targetPath = resolve(dirname(resolvedPath), specifier);
+    const relTarget = relative(distDir, targetPath);
+    const targetSegments = relTarget.split(/[\\/]/);
+
+    if (
+      targetSegments[0] === '..' ||
+      isAbsolute(relTarget) ||
+      targetSegments.includes('node_modules')
+    ) {
+      errors.push(
+        `Invalid relative import "${specifier}" in ${displayFile} (export ${subpath})`,
+      );
+      continue;
+    }
+
+    if (!existsSync(targetPath)) {
+      errors.push(
+        `Unresolvable relative import "${specifier}" in ${displayFile} (export ${subpath})`,
+      );
+      continue;
+    }
+
+    validateRelativeModuleSpecifiers(
+      targetPath,
+      distDir,
+      subpath,
+      errors,
+      visited,
+    );
+  }
+}
+
 function validateExports(
   packageJsonPath: string,
   packageJson: PackageJson,
@@ -276,6 +343,9 @@ function validateExports(
     return;
   }
 
+  const distDir = dirname(resolve(root, packageJsonPath));
+  const visited = new Set<string>();
+
   for (const [subpath, target] of Object.entries(exportsField)) {
     const resolvedTargets =
       typeof target === 'string'
@@ -283,13 +353,19 @@ function validateExports(
         : Object.values(target as Record<string, string>);
 
     for (const outputPath of resolvedTargets) {
-      const resolvedPath = resolve(
-        dirname(resolve(root, packageJsonPath)),
-        String(outputPath),
-      );
+      const resolvedPath = resolve(distDir, String(outputPath));
       if (!existsSync(resolvedPath)) {
         errors.push(`Missing export target for ${subpath}: ${outputPath}`);
+        continue;
       }
+
+      validateRelativeModuleSpecifiers(
+        resolvedPath,
+        distDir,
+        subpath,
+        errors,
+        visited,
+      );
     }
   }
 }
