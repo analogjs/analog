@@ -1,0 +1,21 @@
+{
+  "name": "tanstack-router-app",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "dependencies": {
+    "tanstack-angular-router-devtools-experimental": "workspace:*",
+    "tanstack-angular-router-experimental": "workspace:*"
+  },
+  "devDependencies": {
+    "@analogjs/vite-plugin-angular": "workspace:*",
+    "@analogjs/vitest-angular": "workspace:*",
+    "@tailwindcss/vite": "catalog:",
+    "@testing-library/angular": "catalog:",
+    "@testing-library/dom": "catalog:",
+    "@testing-library/jest-dom": "catalog:",
+    "h3": "catalog:",
+    "nitro": "catalog:",
+    "tailwindcss": "catalog:"
+  }
+}

@@ -1,0 +1,65 @@
+{
+  "name": "tanstack-router-app",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "projectType": "application",
+  "sourceRoot": "apps/tanstack-router-app/src",
+  "prefix": "app",
+  "tags": [],
+  "targets": {
+    "build": {
+      "executor": "nx:run-commands",
+      "dependsOn": [
+        "vite-plugin-angular:build",
+        "tanstack-angular-router:build",
+        "tanstack-angular-router-devtools:build"
+      ],
+      "outputs": ["{workspaceRoot}/dist/apps/tanstack-router-app"],
+      "options": {
+        "cwd": "apps/tanstack-router-app",
+        "command": "pnpm exec vite build"
+      }
+    },
+    "serve": {
+      "executor": "nx:run-commands",
+      "dependsOn": [
+        "vite-plugin-angular:build",
+        "tanstack-angular-router:build",
+        "tanstack-angular-router-devtools:build"
+      ],
+      "options": {
+        "cwd": "apps/tanstack-router-app",
+        "command": "pnpm exec vite dev --port 43025"
+      }
+    },
+    "serve-nitro": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["build"],
+      "options": {
+        "cwd": "dist/apps/tanstack-router-app",
+        "command": "node --unhandled-rejections=throw ./server/index.mjs",
+        "env": {
+          "PORT": "43025"
+        }
+      }
+    },
+    "test": {
+      "dependsOn": [
+        "vite-plugin-angular:build",
+        "vitest-angular:build",
+        "tanstack-angular-router:build",
+        "tanstack-angular-router-devtools:build"
+      ],
+      "outputs": [
+        "{projectRoot}/coverage",
+        "{workspaceRoot}/coverage/apps/tanstack-router-app"
+      ]
+    },
+    "typecheck": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "apps/tanstack-router-app",
+        "command": "pnpm exec tsgo -p tsconfig.app.json --noEmit"
+      }
+    }
+  }
+}
