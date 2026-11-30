@@ -1,3 +1,9 @@
+## [3.0.2-beta.1](https://github.com/analogjs/analog/compare/v3.0.1...v3.0.2-beta.1) (2026-11-30)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** match fileReplacements by resolved path ([#2879](https://github.com/analogjs/analog/issues/2879)) ([040feb1](https://github.com/analogjs/analog/commit/040feb103ef33eb2c7b110ed3b6e7698f4962c10))
+
 ## [3.0.1](https://github.com/analogjs/analog/compare/v3.0.0...v3.0.1) (2026-11-30)
 
 ### Bug Fixes
