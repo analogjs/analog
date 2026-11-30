@@ -1,4 +1,4 @@
-import { resolve, dirname, join, relative } from 'node:path';
+import { resolve, dirname, join, relative, isAbsolute } from 'node:path';
 import {
   mkdirSync,
   copyFileSync,
@@ -33,8 +33,11 @@ function copyAssetsPlugin(): Plugin {
         copyFileSync(file, dest);
       }
 
-      // Copy preset.js from package root
-      copyFileSync(join(pkgDir, 'preset.js'), join(outDir, 'preset.js'));
+      // Emit preset.js at dist root pointing to the compiled preset module
+      writeFileSync(
+        join(outDir, 'preset.js'),
+        "export * from './src/lib/preset.js';\n",
+      );
     },
   };
 }
@@ -78,15 +81,8 @@ export default defineConfig({
     },
     outDir: resolve(pkgDir, 'dist'),
     rolldownOptions: {
-      external: [
-        /^@angular\//,
-        /^@storybook\//,
-        /^@analogjs\//,
-        /^storybook\//,
-        /^vite/,
-        /^node:/,
-        'tslib',
-      ],
+      external: (id: string) =>
+        !id.startsWith('.') && !id.startsWith('\0') && !isAbsolute(id),
       output: {
         preserveModules: true,
         preserveModulesRoot: pkgDir,
