@@ -1,4 +1,4 @@
-import { resolve, dirname, join, relative, isAbsolute } from 'node:path';
+import { resolve, dirname, join, relative } from 'node:path';
 import {
   mkdirSync,
   copyFileSync,
@@ -81,8 +81,16 @@ export default defineConfig({
     },
     outDir: resolve(pkgDir, 'dist'),
     rolldownOptions: {
-      external: (id: string) =>
-        !id.startsWith('.') && !id.startsWith('\0') && !isAbsolute(id),
+      external: [
+        /^@angular\//,
+        /^@storybook\//,
+        /^@analogjs\//,
+        /^storybook\//,
+        /^vite/,
+        /^node:/,
+        'obug',
+        'tslib',
+      ],
       output: {
         preserveModules: true,
         preserveModulesRoot: pkgDir,
