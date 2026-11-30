@@ -1,15 +1,34 @@
 #!/usr/bin/env node
 
-// Verifies built package artifacts in packages/*/dist.
-//
-// Usage:
-//   node tools/scripts/verify-package-artifacts.mts [package-name...]
-//
-// When no package names are provided, all configured packages are validated.
+/**
+ * Post-build artifact verification for all publishable packages.
+ *
+ * Runs after each package build to catch packaging mistakes before they reach
+ * npm. For every configured package the script:
+ *   - Resolves any remaining `catalog:` protocol references in the dist
+ *     package.json and writes the resolved version back, so `npm publish`
+ *     never ships unresolvable specifiers.
+ *   - Walks the `exports` map and confirms every declared file exists on disk.
+ *   - Checks that Nx manifest fields (builders, executors, generators,
+ *     schematics) point to real JSON manifests and that each manifest entry's
+ *     implementation, factory, and schema files are present.
+ *   - Validates a set of package-specific required paths (e.g. migration JSON,
+ *     FESM bundles, builder JS files).
+ *
+ * Usage:
+ *   node tools/scripts/verify-package-artifacts.mts [package-name...]
+ *
+ * When no package names are provided, all configured packages are validated.
+ */
 
-import { existsSync, readFileSync } from 'node:fs';
-import { resolve, dirname } from 'node:path';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { resolve, dirname, relative, isAbsolute } from 'node:path';
 import { Console, Effect, Schema } from 'effect';
+import { parseSync } from 'oxc-parser';
+import {
+  resolveCatalogReferences,
+  hasUnresolvedCatalogReferences,
+} from '../build/resolve-catalogs.ts';
 
 type ManifestField = 'builders' | 'executors' | 'generators' | 'schematics';
 
@@ -67,12 +86,9 @@ const ManifestSchema = Schema.Struct({
   ),
 });
 
-// @ts-expect-error - using any for Node type-stripping compatibility - using any for Node type-stripping compatibility
-type PackageJson = any;
-// @ts-expect-error - using any for Node type-stripping compatibility
-type Manifest = any;
-// @ts-expect-error - using any for Node type-stripping compatibility
-type ManifestEntries = any;
+type PackageJson = Record<string, any>;
+type Manifest = Record<string, any>;
+type ManifestEntries = Record<string, any>;
 
 const packageConfigs: Record<string, PackageValidationConfig> = {
   'astro-angular': {
@@ -80,7 +96,10 @@ const packageConfigs: Record<string, PackageValidationConfig> = {
     requiredPaths: [
       'packages/astro-angular/dist/src/index.js',
       'packages/astro-angular/dist/src/client.js',
+      'packages/astro-angular/dist/src/client-ngh.js',
+      'packages/astro-angular/dist/src/middleware.js',
       'packages/astro-angular/dist/src/server.js',
+      'packages/astro-angular/dist/src/server-ngh.js',
       'packages/astro-angular/dist/src/utils.js',
     ],
   },
@@ -100,8 +119,14 @@ const packageConfigs: Record<string, PackageValidationConfig> = {
     packageJsonPath: 'packages/platform/dist/package.json',
     manifestFields: ['builders', 'executors', 'generators', 'schematics'],
     requiredPaths: [
+      'packages/platform/dist/AGENTS.md',
+      'packages/platform/dist/README.md',
+      'packages/platform/dist/plugin.json',
+      'packages/platform/dist/skills/analogjs/SKILL.md',
+      'packages/platform/dist/migrations/migration.json',
       'packages/platform/dist/src/lib/nx-plugin',
-      'packages/platform/dist/src/lib/nx-plugin/src/executors/vite/vite.impl.js',
+      'packages/platform/dist/src/lib/nx-plugin/src/builders/vite/vite-build.js',
+      'packages/platform/dist/src/lib/nx-plugin/src/builders/vite-dev-server/dev-server.js',
       'packages/platform/dist/src/lib/nx-plugin/src/generators/preset/generator.js',
     ],
   },
@@ -110,27 +135,17 @@ const packageConfigs: Record<string, PackageValidationConfig> = {
     requiredPaths: [
       'packages/router/dist/fesm2022/analogjs-router.mjs',
       'packages/router/dist/migrations/migration.json',
+      'packages/router/dist/migrations/remove-request-context-interceptor/remove-request-context-interceptor.js',
     ],
   },
   'storybook-angular': {
     packageJsonPath: 'packages/storybook-angular/dist/package.json',
     manifestFields: ['builders'],
     requiredPaths: [
+      'packages/storybook-angular/dist/src/lib/preset.js',
       'packages/storybook-angular/dist/src/lib/testing.js',
       'packages/storybook-angular/dist/src/lib/build-storybook/build-storybook.js',
       'packages/storybook-angular/dist/src/lib/start-storybook/start-storybook.js',
-    ],
-  },
-  'tanstack-angular-router': {
-    packageJsonPath: 'packages/tanstack-angular-router/dist/package.json',
-    requiredPaths: [
-      'packages/tanstack-angular-router/dist/fesm2022/analogjs-tanstack-angular-router.mjs'
-    ],
-  },
-  'tanstack-angular-router-devtools': {
-    packageJsonPath: 'packages/tanstack-angular-router-devtools/dist/package.json',
-    requiredPaths: [
-      'packages/tanstack-angular-router-devtools/dist/fesm2022/analogjs-tanstack-angular-router-devtools.mjs'
     ],
   },
   'vite-plugin-nitro': {
@@ -258,6 +273,66 @@ function validateManifestReferences(
   }
 }
 
+function validateRelativeModuleSpecifiers(
+  resolvedPath: string,
+  distDir: string,
+  subpath: string,
+  errors: string[],
+  visited: Set<string>,
+): void {
+  if (visited.has(resolvedPath) || !/\.[cm]?js$/.test(resolvedPath)) {
+    return;
+  }
+  visited.add(resolvedPath);
+
+  const parsed = parseSync(resolvedPath, readFileSync(resolvedPath, 'utf-8'));
+  const specifiers = [
+    ...parsed.module.staticImports.map((imp) => imp.moduleRequest.value),
+    ...parsed.module.staticExports.flatMap((exp) =>
+      exp.entries.flatMap((entry) =>
+        entry.moduleRequest ? [entry.moduleRequest.value] : [],
+      ),
+    ),
+  ];
+
+  const displayFile = relative(distDir, resolvedPath);
+  for (const specifier of specifiers) {
+    if (!specifier.startsWith('./') && !specifier.startsWith('../')) {
+      continue;
+    }
+
+    const targetPath = resolve(dirname(resolvedPath), specifier);
+    const relTarget = relative(distDir, targetPath);
+    const targetSegments = relTarget.split(/[\\/]/);
+
+    if (
+      targetSegments[0] === '..' ||
+      isAbsolute(relTarget) ||
+      targetSegments.includes('node_modules')
+    ) {
+      errors.push(
+        `Invalid relative import "${specifier}" in ${displayFile} (export ${subpath})`,
+      );
+      continue;
+    }
+
+    if (!existsSync(targetPath)) {
+      errors.push(
+        `Unresolvable relative import "${specifier}" in ${displayFile} (export ${subpath})`,
+      );
+      continue;
+    }
+
+    validateRelativeModuleSpecifiers(
+      targetPath,
+      distDir,
+      subpath,
+      errors,
+      visited,
+    );
+  }
+}
+
 function validateExports(
   packageJsonPath: string,
   packageJson: PackageJson,
@@ -268,18 +343,29 @@ function validateExports(
     return;
   }
 
+  const distDir = dirname(resolve(root, packageJsonPath));
+  const visited = new Set<string>();
+
   for (const [subpath, target] of Object.entries(exportsField)) {
     const resolvedTargets =
-      typeof target === 'string' ? [target] : Object.values(target);
+      typeof target === 'string'
+        ? [target]
+        : Object.values(target as Record<string, string>);
 
     for (const outputPath of resolvedTargets) {
-      const resolvedPath = resolve(
-        dirname(resolve(root, packageJsonPath)),
-        outputPath,
-      );
+      const resolvedPath = resolve(distDir, String(outputPath));
       if (!existsSync(resolvedPath)) {
         errors.push(`Missing export target for ${subpath}: ${outputPath}`);
+        continue;
       }
+
+      validateRelativeModuleSpecifiers(
+        resolvedPath,
+        distDir,
+        subpath,
+        errors,
+        visited,
+      );
     }
   }
 }
@@ -294,6 +380,34 @@ function validatePackage(packageName: string) {
     }
 
     const errors: string[] = [];
+    const packageJsonPath = resolve(root, config.packageJsonPath);
+
+    // Resolve any catalog: protocol references in the dist package.json
+    yield* Effect.try({
+      try: () => {
+        const raw = JSON.parse(readFileSync(packageJsonPath, 'utf-8'));
+        const resolved = resolveCatalogReferences(raw, root);
+        const unresolved = hasUnresolvedCatalogReferences(resolved);
+        if (unresolved.length > 0) {
+          for (const entry of unresolved) {
+            errors.push(`Unresolved catalog reference: ${entry}`);
+          }
+        }
+
+        // Write back the resolved package.json so downstream pack/publish
+        // steps never encounter catalog: protocols
+        writeFileSync(
+          packageJsonPath,
+          JSON.stringify(resolved, null, 2) + '\n',
+        );
+      },
+      catch: (cause) =>
+        toError(
+          cause,
+          `Failed to resolve catalog references in ${config.packageJsonPath}`,
+        ),
+    });
+
     const packageJson = yield* readJson(
       config.packageJsonPath,
       PackageJsonSchema,

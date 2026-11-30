@@ -1,6 +1,10 @@
 import { PrerenderRoute } from 'nitropack';
 
 export interface I18nPrerenderOptions {
+  /** Path to the translation loader module, relative to the app root. */
+  loader?: string;
+  /** Automatic when eligible; false disables workers, true requires them. */
+  workers?: boolean;
   /**
    * The default/source locale for the application.
    */
@@ -45,17 +49,6 @@ export interface Options {
    */
   additionalServerFnDirs?: string[];
   apiPrefix?: string;
-
-  /**
-   * Toggles internal API middleware.
-   * If disabled, a proxy request is used to route /api
-   * requests to / in the production server build.
-   *
-   * @deprecated
-   * Use the src/server/routes/api folder
-   * for API routes.
-   */
-  useAPIMiddleware?: boolean;
 
   /**
    * i18n configuration for locale-aware prerendering.

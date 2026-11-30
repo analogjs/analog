@@ -1,24 +1,35 @@
-import { fileURLToPath } from 'node:url';
-import viteAngular, { PluginOptions } from '@analogjs/vite-plugin-angular';
+import viteAngular from '@analogjs/vite-plugin-angular';
+import type {
+  AnalogIntegrationPlugin,
+  PluginOptions,
+  TransformFilter,
+} from '@analogjs/vite-plugin-angular';
 import { enableProdMode } from '@angular/core';
 import type { AstroIntegration, AstroRenderer, ViteUserConfig } from 'astro';
 
 interface AngularOptions {
   vite?: PluginOptions;
   /**
-   * Enable stricter rendering, which ensures Angular style tags are added to the document head instead of next to the
-   * component in the body.
+   * Restricts which modules Angular compiles. Return `false` to leave a
+   * module to other Astro integrations. Registered with Angular through the
+   * `analog.setup()` hook of an internal Vite plugin.
+   */
+  transformFilter?: TransformFilter;
+  /**
+   * Adds Angular style tags to the document head instead of next to the
+   * component in the body. Defaults to `true`.
    *
-   * Enabling this option disables astro's streaming under SSR.
+   * This disables Astro's streaming under SSR. Set to `false` to keep streaming.
    */
   strictStylePlacement?: boolean;
   /**
-   * Use Angular's `provideClientHydration` to hydrate components.
+   * Use Angular's `provideClientHydration` to hydrate components. Defaults to
+   * `true`. Set to `false` to bootstrap components on the client instead.
    */
   useAngularHydration?: boolean;
 }
 
-function getRenderer(ngHydration: boolean | undefined): AstroRenderer {
+function getRenderer(ngHydration: boolean): AstroRenderer {
   return {
     name: '@analogjs/astro-angular',
     clientEntrypoint: ngHydration
@@ -30,28 +41,55 @@ function getRenderer(ngHydration: boolean | undefined): AstroRenderer {
   };
 }
 
-function getViteConfiguration(options?: AngularOptions): ViteUserConfig {
+const SERVER_ENTRYPOINTS = [
+  '@angular/platform-server',
+  '@analogjs/astro-angular/server.js',
+  '@analogjs/astro-angular/server-ngh.js',
+];
+
+/**
+ * Modules the dependency optimizer must leave alone on the server.
+ * `@angular/core` is excluded on top of the server entrypoints because
+ * pre-bundling it produces a second copy of the Angular runtime, so components
+ * render against a different runtime than the one they were registered in —
+ * surfacing as empty SSR output plus `NG0912` component ID collisions.
+ */
+const SERVER_OPTIMIZE_DEPS_EXCLUDE = [...SERVER_ENTRYPOINTS, '@angular/core'];
+
+function transformFilterPlugin(
+  filter: TransformFilter,
+): AnalogIntegrationPlugin {
   return {
-    esbuild: {
-      jsxDev: true,
+    name: '@analogjs/astro-angular-transform-filter',
+    analog: {
+      setup(ctx) {
+        ctx.registerTransformFilter(filter);
+      },
     },
+  };
+}
+
+function getViteConfiguration(
+  ngHydration: boolean,
+  pluginOptions?: AngularOptions,
+) {
+  return {
     optimizeDeps: {
       include: [
         '@angular/platform-browser',
         '@angular/core',
-        options?.useAngularHydration
+        ngHydration
           ? '@analogjs/astro-angular/client-ngh.js'
           : '@analogjs/astro-angular/client.js',
       ],
-      exclude: [
-        '@angular/platform-server',
-        '@analogjs/astro-angular/server.js',
-        '@analogjs/astro-angular/server-ngh.js',
-      ],
+      exclude: SERVER_ENTRYPOINTS,
     },
 
     plugins: [
-      viteAngular(options?.vite),
+      viteAngular(pluginOptions?.vite),
+      ...(pluginOptions?.transformFilter
+        ? [transformFilterPlugin(pluginOptions.transformFilter)]
+        : []),
       {
         name: '@analogjs/astro-angular-platform-server',
         transform(code: string, id: string) {
@@ -83,6 +121,25 @@ function getViteConfiguration(options?: AngularOptions): ViteUserConfig {
           return undefined;
         },
       },
+      {
+        // Top-level `optimizeDeps` only seeds the client environment. Adapters
+        // that run SSR in their own environment — `@astrojs/cloudflare`, which
+        // serves the `ssr` environment on `workerd` — get none of the excludes
+        // above, so Angular's server entrypoints are pre-bundled there and the
+        // renderer breaks. Re-declare them per server environment.
+        name: 'analogjs-astro-server-optimize-deps',
+        configEnvironment(name: string) {
+          if (name === 'client') {
+            return undefined;
+          }
+
+          return {
+            optimizeDeps: {
+              exclude: SERVER_OPTIMIZE_DEPS_EXCLUDE,
+            },
+          };
+        },
+      },
     ],
     ssr: {
       noExternal: ['@angular/**', '@analogjs/**'],
@@ -97,14 +154,15 @@ export default function (options?: AngularOptions): AstroIntegration {
     name: '@analogjs/astro-angular',
     hooks: {
       'astro:config:setup': ({ addRenderer, updateConfig, addMiddleware }) => {
-        addRenderer(getRenderer(options?.useAngularHydration));
+        const ngHydration = options?.useAngularHydration !== false;
+        addRenderer(getRenderer(ngHydration));
         updateConfig({
-          vite: getViteConfiguration(options),
+          vite: getViteConfiguration(ngHydration, options),
         });
-        if (options?.strictStylePlacement) {
+        if (options?.strictStylePlacement !== false) {
           addMiddleware({
             order: 'pre',
-            entrypoint: fileURLToPath(import.meta.resolve('./middleware.js')),
+            entrypoint: '@analogjs/astro-angular/middleware',
           });
         }
       },

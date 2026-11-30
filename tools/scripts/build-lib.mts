@@ -1,14 +1,25 @@
 #!/usr/bin/env node
 
 /**
- * Build script for Angular library packages.
- * Replaces ng-packagr with Vite (FESM bundles) + tsc (declarations).
+ * Build pipeline for Angular library packages (@analogjs/router, @analogjs/content, etc.).
+ *
+ * Replaces ng-packagr with a three-stage pipeline:
+ *   1. FESM bundles — Vite + Rolldown produce ES2022 flat ESM bundles (.mjs)
+ *      per entry point, written to `dist/fesm2022/`.
+ *   2. Declarations  — Angular compiler (ngc) emits .d.ts files in partial
+ *      compilation mode, written to `dist/types/`. Non-declaration artifacts
+ *      are pruned so only .d.ts files remain.
+ *   3. Metadata       — A publish-ready package.json is generated in `dist/`
+ *      with correct `exports`, `module`, and `typings` fields. Sub-entry points
+ *      are auto-discovered from `ng-package.json` markers or `<sub>/src/index.ts`
+ *      convention. Any `catalog:` version references are resolved to concrete
+ *      specifiers so the published package works outside the workspace.
  *
  * Usage: node tools/scripts/build-lib.mts <package-name>
  * Example: node tools/scripts/build-lib.mts router
  */
 
-import { execFileSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import {
   cpSync,
   existsSync,
@@ -20,6 +31,7 @@ import {
 } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { Console, Effect, Schema } from 'effect';
+import { resolveCatalogReferences } from '../build/resolve-catalogs.ts';
 
 interface SubEntry {
   path: string;
@@ -41,6 +53,11 @@ interface BuildContext {
   tsconfig: string;
   typesOutDir: string;
   prefix: string;
+}
+
+interface CommandOptions {
+  env?: NodeJS.ProcessEnv;
+  label?: string;
 }
 
 const BuildLibArgsSchema = Schema.Struct({
@@ -114,21 +131,37 @@ function pruneNonDeclarationFilesRecursive(dir: string): void {
     return;
   }
 
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+  let entries;
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+      return;
+    }
+    throw err;
+  }
+
+  for (const entry of entries) {
     const entryPath = resolve(dir, entry.name);
 
     if (entry.isDirectory()) {
       pruneNonDeclarationFilesRecursive(entryPath);
 
-      if (readdirSync(entryPath).length === 0) {
-        rmSync(entryPath, { recursive: true });
+      try {
+        if (readdirSync(entryPath).length === 0) {
+          rmSync(entryPath, { recursive: true, force: true });
+        }
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+          throw err;
+        }
       }
 
       continue;
     }
 
     if (!entry.name.endsWith('.d.ts')) {
-      rmSync(entryPath);
+      rmSync(entryPath, { force: true });
     }
   }
 }
@@ -214,21 +247,68 @@ function runCommand(
   context: BuildContext,
   file: string,
   args: ReadonlyArray<string>,
-  env?: NodeJS.ProcessEnv,
+  options?: CommandOptions,
 ): Effect.Effect<void, Error> {
-  return Effect.try({
-    try: () => {
-      execFileSync(file, [...args], {
-        cwd: context.root,
-        env,
-        shell: process.platform === 'win32',
-        stdio: 'inherit',
-      });
-    },
+  return Effect.tryPromise({
+    try: () =>
+      new Promise<void>((resolvePromise, rejectPromise) => {
+        const command = `${file} ${args.join(' ')}`;
+        const label = options?.label ?? command;
+        const child = spawn(file, [...args], {
+          cwd: context.root,
+          env: options?.env,
+          shell: process.platform === 'win32',
+          stdio: 'inherit',
+        });
+
+        const startedAt = Date.now();
+        const heartbeatMs = process.env['CI'] ? 30_000 : 0;
+        const heartbeat =
+          heartbeatMs > 0
+            ? setInterval(() => {
+                const elapsedSeconds = Math.floor(
+                  (Date.now() - startedAt) / 1000,
+                );
+                console.log(
+                  `      [@analogjs/${context.packageName}] still running ${label} (${elapsedSeconds}s elapsed)`,
+                );
+              }, heartbeatMs)
+            : undefined;
+
+        const finish = (callback: () => void) => {
+          if (heartbeat) {
+            clearInterval(heartbeat);
+          }
+          callback();
+        };
+
+        child.on('error', (cause) => {
+          finish(() =>
+            rejectPromise(
+              new Error(`Command failed: ${command}\n${formatError(cause)}`),
+            ),
+          );
+        });
+
+        child.on('exit', (code, signal) => {
+          if (code === 0) {
+            finish(resolvePromise);
+            return;
+          }
+
+          const exitDetail =
+            signal !== null
+              ? `signal ${signal}`
+              : `exit code ${code ?? 'unknown'}`;
+          finish(() =>
+            rejectPromise(
+              new Error(`Command failed: ${command}\n${exitDetail}`),
+            ),
+          );
+        });
+      }),
     catch: (cause) =>
-      new Error(
-        `Command failed: ${file} ${args.join(' ')}\n${formatError(cause)}`,
-      ),
+      cause instanceof Error ? cause : new Error(formatError(cause)),
   });
 }
 
@@ -246,8 +326,11 @@ function buildBundles(context: BuildContext): Effect.Effect<void, Error> {
       'runner',
     ],
     {
-      ...process.env,
-      ANALOG_BUILD_LIB_TSCONFIG: context.tsconfig,
+      env: {
+        ...process.env,
+        ANALOG_BUILD_LIB_TSCONFIG: context.tsconfig,
+      },
+      label: 'Vite FESM bundle build',
     },
   );
 }
@@ -275,14 +358,12 @@ function generateDeclarations(
   context: BuildContext,
 ): Effect.Effect<void, Error> {
   return Effect.gen(function* () {
-    yield* runCommand(context, 'pnpm', [
-      'exec',
-      'ngc',
-      '-p',
-      context.tsconfig,
-      '--outDir',
-      context.typesOutDir,
-    ]);
+    yield* runCommand(
+      context,
+      'pnpm',
+      ['exec', 'ngc', '-p', context.tsconfig, '--outDir', context.typesOutDir],
+      { label: 'Angular declaration generation (ngc)' },
+    );
     yield* pruneNonDeclarationFiles(context.typesOutDir);
     yield* cleanupDuplicatePackages(context);
   });
@@ -407,8 +488,9 @@ function writePackageMetadata(
         };
       }
 
+      const resolvedPkg = resolveCatalogReferences(srcPkg, context.root);
       const outPkg: Record<string, unknown> = {
-        ...srcPkg,
+        ...resolvedPkg,
         module: `fesm2022/${context.prefix}.mjs`,
         typings: `types/${mainEntryFile.replace('.ts', '.d.ts')}`,
         exports: exportsMap,

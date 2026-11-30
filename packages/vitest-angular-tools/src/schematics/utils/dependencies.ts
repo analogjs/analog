@@ -7,7 +7,7 @@ import {
   VITE,
   VITE_TSCONFIG_PATHS,
   VITEST_BROWSER_PLAYWRIGHT,
-  VITEST_V4,
+  VITEST_V5,
 } from './versions';
 
 export interface DependencyOptions {
@@ -20,14 +20,14 @@ export function getDevDependencies(
 ): Record<string, string> {
   const escapedVersion = angularVersion.replace(/[~^]/, '');
 
-  if (lt(escapedVersion, '17.0.0')) {
-    throw new SchematicsException('Angular v17.0.0 or newer is required.');
+  if (lt(escapedVersion, '20.0.0')) {
+    throw new SchematicsException('Angular v20.0.0 or newer is required.');
   }
 
   const deps: Record<string, string> = {
     '@analogjs/vite-plugin-angular': ANALOG_JS_VITE_PLUGIN_ANGULAR,
     vite: VITE,
-    vitest: VITEST_V4,
+    vitest: VITEST_V5,
     'vite-tsconfig-paths': VITE_TSCONFIG_PATHS,
   };
 

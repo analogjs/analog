@@ -1,5 +1,11 @@
 import * as o from '@angular/compiler';
 
+// Boundary blocks were introduced during the Angular 22.2 prereleases.
+export const SUPPORTS_BOUNDARY_BLOCKS = 'TmplAstBoundaryBlock' in o;
+
+export const SUPPORTS_INCREMENT_DECREMENT =
+  typeof (o.UnaryOperator as Record<string, unknown>)['Increment'] === 'number';
+
 // Detect the installed @angular/compiler major version once at module load
 // time and expose helpers for version-aware code paths.
 //
@@ -10,7 +16,7 @@ import * as o from '@angular/compiler';
 // suite against multiple installed versions to catch this drift, and the
 // version-aware code paths in compile.ts / js-emitter.ts / metadata.ts
 // gate behavior on `ANGULAR_MAJOR` to keep the compiler working across
-// the supported `peerDependencies` range (currently >=19.0.0).
+// the supported `peerDependencies` range (currently >=20.0.0).
 //
 // Default fallback: when the version string is missing or unparseable
 // (vendored builds, monkey-patched test environments), assume the latest
@@ -36,7 +42,7 @@ export const ANGULAR_MAJOR: number = (() => {
  *   if (angularVersionAtLeast(21)) {
  *     // Use Angular 21+ API
  *   } else {
- *     // Fall back to v19/v20 behavior
+ *     // Fall back to v20 behavior
  *   }
  */
 export function angularVersionAtLeast(major: number): boolean {

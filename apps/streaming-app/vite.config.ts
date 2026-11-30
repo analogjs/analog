@@ -1,12 +1,14 @@
 /// <reference types="vitest" />
 
 import analog from '@analogjs/platform';
-import { nxViteTsPaths } from '@nx/vite/plugins/nx-tsconfig-paths.plugin';
+import angular from '@analogjs/vite-plugin-angular';
+import nitro from '@analogjs/vite-plugin-nitro';
+import viteTsConfigPaths from 'vite-tsconfig-paths';
 import { defineConfig } from 'vite';
 
 export default defineConfig(() => {
   return {
-    root: __dirname,
+    root: import.meta.dirname,
     publicDir: 'src/assets',
     optimizeDeps: {
       include: ['@angular/common'],
@@ -25,15 +27,16 @@ export default defineConfig(() => {
         prerender: {
           routes: [],
         },
-        // Opt a route out of streaming — it falls back to a buffered render.
-        nitro: {
-          routeRules: {
-            '/buffered': { streaming: false },
-            '/fn-buffered': { streaming: false },
-          },
+      }),
+      angular(),
+      // Opt a route out of streaming — it falls back to a buffered render.
+      nitro({
+        routeRules: {
+          '/buffered': { streaming: false },
+          '/fn-buffered': { streaming: false },
         },
       }),
-      nxViteTsPaths(),
+      viteTsConfigPaths(),
     ],
   };
 });

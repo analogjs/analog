@@ -134,7 +134,7 @@ export default defineConfig({
 
 ### Filtering File Transforms
 
-For better compatibility when integrating with other plugins such as [Starlight](https://starlight.astro.build), put the Angular components in a specific folder and use the `transformFilter` callback function to only transform those files.
+For better compatibility when integrating with other plugins such as [Starlight](https://starlight.astro.build), put the Angular components in a specific folder and use the `transformFilter` option to only transform those files. The integration registers the filter with Angular through the `analog.setup()` hook of an internal Vite plugin.
 
 ```js
 import { defineConfig } from 'astro/config';
@@ -143,10 +143,8 @@ import angular from '@analogjs/astro-angular';
 export default defineConfig({
   integrations: [
     angular({
-      vite: {
-        transformFilter: (_code, id) => {
-          return id.includes('src/components'); // <- only transform Angular TypeScript files
-        },
+      transformFilter: (_code, id) => {
+        return id.includes('src/components'); // <- only transform Angular TypeScript files
       },
     }),
   ],
@@ -175,11 +173,9 @@ export default defineConfig({
 
 ### Strict Style Placement
 
-Angular components can use style scoped to each component instance. By default, these style tags will be inserted adjacent to the component's HTML by `@analogjs/astro-angular`. While this will typically work for modern browsers, it is technically invalid HTML.
+Angular components can use style scoped to each component instance. By default, `@analogjs/astro-angular` moves these component style tags to the document head, because style tags next to the component's HTML in the body are invalid HTML.
 
-To force these component styles to the document head, enable the `strictStylePlacement` option in the integration config.
-
-**Warning:** enabling this option will disable Astro's [streaming](https://docs.astro.build/en/recipes/streaming-improve-page-performance/) mode under SSR.
+**Warning:** strict style placement disables Astro's [streaming](https://docs.astro.build/en/recipes/streaming-improve-page-performance/) mode under SSR. To keep streaming, set the `strictStylePlacement` option to `false`. Component styles are then inserted next to the component's HTML.
 
 ```js
 import { defineConfig } from 'astro/config';
@@ -187,15 +183,15 @@ import { defineConfig } from 'astro/config';
 import angular from '@analogjs/astro-angular';
 
 export default defineConfig({
-  integrations: [angular({ strictStylePlacement: true })],
+  integrations: [angular({ strictStylePlacement: false })],
 });
 ```
 
-### Angular Client Hydration (Experimental)
+### Angular Client Hydration
 
-By default, `@analogjs/astro-angular` performs hydration by bootstrapping the component on the client, replacing the DOM that was rendered on the server.
+By default, `@analogjs/astro-angular` hydrates components with Angular's client hydration using [provideClientHydration](https://angular.dev/api/platform-browser/provideClientHydration).
 
-To opt-in to Angular's client hydration, enable the `experimental.useAngularHydration` option in the integration config. This will switch the hydration strategy to use [provideClientHydration](https://angular.dev/api/platform-browser/provideClientHydration).
+To bootstrap components on the client and replace the DOM that was rendered on the server instead, set the `useAngularHydration` option to `false`.
 
 ```js
 import { defineConfig } from 'astro/config';
@@ -203,7 +199,7 @@ import { defineConfig } from 'astro/config';
 import angular from '@analogjs/astro-angular';
 
 export default defineConfig({
-  integrations: [angular({ useAngularHydration: true })],
+  integrations: [angular({ useAngularHydration: false })],
 });
 ```
 
@@ -343,9 +339,9 @@ export class TodosComponent implements OnInit {
 }
 ```
 
-### Client Hydration Features (Experimental)
+### Client Hydration Features
 
-First, make sure the experimental Angular client hydration option is enabled in the integration config. Read more [here](#angular-client-hydration-experimental).
+Hydration features require Angular client hydration, which is enabled by default. Read more [here](#angular-client-hydration).
 
 To add Angular hydration features, add a static property to the component class named `hydrationFeatures`. This should be a function that returns an array of hydration features to enable.
 
@@ -428,7 +424,82 @@ import { HelloComponent } from "../../components/hello.component.ts";
 
 > Important: In `.mdx` files the component import must end with the `.ts` suffix. Otherwise the dynamic import of the component will fail and the component won't be hydrated.
 
+## Content Projection
+
+Children passed to an Angular component in an Astro file are projected into the component's `ng-content` slots. Angular's own `select` semantics apply, so existing components work unchanged.
+
+```ts
+import { Component } from '@angular/core';
+
+@Component({
+  selector: 'app-card',
+  template: `
+    <div class="card">
+      <div class="card__header">
+        <ng-content select="[question]"></ng-content>
+      </div>
+      <div class="card__body">
+        <ng-content></ng-content>
+      </div>
+    </div>
+  `,
+})
+export class CardComponent {}
+```
+
+```html
+---
+import { CardComponent } from '../components/card.component';
+---
+
+<CardComponent client:visible>
+  <p question>Is content projection cool?</p>
+  <p>Let's learn about content projection!</p>
+</CardComponent>
+```
+
+Content that does not match any `select` is projected into the default `<ng-content>`. Without a default slot it is dropped, as in Angular. `ngProjectAs` is honored as well.
+
+Astro's `slot` attribute is not needed to target a slot. Astro removes the attribute before rendering, so use Angular selectors such as attributes, classes, or element names instead.
+
+> Note: for hydrated islands, Astro also emits the projected content in an inert `<template data-astro-template>` so it is available on the client. The slot markup therefore appears twice in the HTML response of hydrated components.
+
+### Components in Projected Content
+
+Angular components used inside the slot are rendered and hydrated as islands of their own, the same way nested React, Vue or Svelte components behave in Astro. The parent component only receives their markup, so `@ContentChild`, `@ContentChildren`, input and output bindings, and dependency injection do not cross the island boundary.
+
+```html
+---
+import { CardComponent } from '../components/card.component';
+import { BadgeComponent } from '../components/badge.component';
+---
+
+<!-- Two separate islands: the card cannot query or bind to the badge -->
+<CardComponent client:visible>
+  <BadgeComponent client:visible label="New" />
+</CardComponent>
+```
+
+For a real parent and child relationship, compose the components in an Angular template and use that component as the island.
+
+```ts
+import { Component } from '@angular/core';
+import { CardComponent } from './card.component';
+import { BadgeComponent } from './badge.component';
+
+@Component({
+  selector: 'app-card-with-badge',
+  imports: [CardComponent, BadgeComponent],
+  template: `
+    <app-card>
+      <app-badge label="New" />
+    </app-card>
+  `,
+})
+export class CardWithBadgeComponent {}
+```
+
 ## Current Limitations
 
 - Only standalone Angular components in version v14.2+ are supported
-- Content projection to island components is not supported
+- Angular components inside projected content are separate islands. Content queries, bindings and dependency injection from the parent component do not reach them, see [Components in Projected Content](#components-in-projected-content)

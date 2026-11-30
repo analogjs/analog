@@ -1,13 +1,17 @@
 /// <reference types="vitest" />
 
 import analog from '@analogjs/platform';
+import angular from '@analogjs/vite-plugin-angular';
+import nitro from '@analogjs/vite-plugin-nitro';
 import { defineConfig } from 'vite';
-import { nxViteTsPaths } from '@nx/vite/plugins/nx-tsconfig-paths.plugin';
+<% if (addTailwind) { %>
+import tailwindcss from '@tailwindcss/vite';
+<% } %>
 
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => {
   return {
-    root: __dirname,
+    root: import.meta.dirname,
     cacheDir: `<%= offsetFromRoot %>node_modules/.vite`,
     build: {
       outDir: '<%= offsetFromRoot %>dist/<%= projectRoot %>/client',
@@ -21,7 +25,11 @@ export default defineConfig(({ mode }) => {
     },
     plugins: [
       analog(),
-      nxViteTsPaths(),
+      angular(),
+      nitro(),
+      <% if (addTailwind) { %>
+      tailwindcss(),
+      <% } %>
     ],
     test: {
       globals: true,

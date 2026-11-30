@@ -134,6 +134,30 @@ describe('OXC-based metadata extraction in AOT', () => {
     expect(result).toContain('setClassMetadata');
     expect(result).toContain('app-meta');
   });
+
+  it('emits ctorParameters and propDecorators in setClassMetadata', () => {
+    const result = compile(
+      `
+      import { Component, Input, input } from '@angular/core';
+      import { ClockService } from './clock';
+
+      @Component({ selector: 'app-meta', template: '{{ name() }}' })
+      export class MetaComponent {
+        name = input('world');
+        @Input() legacy = '';
+        constructor(private clock: ClockService) {}
+      }
+    `,
+      'test.ts',
+    );
+    expectCompiles(result);
+    const metadata = result.slice(result.indexOf('ɵsetClassMetadata'));
+    expect(metadata).toContain('() => [{type: ClockService}]');
+    expect(metadata).toContain(
+      'name: [{type: i0.Input, args: [{isSignal: true, required: false}]}]',
+    );
+    expect(metadata).toContain('legacy: [{type: Input}]');
+  });
 });
 
 describe('emitExpr routing for function/method args', () => {
@@ -401,10 +425,8 @@ describe('Pure annotations on Ivy fields', () => {
       'c.ts',
     );
     expectCompiles(result);
-    // Factory parameter name differs by Angular version: v17 emits `t`,
-    // v18+ uses the descriptive `__ngFactoryType__`. Both are valid.
     expect(result).toMatch(
-      /static ɵfac = \/\*@__PURE__\*\/\s*\((?:__ngFactoryType__|t)\)/,
+      /static ɵfac = \/\*@__PURE__\*\/\s*\(__ngFactoryType__\)/,
     );
     expect(result).toMatch(/static ɵcmp = \/\*@__PURE__\*\/\s*i0\.ɵɵdefine/);
     expect(result).toMatch(

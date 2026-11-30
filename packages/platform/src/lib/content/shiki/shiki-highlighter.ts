@@ -10,6 +10,7 @@ import {
 } from 'shiki';
 
 import { MarkedContentHighlighter } from '../marked/marked-content-highlighter.js';
+import { escapeHtml } from '../utils/escape-html.js';
 
 export type ShikiHighlighterOptions = Parameters<typeof createHighlighter>[0];
 export type ShikiHighlightOptions = Partial<
@@ -19,7 +20,10 @@ export type ShikiHighlightOptions = Partial<
   Partial<CodeOptionsSingleTheme<BundledTheme>> &
   Partial<CodeOptionsMultipleThemes<BundledTheme>>;
 
-export const defaultHighlighterOptions = {
+export const defaultHighlighterOptions: {
+  langs: string[];
+  themes: string[];
+} = {
   langs: [
     'json',
     'ts',
@@ -34,17 +38,8 @@ export const defaultHighlighterOptions = {
   themes: ['github-dark', 'github-light'],
 };
 
-function escapeHtml(code: string): string {
-  return code
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
-}
-
 export class ShikiHighlighter extends MarkedContentHighlighter {
-  private readonly highlighter = createHighlighter(this.highlighterOptions);
+  private readonly highlighter: ReturnType<typeof createHighlighter>;
 
   constructor(
     private highlighterOptions: ShikiHighlighterOptions,
@@ -54,13 +49,14 @@ export class ShikiHighlighter extends MarkedContentHighlighter {
     private skipLangs: string[] = [],
   ) {
     super();
+    this.highlighter = createHighlighter(this.highlighterOptions);
   }
-  getHighlightExtension() {
+  getHighlightExtension(): import('marked').MarkedExtension {
     return markedShiki({
       container: this.container,
       highlight: async (code, lang, props) => {
         if (this.hasLoadMermaid && lang === 'mermaid') {
-          return `<pre class="mermaid">${code}</pre>`;
+          return `<pre class="mermaid">${escapeHtml(code)}</pre>`;
         }
 
         if (this.skipLangs.includes(lang as string)) {

@@ -68,6 +68,10 @@ exports[`preset generator > should match project.json 1`] = `
     },
     "serve-static": {
       "continuous": true,
+      "readyWhen": {
+        "signal": true
+      },
+      "dependsOn": ["build"],
       "executor": "@nx/web:file-server",
       "options": {
         "buildTarget": "my-app:build",
@@ -101,13 +105,16 @@ exports[`preset generator > should match vite.config.ts 1`] = `
 "/// <reference types="vitest" />
 
 import analog from '@analogjs/platform';
+import angular from '@analogjs/vite-plugin-angular';
+import nitro from '@analogjs/vite-plugin-nitro';
 import { defineConfig } from 'vite';
-import { nxViteTsPaths } from '@nx/vite/plugins/nx-tsconfig-paths.plugin';
+
+import tailwindcss from '@tailwindcss/vite';
 
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => {
   return {
-    root: __dirname,
+    root: import.meta.dirname,
     cacheDir: \`../node_modules/.vite\`,
     build: {
       outDir: '../dist/./my-app/client',
@@ -119,7 +126,7 @@ export default defineConfig(({ mode }) => {
         allow: ['.'],
       },
     },
-    plugins: [analog(), nxViteTsPaths()],
+    plugins: [analog(), angular(), nitro(), tailwindcss()],
     test: {
       globals: true,
       environment: 'jsdom',

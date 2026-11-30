@@ -1,7 +1,11 @@
-import { parseSync } from 'oxc-parser';
+import { parseOxc } from './utils.js';
 import MagicString from 'magic-string';
 import { detectTypeOnlyImportNames } from './type-elision.js';
-import { buildCtorParameters, buildPropDecorators } from './jit-metadata.js';
+import {
+  buildCtorParameters,
+  buildPropDecorators,
+  findConstructor,
+} from './jit-metadata.js';
 import { ANGULAR_DECORATORS, FIELD_DECORATORS } from './constants.js';
 
 export interface JitTransformResult {
@@ -40,6 +44,93 @@ function findAllClasses(node: any): any[] {
 }
 
 /**
+ * `@Injectable` and `@Service` have no JIT compile entry point: their
+ * decorator functions self-register ɵprov/ɵfac when applied to the class.
+ */
+function isSelfRegisteringDecorator(dec: any): boolean {
+  const name: string | undefined = dec.expression?.callee?.name;
+  return name === 'Injectable' || name === 'Service';
+}
+
+/**
+ * Whether jitTransform removes every class decorator. A decorator left for
+ * the TypeScript strip would run at class definition, ahead of a
+ * self-registering decorator applied after the class, reversing legacy order.
+ */
+function removesEveryClassDecorator(decorators: any[]): boolean {
+  return decorators.every((dec: any) =>
+    ANGULAR_DECORATORS.has(dec.expression?.callee?.name),
+  );
+}
+
+/** Remove a decorator along with its trailing whitespace. */
+function removeDecorator(ms: MagicString, sourceCode: string, dec: any): void {
+  let trimEnd: number = dec.end;
+  while (trimEnd < sourceCode.length && /\s/.test(sourceCode[trimEnd]))
+    trimEnd++;
+  ms.remove(dec.start, trimEnd);
+}
+
+/**
+ * Remove a self-registering decorator and return the statement that applies
+ * it to the class, as a legacy decorator runs. The output then needs no
+ * decorator lowering, which the TypeScript strip only does when tsconfig
+ * sets `experimentalDecorators`.
+ */
+function applySelfRegisteringDecorator(
+  ms: MagicString,
+  sourceCode: string,
+  className: string,
+  dec: any,
+): string {
+  removeDecorator(ms, sourceCode, dec);
+  const call = sourceCode.slice(dec.expression.start, dec.expression.end);
+  return `${call}(${className});`;
+}
+
+const DI_PARAM_DECORATORS = new Set([
+  'Inject',
+  'Optional',
+  'Self',
+  'SkipSelf',
+  'Host',
+  'Attribute',
+]);
+const PROVIDER_KEYS = new Set([
+  'useClass',
+  'useExisting',
+  'useFactory',
+  'useValue',
+]);
+
+function ctorParamDecorators(classNode: any): any[] {
+  const ctor = findConstructor(classNode);
+  const params: any[] = ctor?.value?.params?.items || ctor?.value?.params || [];
+  // Decorators may live on the TSParameterProperty wrapper or the inner param
+  return params.flatMap((param: any) => [
+    ...(param.decorators || []),
+    ...(param.type === 'TSParameterProperty' && param.parameter?.decorators
+      ? param.parameter.decorators
+      : []),
+  ]);
+}
+
+/**
+ * Whether an @Injectable/@Service class needs ctorParameters. Skipped when a
+ * provider option replaces the constructor, or when a non-DI parameter
+ * decorator must keep running as written.
+ */
+function needsInjectableCtorParameters(node: any, dec: any): boolean {
+  const options = dec.expression.arguments?.[0];
+  return (
+    !options?.properties?.some((p: any) => PROVIDER_KEYS.has(p.key?.name)) &&
+    ctorParamDecorators(node).every((d: any) =>
+      DI_PARAM_DECORATORS.has(d.expression?.callee?.name),
+    )
+  );
+}
+
+/**
  * JIT transform for Angular files.
  *
  * Converts Angular decorators to static metadata arrays that Angular's
@@ -62,7 +153,7 @@ export function jitTransform(
   sourceCode: string,
   fileName: string,
 ): JitTransformResult {
-  const { program } = parseSync(fileName, sourceCode);
+  const { program } = parseOxc(fileName, sourceCode);
   const ms = new MagicString(sourceCode, { filename: fileName });
   const typeOnlyImports = detectTypeOnlyImportNames(sourceCode, program);
   let hasAngularClass = false;
@@ -89,16 +180,51 @@ export function jitTransform(
       const expr = dec.expression;
       if (!expr || expr.type !== 'CallExpression') return false;
       const name: string | undefined = expr.callee?.name;
-      // Keep @Injectable and @Service on the class — their decorator
-      // functions self-register ɵprov/ɵfac at class definition time and
-      // there is no JIT compile entry point to call instead.
-      if (name === 'Injectable' || name === 'Service') return false;
+      if (isSelfRegisteringDecorator(dec)) return false;
       return name !== undefined && ANGULAR_DECORATORS.has(name);
     });
-    if (angularDecs.length === 0) continue;
-
     const className: string | undefined = node.id?.name;
     if (!className) continue;
+
+    // A class expression's name is not in scope after it, so only
+    // declarations get their @Injectable/@Service applied after the class.
+    const selfRegistering =
+      node.type === 'ClassDeclaration'
+        ? decorators.find(isSelfRegisteringDecorator)
+        : undefined;
+    const appliesSelfRegistering =
+      !!selfRegistering && removesEveryClassDecorator(decorators);
+
+    if (angularDecs.length === 0) {
+      if (!selfRegistering) continue;
+      // Without a type checker or emitDecoratorMetadata a param typed only
+      // by annotation has no runtime DI token unless captured in
+      // ctorParameters.
+      const statements: string[] = [];
+      const ctorParams =
+        needsInjectableCtorParameters(node, selfRegistering) &&
+        buildCtorParameters(node, sourceCode, typeOnlyImports);
+      if (ctorParams) {
+        for (const dec of ctorParamDecorators(node)) {
+          removeDecorator(ms, sourceCode, dec);
+        }
+        statements.push(`${className}.ctorParameters = () => [${ctorParams}];`);
+      }
+      if (appliesSelfRegistering) {
+        statements.push(
+          applySelfRegisteringDecorator(
+            ms,
+            sourceCode,
+            className,
+            selfRegistering,
+          ),
+        );
+      }
+      if (statements.length === 0) continue;
+      hasAngularClass = true;
+      ms.appendLeft(node.end, `\n${statements.join('\n')}\n`);
+      continue;
+    }
     hasAngularClass = true;
 
     // Statements emitted for THIS class. Inserted directly after the class
@@ -107,11 +233,7 @@ export function jitTransform(
 
     // 1. Remove Angular decorators from source
     for (const dec of angularDecs) {
-      const start: number = dec.start;
-      let trimEnd: number = dec.end;
-      while (trimEnd < sourceCode.length && /\s/.test(sourceCode[trimEnd]))
-        trimEnd++;
-      ms.remove(start, trimEnd);
+      removeDecorator(ms, sourceCode, dec);
     }
 
     // 2. Emit Class.decorators = [{ type: DecName, args: [...] }]
@@ -243,39 +365,23 @@ export function jitTransform(
     //    they have been extracted into static metadata above.
     const members: any[] = node.body?.body || [];
     for (const member of members) {
-      const memberDecs: any[] = member.decorators || [];
-      for (const dec of memberDecs) {
-        const start: number = dec.start;
-        let trimEnd: number = dec.end;
-        while (trimEnd < sourceCode.length && /\s/.test(sourceCode[trimEnd]))
-          trimEnd++;
-        ms.remove(start, trimEnd);
+      for (const dec of member.decorators || []) {
+        removeDecorator(ms, sourceCode, dec);
       }
-      // Constructor parameter decorators
-      if (member.type === 'MethodDefinition' && member.kind === 'constructor') {
-        const params: any[] =
-          member.value?.params?.items || member.value?.params || [];
-        for (const param of params) {
-          // Decorators may live on the TSParameterProperty wrapper or the inner param
-          const allParamDecs: any[] = [
-            ...(param.decorators || []),
-            ...(param.type === 'TSParameterProperty' &&
-            param.parameter?.decorators
-              ? param.parameter.decorators
-              : []),
-          ];
-          for (const dec of allParamDecs) {
-            const start: number = dec.start;
-            let trimEnd: number = dec.end;
-            while (
-              trimEnd < sourceCode.length &&
-              /\s/.test(sourceCode[trimEnd])
-            )
-              trimEnd++;
-            ms.remove(start, trimEnd);
-          }
-        }
-      }
+    }
+    for (const dec of ctorParamDecorators(node)) {
+      removeDecorator(ms, sourceCode, dec);
+    }
+
+    if (appliesSelfRegistering) {
+      classStatements.push(
+        applySelfRegisteringDecorator(
+          ms,
+          sourceCode,
+          className,
+          selfRegistering,
+        ),
+      );
     }
 
     // Insert this class's metadata statements directly after the class body

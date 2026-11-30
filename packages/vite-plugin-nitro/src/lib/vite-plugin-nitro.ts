@@ -1,4 +1,10 @@
-import { NitroConfig, build, createDevServer, createNitro } from 'nitropack';
+import {
+  NitroConfig,
+  build,
+  createDevServer,
+  createNitro,
+  loadOptions,
+} from 'nitropack';
 import { App, toNodeListener } from 'h3';
 import type { Plugin, UserConfig, ViteDevServer } from 'vite';
 import { mergeConfig, normalizePath } from 'vite';
@@ -9,6 +15,11 @@ import { existsSync, readFileSync } from 'node:fs';
 
 import { buildServer } from './build-server.js';
 import { buildSSRApp } from './build-ssr.js';
+import {
+  I18N_WORKER_SSR_ENTRY,
+  i18nWorkerSsrEntry,
+  resolveI18nWorkers,
+} from './utils/i18n-workers.js';
 import {
   Options,
   PrerenderContentDir,
@@ -34,7 +45,6 @@ import {
   ssrRenderer,
   ssrStreamRenderer,
   clientRenderer,
-  apiMiddleware,
 } from './utils/renderers.js';
 import {
   expandRoutesWithLocales,
@@ -48,25 +58,33 @@ let clientOutputPath = '';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
-export function nitro(options?: Options, nitroOptions?: NitroConfig): Plugin[] {
-  const workspaceRoot = options?.workspaceRoot ?? process.cwd();
-  const sourceRoot = options?.sourceRoot ?? 'src';
+export interface NitroPluginOptions extends NitroConfig {
+  /**
+   * Analog options for apps that don't use `analog()` from
+   * `@analogjs/platform`. They override the options passed to `analog()`.
+   */
+  analog?: Options;
+}
+
+export function nitro(pluginOptions: NitroPluginOptions = {}): Plugin[] {
+  // Nitro's `static` means the same as Analog's: prerender without a server.
+  const { analog, static: isStatic, ...pluginNitroOptions } = pluginOptions;
+  const nitroOptions = withAnalogRouteRuleHeaders(pluginNitroOptions);
+  let options: Options | undefined;
+  let workspaceRoot = process.cwd();
+  let sourceRoot = 'src';
   let isTest = process.env['NODE_ENV'] === 'test' || !!process.env['VITEST'];
   const baseURL = process.env['NITRO_APP_BASE_URL'] || '';
   const prefix = baseURL ? baseURL.substring(0, baseURL.length - 1) : '';
-  const apiPrefix = `/${options?.apiPrefix || 'api'}`;
-  const useAPIMiddleware =
-    typeof options?.useAPIMiddleware !== 'undefined'
-      ? options?.useAPIMiddleware
-      : true;
+  let apiPrefix = '/api';
 
+  let i18nWorkers = false;
   let isBuild = false;
   let isServe = false;
   let ssrBuild = false;
   let config: UserConfig;
   let nitroConfig: NitroConfig;
   let environmentBuild = false;
-  let hasAPIDir = false;
   let hasServerFns = false;
   const routeSitemaps: Record<
     string,
@@ -75,18 +93,24 @@ export function nitro(options?: Options, nitroOptions?: NitroConfig): Plugin[] {
   const routeSourceFiles: Record<string, string> = {};
   let rootDir = workspaceRoot;
 
+  // Options passed to `analog()` are the defaults, so an Analog app configures
+  // SSR, prerendering and API routes in one place.
+  function resolveOptions(userConfig: UserConfig) {
+    options = {
+      ...getAnalogOptions(userConfig),
+      ...(isStatic === undefined ? {} : { static: isStatic }),
+      ...analog,
+    };
+    workspaceRoot = options.workspaceRoot ?? process.cwd();
+    sourceRoot = options.sourceRoot ?? 'src';
+    apiPrefix = `/${options.apiPrefix || 'api'}`;
+  }
+
   return [
-    (options?.ssr
-      ? devServerPlugin({
-          entryServer: options?.entryServer,
-          index: options?.index,
-          routeRules: nitroOptions?.routeRules,
-          i18n: options?.i18n,
-        })
-      : false) as Plugin,
     {
       name: '@analogjs/vite-plugin-nitro',
       async config(userConfig, { mode, command }) {
+        resolveOptions(userConfig);
         isServe = command === 'serve';
         isBuild = command === 'build';
         ssrBuild = userConfig.build?.ssr === true;
@@ -94,13 +118,6 @@ export function nitro(options?: Options, nitroOptions?: NitroConfig): Plugin[] {
         isTest = isTest ? isTest : mode === 'test';
 
         rootDir = relative(workspaceRoot, config.root || '.') || '.';
-        hasAPIDir = existsSync(
-          resolve(
-            workspaceRoot,
-            rootDir,
-            `${sourceRoot}/server/routes/${options?.apiPrefix || 'api'}`,
-          ),
-        );
         const buildPreset =
           process.env['BUILD_PRESET'] ??
           (nitroOptions?.preset as string | undefined);
@@ -110,7 +127,7 @@ export function nitro(options?: Options, nitroOptions?: NitroConfig): Plugin[] {
           sourceRoot,
           rootDir,
           additionalPagesDirs: options?.additionalPagesDirs,
-          hasAPIDir,
+          apiPrefix,
         });
 
         // Server functions: discover every `*.server.ts` module, then register a
@@ -138,6 +155,7 @@ export function nitro(options?: Options, nitroOptions?: NitroConfig): Plugin[] {
                 [SERVER_FN_DISPATCH_VIRTUAL]: buildServerFnDispatchModule({
                   modules: serverFnModules,
                   appConfigModule: serverFnAppConfigModule,
+                  root: resolve(workspaceRoot, rootDir),
                 }),
               }
             : {};
@@ -203,35 +221,12 @@ export function nitro(options?: Options, nitroOptions?: NitroConfig): Plugin[] {
               serverFnIdPlugin(normalizePath(resolve(workspaceRoot, rootDir))),
             ],
           },
-          handlers: [
-            ...(hasAPIDir
-              ? []
-              : useAPIMiddleware
-                ? [
-                    {
-                      handler: '#ANALOG_API_MIDDLEWARE',
-                      middleware: true,
-                    },
-                  ]
-                : []),
-            ...pageHandlers,
-            ...serverFnHandlers,
-          ],
-          routeRules: hasAPIDir
-            ? undefined
-            : useAPIMiddleware
-              ? undefined
-              : {
-                  [`${prefix}${apiPrefix}/**`]: {
-                    proxy: { to: '/**' },
-                  },
-                },
+          handlers: [...pageHandlers, ...serverFnHandlers],
           virtual: {
             '#ANALOG_SSR_RENDERER': options?.experimental?.streaming
               ? ssrStreamRenderer
               : ssrRenderer,
             '#ANALOG_CLIENT_RENDERER': clientRenderer,
-            ...(hasAPIDir ? {} : { '#ANALOG_API_MIDDLEWARE': apiMiddleware }),
             ...serverFnVirtual,
           },
         };
@@ -385,6 +380,7 @@ export function nitro(options?: Options, nitroOptions?: NitroConfig): Plugin[] {
               nitroConfig.prerender.routes = expandRoutesWithLocales(
                 nitroConfig.prerender.routes.filter(Boolean) as string[],
                 options.i18n,
+                apiPrefix,
               );
             }
           }
@@ -417,20 +413,7 @@ export function nitro(options?: Options, nitroOptions?: NitroConfig): Plugin[] {
                 'zone.js/fesm2015/zone-node',
                 ...(nitroConfig.moduleSideEffects ?? []),
               ],
-              handlers: [
-                ...(hasAPIDir
-                  ? []
-                  : useAPIMiddleware
-                    ? [
-                        {
-                          handler: '#ANALOG_API_MIDDLEWARE',
-                          middleware: true,
-                        },
-                      ]
-                    : []),
-                ...pageHandlers,
-                ...serverFnHandlers,
-              ],
+              handlers: [...pageHandlers, ...serverFnHandlers],
             };
           }
         }
@@ -440,7 +423,28 @@ export function nitro(options?: Options, nitroOptions?: NitroConfig): Plugin[] {
           nitroOptions as Record<string, any>,
         );
 
+        i18nWorkers = false;
+        if (
+          isBuild &&
+          options?.i18n &&
+          options.i18n.workers !== false &&
+          (options.i18n.loader || options.i18n.workers === true)
+        ) {
+          const resolvedNitro = await loadOptions({
+            dev: false,
+            preset: process.env['BUILD_PRESET'],
+            ...nitroConfig,
+          });
+          i18nWorkers = resolveI18nWorkers(options, resolvedNitro);
+          nitroConfig.preset = resolvedNitro.preset;
+        }
+
         return {
+          define: {
+            ANALOG_I18N_FIXED_LOCALE: i18nWorkers
+              ? 'globalThis.process.env.ANALOG_I18N_LOCALE'
+              : 'undefined',
+          },
           environments: {
             client: {
               build: {
@@ -450,16 +454,18 @@ export function nitro(options?: Options, nitroOptions?: NitroConfig): Plugin[] {
               },
             },
             ssr: {
+              consumer: 'server',
               build: {
                 ssr: true,
                 rollupOptions: {
-                  input:
-                    options?.entryServer ||
-                    resolve(
-                      workspaceRoot,
-                      rootDir,
-                      `${sourceRoot}/main.server.ts`,
-                    ),
+                  input: i18nWorkers
+                    ? { 'main.server': I18N_WORKER_SSR_ENTRY }
+                    : options?.entryServer ||
+                      resolve(
+                        workspaceRoot,
+                        rootDir,
+                        `${sourceRoot}/main.server.ts`,
+                      ),
                 },
                 outDir:
                   options?.ssrBuildDir ||
@@ -497,30 +503,29 @@ export function nitro(options?: Options, nitroOptions?: NitroConfig): Plugin[] {
                 '#analog/ssr': ssrEntry,
               };
 
-              await buildServer(options, nitroConfig, routeSourceFiles);
-
               if (
                 nitroConfig.prerender?.routes?.length &&
                 options?.prerender?.sitemap
               ) {
-                const publicDir = nitroConfig.output?.publicDir;
-                if (!publicDir) {
-                  throw new Error(
-                    'Nitro public output directory is required to build the sitemap.',
-                  );
-                }
-
                 console.log('Building Sitemap...');
-                // sitemap needs to be built after all directories are built
+                // build before the server so Nitro includes it in its public assets
                 await buildSitemap(
                   config,
                   options.prerender.sitemap,
                   nitroConfig.prerender.routes,
-                  publicDir,
+                  clientOutputPath,
                   routeSitemaps,
                   options.i18n,
+                  apiPrefix,
                 );
               }
+
+              await buildServer(
+                options,
+                nitroConfig,
+                routeSourceFiles,
+                i18nWorkers,
+              );
 
               console.log(
                 `\n\nThe '@analogjs/platform' server has been successfully built.`,
@@ -560,31 +565,20 @@ export function nitro(options?: Options, nitroOptions?: NitroConfig): Plugin[] {
             );
           }
 
-          if (hasAPIDir) {
-            viteServer.middlewares.use(
-              (
-                req: IncomingMessage,
-                res: ServerResponse,
-                next: (error?: unknown) => void,
-              ) => {
-                if (req.url?.startsWith(`${prefix}${apiPrefix}`)) {
-                  apiHandler(req, res);
-                  return;
-                }
+          viteServer.middlewares.use(
+            (
+              req: IncomingMessage,
+              res: ServerResponse,
+              next: (error?: unknown) => void,
+            ) => {
+              if (req.url?.startsWith(`${prefix}${apiPrefix}`)) {
+                apiHandler(req, res);
+                return;
+              }
 
-                next();
-              },
-            );
-          } else {
-            viteServer.middlewares.use(apiPrefix, apiHandler);
-          }
-
-          viteServer.httpServer?.once('listening', () => {
-            process.env['ANALOG_HOST'] = !viteServer.config.server.host
-              ? 'localhost'
-              : (viteServer.config.server.host as string);
-            process.env['ANALOG_PORT'] = `${viteServer.config.server.port}`;
-          });
+              next();
+            },
+          );
 
           // handle upgrades if websockets are enabled
           if (nitroOptions?.experimental?.websocket) {
@@ -610,7 +604,7 @@ export function nitro(options?: Options, nitroOptions?: NitroConfig): Plugin[] {
         if (isBuild) {
           if (options?.ssr) {
             console.log('Building SSR application...');
-            await buildSSRApp(config, options);
+            await buildSSRApp(config, options, i18nWorkers);
           }
 
           if (
@@ -626,6 +620,7 @@ export function nitro(options?: Options, nitroOptions?: NitroConfig): Plugin[] {
               clientOutputPath,
               routeSitemaps,
               options.i18n,
+              apiPrefix,
             );
           }
 
@@ -647,7 +642,12 @@ export function nitro(options?: Options, nitroOptions?: NitroConfig): Plugin[] {
             '#analog/ssr': ssrEntry,
           };
 
-          await buildServer(options, nitroConfig, routeSourceFiles);
+          await buildServer(
+            options,
+            nitroConfig,
+            routeSourceFiles,
+            i18nWorkers,
+          );
 
           console.log(
             `\n\nThe '@analogjs/platform' server has been successfully built.`,
@@ -655,6 +655,34 @@ export function nitro(options?: Options, nitroOptions?: NitroConfig): Plugin[] {
         }
       },
     },
+    {
+      name: 'analog-i18n-worker-entry',
+      apply: 'build' as const,
+      resolveId(id: string) {
+        return id === I18N_WORKER_SSR_ENTRY && options?.i18n?.loader
+          ? '\0' + id
+          : undefined;
+      },
+      load(id: string) {
+        if (id !== '\0' + I18N_WORKER_SSR_ENTRY || !options?.i18n?.loader)
+          return;
+        return i18nWorkerSsrEntry(
+          normalizePath(
+            resolve(
+              workspaceRoot,
+              rootDir,
+              options.entryServer || `${sourceRoot}/main.server.ts`,
+            ),
+          ),
+          normalizePath(resolve(workspaceRoot, rootDir, options.i18n.loader)),
+          options.i18n,
+        );
+      },
+    },
+    devServerPlugin(() => ({
+      ...options,
+      routeRules: nitroOptions?.routeRules,
+    })),
     {
       name: '@analogjs/vite-plugin-nitro-api-prefix',
       config() {
@@ -784,3 +812,48 @@ const withNetlifyOutputAPI = (
     dir: normalizePath(resolve(workspaceRoot, 'netlify/functions')),
   },
 });
+
+/**
+ * Reads the options passed to `analog()` from `@analogjs/platform`, which
+ * exposes them on its plugin `api`.
+ */
+function getAnalogOptions(userConfig: UserConfig): Options | undefined {
+  const plugins = ((userConfig.plugins ?? []) as unknown[]).flat(Infinity) as (
+    | { api?: { analogOptions?: Options } }
+    | null
+    | undefined
+  )[];
+  return plugins.find((plugin) => plugin?.api?.analogOptions)?.api
+    ?.analogOptions;
+}
+
+/**
+ * Stamps `ssr` and `streaming` route rules as response headers, which the
+ * renderers read to skip SSR or streaming for matching routes. `true` rules
+ * stamp `'false'` so they override a broader `false` rule.
+ */
+function withAnalogRouteRuleHeaders(nitroOptions: NitroConfig): NitroConfig {
+  if (!nitroOptions.routeRules) {
+    return nitroOptions;
+  }
+
+  const routeRules = Object.fromEntries(
+    Object.entries(nitroOptions.routeRules).map(([route, rule]) => [
+      route,
+      {
+        ...rule,
+        headers: {
+          ...rule.headers,
+          ...(typeof rule.ssr === 'boolean'
+            ? { 'x-analog-no-ssr': String(!rule.ssr) }
+            : {}),
+          ...(typeof rule.streaming === 'boolean'
+            ? { 'x-analog-no-streaming': String(!rule.streaming) }
+            : {}),
+        },
+      },
+    ]),
+  );
+
+  return { ...nitroOptions, routeRules };
+}

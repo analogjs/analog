@@ -1,0 +1,221 @@
+# Migrating an Angular app to Analog
+
+An existing Angular Single Page Application can be configured to use Analog using a schematic/generator for Angular CLI or Nx workspaces.
+
+> Analog is compatible with Angular v20, v21, and v22.
+
+## Using a Schematic/Generator
+
+First, install the `@analogjs/platform` package:
+
+<Tabs groupId="package-manager">
+  <TabItem value="npm">
+
+```shell
+npm install @analogjs/platform --save-dev
+```
+
+  </TabItem>
+
+  <TabItem label="Yarn" value="yarn">
+
+```shell
+yarn add @analogjs/platform --dev
+```
+
+  </TabItem>
+
+  <TabItem value="pnpm">
+
+```shell
+pnpm install -w @analogjs/platform
+```
+
+  </TabItem>
+</Tabs>
+
+Next, run the command to set up the Vite config, update the build/serve targets in the project configuration, move necessary files, and optionally set up Vitest for unit testing.
+
+```shell
+npx ng generate @analogjs/platform:migrate --project [your-project-name]
+```
+
+For Nx projects:
+
+```shell
+npx nx generate @analogjs/platform:migrate --project [your-project-name]
+```
+
+## Updating Global Styles and Scripts
+
+If you have any global scripts or styles configured in the `angular.json`, reference them inside the `head` tag in the `index.html`.
+
+```html
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>My Analog app</title>
+    <base href="/" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" type="image/x-icon" href="/favicon.ico" />
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <app-root></app-root>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
+```
+
+## Setting Up Environments
+
+In an Angular application, `fileReplacements` are configured in the `angular.json` for different environments.
+
+### Using Environment Variables
+
+In Analog, you can setup and use environment variables. This is the **recommended** approach.
+
+Add a `.env` file to the root of your application, and prefix any **public** environment variables with `VITE_`. **Do not** check this file into your source code repository.
+
+```sh
+VITE_MY_API_KEY=development-key
+
+# Only available in the server build
+MY_SERVER_API_KEY=development-server-key
+```
+
+Import and use the environment variable in your code.
+
+```ts
+@Injectable({
+  providedIn: 'root',
+})
+export class AuthService {
+  private readonly apiKey = import.meta.env['VITE_MY_API_KEY'];
+
+  constructor(private http: HttpClient) {}
+}
+```
+
+When deploying, set up your environment variables to their production equivalents.
+
+```sh
+VITE_MY_API_KEY=production-key
+
+# Only available in the server build
+MY_SERVER_API_KEY=production-server-key
+```
+
+Read [here](https://vitejs.dev/guide/env-and-mode.html) for about more information on environment variables.
+
+### Using File Replacements
+
+You can also use the `fileReplacements` option to replace files.
+
+```ts
+/// <reference types="vitest" />
+// https://vitejs.dev/config/
+export default defineConfig(({ mode }) => ({
+  build: {
+    target: ['es2020'],
+  },
+  resolve: {
+    mainFields: ['module'],
+  },
+  plugins: [
+    analog(),
+    angular({
+      fileReplacements:
+        mode === 'production'
+          ? [
+              {
+                replace: 'src/environments/environment.ts',
+                with: 'src/environments/environment.prod.ts',
+              },
+            ]
+          : [],
+    }),
+  ],
+  test: {
+    globals: true,
+    environment: 'jsdom',
+    setupFiles: ['src/test-setup.ts'],
+    include: ['**/*.spec.ts'],
+    reporters: ['default'],
+  },
+  define: {
+    'import.meta.vitest': mode !== 'production',
+  },
+}));
+```
+
+## Copying Assets
+
+Static assets in the `public` directory are copied to the build output directory by default. If you want to copy additional assets outside of that directory, use the `vite-plugin-static-copy` Vite plugin.
+
+First, install the `vite-plugin-static-copy` package.
+
+<Tabs groupId="package-manager">
+  <TabItem value="npm">
+
+```shell
+npm install vite-plugin-static-copy --save-dev
+```
+
+  </TabItem>
+
+  <TabItem label="Yarn" value="yarn">
+
+```shell
+yarn add vite-plugin-static-copy --dev
+```
+
+  </TabItem>
+
+  <TabItem value="pnpm">
+
+```shell
+pnpm install -w vite-plugin-static-copy --save-dev
+```
+
+  </TabItem>
+</Tabs>
+
+Next, import the plugin and set it up:
+
+```ts
+/// <reference types="vitest" />
+import { viteStaticCopy } from 'vite-plugin-static-copy';
+
+// https://vitejs.dev/config/
+export default defineConfig(({ mode }) => ({
+  // ...
+  plugins: [
+    analog(),
+    viteStaticCopy({
+      targets: [{ src: '*.md', dest: '.' }],
+    }),
+  ],
+}));
+```
+
+## Enabling HMR
+
+Angular supports HMR where in most cases components can be updated without a full page reload. In Analog, use `liveReload` to control the Angular live-reload pipeline.
+
+This is separate from Vite's `server.hmr` option, which configures the HMR websocket transport. You can use `server.hmr` together with `liveReload` when you need custom host, port, or path settings.
+
+```ts
+/// <reference types="vitest" />
+// https://vitejs.dev/config/
+export default defineConfig(({ mode }) => ({
+  // .. other configuration
+  plugins: [
+    analog(),
+    angular({
+      liveReload: true,
+    }),
+  ],
+}));
+```

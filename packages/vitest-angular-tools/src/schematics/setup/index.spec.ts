@@ -5,10 +5,11 @@ import {
 import { Tree } from '@angular-devkit/schematics';
 import * as path from 'path';
 
-// Use the built collection from node_modules
+// Must use the built collection.json because the schematic runner resolves
+// the compiled CommonJS output rather than the TypeScript sources.
 const collectionPath = path.join(
   __dirname,
-  '../../../../../node_modules/@analogjs/vitest-angular/src/lib/tools/collection.json',
+  '../../../../vitest-angular/dist/src/lib/tools/collection.json',
 );
 
 describe('setup schematic', () => {
@@ -68,13 +69,13 @@ describe('setup schematic', () => {
     expect(packageJson.devDependencies).toMatchObject({
       '@analogjs/vite-plugin-angular': expect.anything(),
       jsdom: '^22.0.0',
-      vite: '^7.0.0',
-      vitest: '^4.0.0',
+      vite: '^8.0.0',
+      vitest: '^5.0.0',
       'vite-tsconfig-paths': '^4.2.0',
     });
   });
 
-  it('should add vitest v4 for Angular 21+', async () => {
+  it('should add vitest v5 for Angular 21+', async () => {
     // Update to Angular 21
     tree.overwrite(
       '/package.json',
@@ -93,7 +94,7 @@ describe('setup schematic', () => {
     );
 
     const packageJson = JSON.parse(resultTree.readContent('/package.json'));
-    expect(packageJson.devDependencies.vitest).toBe('^4.0.0');
+    expect(packageJson.devDependencies.vitest).toBe('^5.0.0');
   });
 
   it('should update angular.json test target', async () => {
@@ -109,7 +110,7 @@ describe('setup schematic', () => {
     });
   });
 
-  it('should create vite.config.mts with vite-tsconfig-paths for non-Nx', async () => {
+  it('should create vite.config.mts with vite-tsconfig-paths', async () => {
     const resultTree = await runner.runSchematic(
       'setup',
       { project: 'test-app' },
@@ -126,9 +127,12 @@ describe('setup schematic', () => {
     );
     expect(viteConfig).toContain('plugins: [angular(), viteTsConfigPaths()]');
     expect(viteConfig).not.toContain('nxViteTsPaths');
+    expect(viteConfig).not.toContain(
+      '@nx/vite/plugins/nx-tsconfig-paths.plugin',
+    );
   });
 
-  it('should create vite.config.mts with nxViteTsPaths for Nx workspace', async () => {
+  it('should create vite.config.mts without path plugins for Nx workspace', async () => {
     // Create nx.json to simulate Nx workspace
     tree.create('/nx.json', JSON.stringify({ version: 2 }));
 
@@ -138,16 +142,16 @@ describe('setup schematic', () => {
       tree,
     );
 
-    expect(resultTree.exists('/vite.config.mts')).toBeTruthy();
     const viteConfig = resultTree.readContent('/vite.config.mts');
     expect(viteConfig).toContain(
       "import angular from '@analogjs/vite-plugin-angular'",
     );
-    expect(viteConfig).toContain(
-      "import { nxViteTsPaths } from '@nx/vite/plugins/nx-tsconfig-paths.plugin'",
-    );
-    expect(viteConfig).toContain('plugins: [angular(), nxViteTsPaths()]');
+    expect(viteConfig).toContain('plugins: [angular()]');
+    expect(viteConfig).not.toContain('nxViteTsPaths');
     expect(viteConfig).not.toContain('viteTsConfigPaths');
+    expect(viteConfig).not.toContain(
+      '@nx/vite/plugins/nx-tsconfig-paths.plugin',
+    );
   });
 
   it('should create test-setup.ts with BrowserTestingModule for Angular 20', async () => {
@@ -301,7 +305,7 @@ describe('setup schematic', () => {
 
       const packageJson = JSON.parse(resultTree.readContent('/package.json'));
       expect(packageJson.devDependencies).toMatchObject({
-        '@vitest/browser-playwright': '^4.0.0',
+        '@vitest/browser-playwright': '^5.0.0',
         playwright: '^1.54.0',
       });
       expect(packageJson.devDependencies.jsdom).toBeUndefined();
@@ -338,7 +342,7 @@ describe('setup schematic', () => {
       expect(viteConfig).not.toContain('browser: {');
     });
 
-    it('should create test-setup.ts with browserMode option for Angular 21+', async () => {
+    it('should create test-setup.ts with teardown option in browser mode for Angular 21+', async () => {
       // Update to Angular 21
       tree.overwrite(
         '/package.json',
@@ -357,10 +361,12 @@ describe('setup schematic', () => {
       );
 
       const setupContent = resultTree.readContent('/src/test-setup.ts');
-      expect(setupContent).toContain('setupTestBed({ browserMode: true })');
+      expect(setupContent).toContain(
+        'setupTestBed({ teardown: { destroyAfterEach: false } })',
+      );
     });
 
-    it('should create test-setup.ts without browserMode option when false', async () => {
+    it('should create test-setup.ts without options when browserMode is false', async () => {
       // Update to Angular 21
       tree.overwrite(
         '/package.json',
@@ -380,7 +386,7 @@ describe('setup schematic', () => {
 
       const setupContent = resultTree.readContent('/src/test-setup.ts');
       expect(setupContent).toContain('setupTestBed()');
-      expect(setupContent).not.toContain('browserMode');
+      expect(setupContent).not.toContain('teardown');
     });
   });
 });
