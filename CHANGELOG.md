@@ -1,3 +1,16 @@
+## [3.0.1](https://github.com/analogjs/analog/compare/v3.0.0...v3.0.1) (2026-11-30)
+
+### Bug Fixes
+
+- **platform:** ship AGENTS.md, plugin.json, and agent skill ([#2860](https://github.com/analogjs/analog/issues/2860)) ([5ae6b79](https://github.com/analogjs/analog/commit/5ae6b793518fecd4f73db794f9e47ca650da8eb4))
+- **storybook-angular:** update preset file location ([#2885](https://github.com/analogjs/analog/issues/2885)) ([0bf5b6f](https://github.com/analogjs/analog/commit/0bf5b6feac2fb83ab3125abcc4700bcea21b3a73))
+- **vite-plugin-angular:** allow host option to vite-dev-server builder ([#2863](https://github.com/analogjs/analog/issues/2863)) ([2fcbf3c](https://github.com/analogjs/analog/commit/2fcbf3cd6854d76bdd1e8a6a35c204bde0d2f119))
+- **vite-plugin-angular:** keep component stylesheet edits in place for direct stylesheet requests ([#2857](https://github.com/analogjs/analog/issues/2857)) ([09c3037](https://github.com/analogjs/analog/commit/09c3037221f98b6fd4541b7a184833c10862db19))
+- **vite-plugin-angular:** prefix the ngp fallback warning like the plugin's other warnings ([#2875](https://github.com/analogjs/analog/issues/2875)) ([1f4b3a7](https://github.com/analogjs/analog/commit/1f4b3a7bec24b7e28825026a14eda24636a55f6c))
+- **vite-plugin-angular:** support multi-component HMR updates and pass through unknown @ng/component requests ([#2854](https://github.com/analogjs/analog/issues/2854)) ([2663eb4](https://github.com/analogjs/analog/commit/2663eb4a9f716209e654a4d28a78c1b9a52f9716))
+- **vite-plugin-angular:** warn when ngp falls back to ngtsc in tests ([#2870](https://github.com/analogjs/analog/issues/2870)) ([dbf0fd3](https://github.com/analogjs/analog/commit/dbf0fd366dae1537370211484a037900000b4c87))
+- **vite-plugin-nitro:** stop the SSR build from loading the config file ([#2859](https://github.com/analogjs/analog/issues/2859)) ([2d5042e](https://github.com/analogjs/analog/commit/2d5042ee28f7cad3ff358e39fd5a94fd7f220ac6))
+
 ## [3.0.1-beta.8](https://github.com/analogjs/analog/compare/v3.0.1-beta.7...v3.0.1-beta.8) (2026-11-30)
 
 ### Bug Fixes
