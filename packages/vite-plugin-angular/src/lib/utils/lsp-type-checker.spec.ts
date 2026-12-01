@@ -316,6 +316,84 @@ describe.each<TypeCheckerOption>(['tsgo', 'tsrs'])(
       }
     });
 
+    it('does not take a source declaration named like a TCB local for a generated block', async () => {
+      const { dir } = checkerDirectory();
+      try {
+        const file = resolve(dir, 'named.ts');
+        // A source helper named `_ctor1`, inside a function: only the `tcbN` marker and its
+        // `_tcbN` function are generated.
+        const source =
+          'export class App {}\nexport function helper() {\n  const _ctor1 = 1;\n  return _ctor1;\n}\n';
+        writeFileSync(file, source);
+        const tcb =
+          'export class App {}\n\n/*tcb1*/\nfunction _tcb1(this: App) {\n  (this).missing;\n}\nexport function helper() {\n  const _ctor1 = 1;\n  return _ctor1;\n}\n';
+        checker = new LspTypeChecker(resolve(dir, 'tsconfig.json'), option);
+        checker.queueFile(file, source, tcb);
+
+        const errors = await checker.flushQueue();
+        expect(errors).toEqual([
+          expect.stringContaining(`${file} (template): error TS2339`),
+        ]);
+        expect(errors[0]).toContain("'missing'");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it('checks a nested component whose block NGP inserts mid-line', async () => {
+      const { dir } = checkerDirectory();
+      try {
+        const file = resolve(dir, 'shared-line.ts');
+        // `class Inner {} return Inner;` on one line: NGP inserts the block after the class's
+        // brace and the rest of the line follows the block's closing brace.
+        const source =
+          "export function make() {\n  class Inner { label = 'x'; } return Inner;\n}\nexport const late: number = 'not a number';\n";
+        writeFileSync(file, source);
+        const tcb =
+          "export function make() {\n  class Inner { label = 'x'; }\n\n/*tcb1*/\nfunction _tcb1(this: Inner) {\n  \"\" + (this).label;\n  (this).missing;\n} return Inner;\n}\nexport const late: number = 'not a number';\n";
+        checker = new LspTypeChecker(resolve(dir, 'tsconfig.json'), option);
+        checker.queueFile(file, source, tcb);
+
+        const errors = await checker.flushQueue();
+        // The template error is the block's; the source error keeps its own line (4) and
+        // column (14) of the source; nothing is declared twice.
+        expect(errors).toEqual([
+          expect.stringContaining(`${file} (template): error TS2339`),
+          expect.stringContaining(`${file}:4:14 - error TS2322`),
+        ]);
+        expect(errors[0]).toContain("'missing'");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it('checks the source unchanged when an inline TCB does not reproduce it', async () => {
+      const { dir } = checkerDirectory();
+      try {
+        const file = resolve(dir, 'drifted.ts');
+        const source =
+          "export function make() {\n  class Inner {}\n  return Inner;\n}\nexport const late: number = 'not a number';\n";
+        writeFileSync(file, source);
+        // A TCB whose source text no longer matches the module (a stale compile): never the
+        // module a second time, so no declaration is reported twice.
+        const tcb =
+          "export function make() {\n  class Inner { extra = 1; }\n\n/*tcb1*/\nfunction _tcb1(this: Inner) {\n}\n  return Inner;\n}\nexport const late: number = 'not a number';\n";
+        checker = new LspTypeChecker(resolve(dir, 'tsconfig.json'), option);
+        checker.queueFile(file, source, tcb);
+
+        const errors = await checker.flushQueue();
+        // A second copy of the module would redeclare `make` (TS2393) and `late` (TS2451).
+        expect(errors.filter((e) => /TS(2300|2393|2451)\b/.test(e))).toEqual(
+          [],
+        );
+        expect(
+          errors.filter((e) => e.includes(`${file}:5:14 - error TS2322`)),
+        ).toHaveLength(1);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
     it("reads the component's own private members, as ngtsc does", async () => {
       const dir = realpathSync(mkdtempSync(resolve(tmpdir(), 'lsp-checker-')));
       try {

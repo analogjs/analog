@@ -28,6 +28,12 @@ interface TcbLineRange {
   filePath: string;
   sourceCode: string;
   templateSources: TemplateSources;
+  /**
+   * A block that starts or ends mid-line (inline TCBs): its exact text and where it starts, so a
+   * template location reads the block alone rather than the whole lines around it.
+   */
+  text?: string;
+  textStart?: { line: number; character: number };
 }
 
 interface FileMeta {
@@ -36,11 +42,16 @@ interface FileMeta {
   lines?: string[];
   tcbRanges?: TcbLineRange[];
   /**
-   * For an inline-TCB document (`inlineTcbDocument`): each line's source line, or -1 for a line
-   * the TCB inserted.
+   * For an inline-TCB document (`inlineTcbDocument`): the source position a document position
+   * came from, or null when the TCB inserted it.
    */
-  lineMap?: number[];
+  toSource?: SourcePositionMap;
 }
+
+type SourcePositionMap = (
+  line: number,
+  character: number,
+) => { line: number; character: number } | null;
 
 /** NGP's footer comment mapping TCB ids to the template they were generated from. */
 export const TCB_TEMPLATE_SOURCES_PREFIX = 'ngp-tcb-template-sources:';
@@ -114,6 +125,38 @@ interface TcbParts {
   templateSources: TemplateSources;
 }
 
+/** A generated block: its `tcbN` marker comment through the end of the `_tcbN` function it introduces. */
+interface TcbSpan {
+  start: number;
+  end: number;
+}
+
+/**
+ * The spans NGP generated: each `tcbN` marker comment through the end of the `_tcbN` function that
+ * follows it. Blocks are found by these boundaries, never by a declaration's name, so a source
+ * declaration that happens to be named like `_ctor1` or `_tcb1` is never taken for one.
+ */
+function tcbBlockSpans(program: any, comments: any[]): TcbSpan[] {
+  const functions: any[] = [];
+  walk(program.body, (node) => {
+    if (node.type === 'FunctionDeclaration' && node.id?.name)
+      functions.push(node);
+  });
+  const spans: TcbSpan[] = [];
+  for (const marker of comments) {
+    const id = /^tcb(\d+)$/.exec(marker.value)?.[1];
+    if (id === undefined) continue;
+    const block = functions
+      .filter((fn) => fn.id.name === `_tcb${id}` && fn.start >= marker.end)
+      .sort((a, b) => a.start - b.start)[0];
+    if (block) spans.push({ start: marker.start, end: block.end });
+  }
+  return spans.sort((a, b) => a.start - b.start);
+}
+
+const within = (node: { start: number; end: number }, span: TcbSpan) =>
+  node.start >= span.start && node.end <= span.end;
+
 // NGP places each block right after its class, so source can follow a block
 function splitTcb(tcbCode: string): TcbParts | null {
   if (!tcbCode.includes('/*tcb')) return null;
@@ -133,32 +176,52 @@ function splitTcb(tcbCode: string): TcbParts | null {
       footer.value.slice(TCB_TEMPLATE_SOURCES_PREFIX.length),
     );
   }
+  const spans = tcbBlockSpans(program, comments);
   for (const stmt of program.body) {
-    if (TCB_LOCAL_NAME.test(declaredName(stmt) ?? '')) {
+    if (spans.some((span) => within(stmt, span))) {
       parts.blocks.push(stmt);
     } else {
       parts.source.push(stmt);
       if (isTcbImport(stmt)) parts.imports.push(stmt);
     }
   }
-  // A block nested in a function belongs to a component declared there (inlineTcbDocument): it
-  // cannot move, and moving only the top-level blocks would drop it unchecked.
-  let nested = false;
-  walk(parts.source, (node) => {
-    if (!nested && TCB_LOCAL_NAME.test(declaredName(node) ?? '')) nested = true;
-  });
-  if (nested) return null;
+  // A block inside a source statement belongs to a component declared in a function
+  // (inlineTcbDocument): it cannot move, and moving only the top-level blocks would drop it.
+  if (
+    spans.some((span) =>
+      parts.source.some(
+        (stmt) => stmt.start < span.start && span.end <= stmt.end,
+      ),
+    )
+  )
+    return null;
   return parts.blocks.length > 0 ? parts : null;
+}
+
+/** Line starts of `text`, for converting between offsets and positions. */
+function lineStarts(text: string): number[] {
+  const starts = [0];
+  for (let i = 0; i < text.length; i++)
+    if (text[i] === '\n') starts.push(i + 1);
+  return starts;
+}
+
+function positionAt(starts: number[], offset: number) {
+  let line = 0;
+  while (line + 1 < starts.length && starts[line + 1] <= offset) line++;
+  return { line, character: offset - starts[line] };
 }
 
 /**
  * A component class declared inside a function (a spec's `describe` callback, say) gets an
  * inline TCB: NGP writes its `_tcbN` functions into that same scope, so `tcbCode` is the whole
- * source with the blocks interleaved and no block is a top-level statement `splitTcb` could move.
- * That text is checked as the document itself. `lineMap` sends each of its lines back to the
- * source line it came from, or marks it -1 when the TCB inserted it, and each block's own range
- * (with the footer's template sources) locates a template error. Returns null unless the lines
- * not inserted give back the source exactly.
+ * source with the blocks interleaved, sometimes mid-line (`class Inner {}` then the block, then
+ * the rest of that line after the block's closing brace). That text is checked as the document
+ * itself. Its generated parts are the header comment, the TCB's namespace imports, each block and
+ * the footer; NGP adds only whitespace around them. Removing them must give back the source
+ * exactly, character for character, or this returns null. `toSource` maps a document position
+ * back to the source, or to null inside a generated part, and each block's own range locates a
+ * template error.
  */
 function inlineTcbDocument(
   filePath: string,
@@ -173,51 +236,54 @@ function inlineTcbDocument(
   const templateSources: TemplateSources = footer
     ? JSON.parse(footer.value.slice(TCB_TEMPLATE_SOURCES_PREFIX.length))
     : {};
-  const blocks: any[] = [];
-  walk(program.body, (node) => {
-    if (TCB_LOCAL_NAME.test(declaredName(node) ?? '')) blocks.push(node);
-  });
+  const blocks = tcbBlockSpans(program, comments);
   if (blocks.length === 0) return null;
+  const header = comments.find(
+    (c) => c.start === tcbCode.search(/\S/) && /@generated/.test(c.value),
+  );
+  const generated: TcbSpan[] = [
+    ...blocks,
+    ...program.body.filter(isTcbImport),
+    ...(header ? [header] : []),
+    ...(footer ? [footer] : []),
+  ].sort((a, b) => a.start - b.start);
+
+  // Align: inside a generated span nothing maps; elsewhere each character is the source's next
+  // one, or whitespace NGP added around a span. Anything else means this is not the source.
+  const sourceOffset = new Int32Array(tcbCode.length + 1).fill(-1);
+  let next = 0;
+  let span = 0;
+  for (let i = 0; i < tcbCode.length; i++) {
+    while (span < generated.length && generated[span].end <= i) span++;
+    if (span < generated.length && generated[span].start <= i) continue;
+    if (next < sourceCode.length && tcbCode[i] === sourceCode[next]) {
+      sourceOffset[i] = next++;
+    } else if (!/\s/.test(tcbCode[i])) {
+      return null;
+    }
+  }
+  if (next !== sourceCode.length) return null;
+
   const lines = tcbCode.split('\n');
-  const lineOf = (offset: number) =>
-    tcbCode.slice(0, offset).split('\n').length - 1;
-  const inserted = new Array<boolean>(lines.length).fill(false);
-  const tcbRanges: TcbLineRange[] = [];
-  for (const block of blocks) {
-    const marker = comments.find(
-      (c) =>
-        c.end <= block.start &&
-        /^tcb\d+$/.test(c.value) &&
-        tcbCode.slice(c.end, block.start).trim() === '',
-    );
-    const startLine = lineOf(marker?.start ?? block.start);
-    const endLine = lineOf(block.end) + 1;
-    for (let line = startLine; line < endLine; line++) inserted[line] = true;
-    tcbRanges.push({
-      startLine,
-      endLine,
+  const documentStarts = lineStarts(tcbCode);
+  const sourceStarts = lineStarts(sourceCode);
+  const toSource: SourcePositionMap = (line, character) => {
+    const offset = (documentStarts[line] ?? tcbCode.length) + character;
+    const mapped = sourceOffset[offset] ?? -1;
+    return mapped < 0 ? null : positionAt(sourceStarts, mapped);
+  };
+  const tcbRanges: TcbLineRange[] = blocks.map(({ start, end }) => {
+    const first = positionAt(documentStarts, start);
+    return {
+      startLine: first.line,
+      endLine: positionAt(documentStarts, end).line + 1,
       filePath,
       sourceCode,
       templateSources,
-    });
-  }
-  // NGP also adds a header comment and blank lines around each block: the source is the document
-  // with insertions only, so the remaining lines align with it in order and the rest are inserted.
-  const sourceLines = sourceCode.split('\n');
-  const lineMap: number[] = [];
-  let next = 0;
-  for (let line = 0; line < lines.length; line++) {
-    if (
-      !inserted[line] &&
-      next < sourceLines.length &&
-      lines[line] === sourceLines[next]
-    ) {
-      lineMap.push(next++);
-    } else {
-      lineMap.push(-1);
-    }
-  }
-  if (next !== sourceLines.length) return null;
+      text: tcbCode.slice(start, end),
+      textStart: first,
+    };
+  });
   return {
     text: tcbCode,
     meta: {
@@ -225,9 +291,20 @@ function inlineTcbDocument(
       sourceLineCount: lines.length,
       lines,
       tcbRanges,
-      lineMap,
+      toSource,
     },
   };
+}
+
+/** The generated blocks alone, for a TCB whose source could not be aligned with the module. */
+function blocksOnly(tcbCode: string): string | null {
+  const { program, comments, errors } = parseSync('tcb.ts', tcbCode);
+  if (errors.length > 0) return null;
+  const imports = program.body.filter(isTcbImport);
+  const blocks = tcbBlockSpans(program, comments);
+  return [...imports, ...blocks]
+    .map(({ start, end }) => tcbCode.slice(start, end))
+    .join('\n');
 }
 
 function inPlaceDocument(
@@ -240,15 +317,19 @@ function inPlaceDocument(
   if (!tcbCode)
     return { text: sourceCode, meta: { filePath, sourceLineCount } };
   const parts = splitTcb(tcbCode);
-  if (!parts && tcbCode.includes('/*tcb')) {
+  let suffix: string;
+  if (parts) {
+    suffix = [...parts.imports, ...parts.blocks]
+      .map((stmt) => tcbCode.slice(stmt.start, stmt.end))
+      .join('\n');
+  } else if (tcbCode.includes('/*tcb')) {
     const inline = inlineTcbDocument(filePath, sourceCode, tcbCode);
     if (inline) return inline;
+    // Never the whole module a second time: the source as it is, plus the blocks alone.
+    suffix = blocksOnly(tcbCode) ?? '';
+  } else {
+    suffix = tcbCode;
   }
-  const suffix = parts
-    ? [...parts.imports, ...parts.blocks]
-        .map((stmt) => tcbCode.slice(stmt.start, stmt.end))
-        .join('\n')
-    : tcbCode;
   lines.push(...suffix.split('\n'));
   const range: TcbLineRange = {
     startLine: sourceLineCount,
@@ -278,6 +359,27 @@ function trailingSpan(
   }
 }
 
+/** The offset of a line/character position in the document whose lines are `lines`. */
+function documentOffset(
+  lines: string[],
+  position: { line: number; character: number },
+): number {
+  let offset = position.character;
+  for (let i = 0; i < position.line; i++) offset += lines[i].length + 1;
+  return offset;
+}
+
+/** Whether an exact-text range (an inline block) contains a document position. */
+function containsPosition(
+  range: TcbLineRange,
+  lines: string[],
+  position: { line: number; character: number },
+): boolean {
+  const start = documentOffset(lines, range.textStart!);
+  const offset = documentOffset(lines, position);
+  return offset >= start && offset < start + range.text!.length;
+}
+
 function lineAndCharacter(text: string, offset: number) {
   const before = text.slice(0, offset).split('\n');
   return {
@@ -292,11 +394,14 @@ function templateLocation(
   lines: string[],
   position: { line: number; character: number },
 ): { file: string; line: number; character: number } | null {
-  const chunk = lines.slice(range.startLine, range.endLine).join('\n');
-  let offset = position.character;
-  for (let i = range.startLine; i < position.line; i++) {
-    offset += lines[i].length + 1;
-  }
+  const chunk =
+    range.text ?? lines.slice(range.startLine, range.endLine).join('\n');
+  const offset =
+    documentOffset(lines, position) -
+    documentOffset(
+      lines,
+      range.textStart ?? { line: range.startLine, character: 0 },
+    );
   const { program, comments } = parseSync('tcb.ts', chunk);
   const commentsByStart = new Map(comments.map((c) => [c.start, c]));
   const ancestors: any[] = [];
@@ -668,7 +773,7 @@ export class LspTypeChecker {
     lines?: string[],
     tcbRanges?: TcbLineRange[],
     inMemory = false,
-    lineMap?: number[],
+    toSource?: SourcePositionMap,
   ): Promise<string[]> {
     const resolvedPath = resolve(filePath);
     const errors: string[] = [];
@@ -679,9 +784,14 @@ export class LspTypeChecker {
       if (item.severity !== 1) continue;
       if (inMemory && IGNORED_IN_MEMORY_CODES.has(Number(item.code))) continue;
       const line = item.range.start.line;
-      const mapped = lineMap?.[line];
+      const inDocument =
+        sourceLineCount === undefined || line < sourceLineCount;
+      const mapped =
+        toSource && inDocument
+          ? toSource(line, item.range.start.character)
+          : undefined;
       if (
-        mapped === -1 ||
+        mapped === null ||
         (sourceLineCount !== undefined && line >= sourceLineCount)
       ) {
         if (
@@ -693,8 +803,10 @@ export class LspTypeChecker {
             item.range.start.character,
           )
         ) {
-          const range = tcbRanges?.find(
-            (r) => line >= r.startLine && line < r.endLine,
+          const range = tcbRanges?.find((r) =>
+            r.text !== undefined && r.textStart && lines
+              ? containsPosition(r, lines, item.range.start)
+              : line >= r.startLine && line < r.endLine,
           );
           const location =
             range && lines && templateLocation(range, lines, item.range.start);
@@ -707,8 +819,8 @@ export class LspTypeChecker {
       } else {
         const location = {
           file: filePath,
-          line: (mapped ?? line) + 1,
-          character: item.range.start.character + 1,
+          line: (mapped?.line ?? line) + 1,
+          character: (mapped?.character ?? item.range.start.character) + 1,
         };
         errors.push(
           `${this.formatLocation(location)} - error TS${item.code}: ${item.message}`,
@@ -874,7 +986,7 @@ export class LspTypeChecker {
         sourceLineCount: hostMeta.sourceLineCount,
         lines: hasHostTcb ? hostLines : undefined,
         tcbRanges: hasHostTcb ? hostTcbRanges : undefined,
-        lineMap: hostMeta.lineMap,
+        toSource: hostMeta.toSource,
       });
     } else {
       for (const [filePath, { sourceCode, tcbCode }] of entries) {
@@ -901,21 +1013,21 @@ export class LspTypeChecker {
         first.lines,
         first.tcbRanges,
         isInMemory(first.filePath),
-        first.lineMap,
+        first.toSource,
       )),
     );
 
     for (let i = 1; i < metas.length; i += BATCH_SIZE) {
       const slice = metas.slice(i, i + BATCH_SIZE);
       const batchResults = await Promise.all(
-        slice.map(({ filePath, sourceLineCount, lines, tcbRanges, lineMap }) =>
+        slice.map(({ filePath, sourceLineCount, lines, tcbRanges, toSource }) =>
           this.checkFile(
             filePath,
             sourceLineCount,
             lines,
             tcbRanges,
             isInMemory(filePath),
-            lineMap,
+            toSource,
           ),
         ),
       );
