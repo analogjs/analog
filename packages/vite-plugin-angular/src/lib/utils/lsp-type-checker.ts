@@ -35,6 +35,11 @@ interface FileMeta {
   sourceLineCount: number;
   lines?: string[];
   tcbRanges?: TcbLineRange[];
+  /**
+   * For an inline-TCB document (`inlineTcbDocument`): each line's source line, or -1 for a line
+   * the TCB inserted.
+   */
+  lineMap?: number[];
 }
 
 /** NGP's footer comment mapping TCB ids to the template they were generated from. */
@@ -136,7 +141,93 @@ function splitTcb(tcbCode: string): TcbParts | null {
       if (isTcbImport(stmt)) parts.imports.push(stmt);
     }
   }
+  // A block nested in a function belongs to a component declared there (inlineTcbDocument): it
+  // cannot move, and moving only the top-level blocks would drop it unchecked.
+  let nested = false;
+  walk(parts.source, (node) => {
+    if (!nested && TCB_LOCAL_NAME.test(declaredName(node) ?? '')) nested = true;
+  });
+  if (nested) return null;
   return parts.blocks.length > 0 ? parts : null;
+}
+
+/**
+ * A component class declared inside a function (a spec's `describe` callback, say) gets an
+ * inline TCB: NGP writes its `_tcbN` functions into that same scope, so `tcbCode` is the whole
+ * source with the blocks interleaved and no block is a top-level statement `splitTcb` could move.
+ * That text is checked as the document itself. `lineMap` sends each of its lines back to the
+ * source line it came from, or marks it -1 when the TCB inserted it, and each block's own range
+ * (with the footer's template sources) locates a template error. Returns null unless the lines
+ * not inserted give back the source exactly.
+ */
+function inlineTcbDocument(
+  filePath: string,
+  sourceCode: string,
+  tcbCode: string,
+): { text: string; meta: FileMeta } | null {
+  const { program, comments, errors } = parseSync('tcb.ts', tcbCode);
+  if (errors.length > 0) return null;
+  const footer = comments.find((c) =>
+    c.value.startsWith(TCB_TEMPLATE_SOURCES_PREFIX),
+  );
+  const templateSources: TemplateSources = footer
+    ? JSON.parse(footer.value.slice(TCB_TEMPLATE_SOURCES_PREFIX.length))
+    : {};
+  const blocks: any[] = [];
+  walk(program.body, (node) => {
+    if (TCB_LOCAL_NAME.test(declaredName(node) ?? '')) blocks.push(node);
+  });
+  if (blocks.length === 0) return null;
+  const lines = tcbCode.split('\n');
+  const lineOf = (offset: number) =>
+    tcbCode.slice(0, offset).split('\n').length - 1;
+  const inserted = new Array<boolean>(lines.length).fill(false);
+  const tcbRanges: TcbLineRange[] = [];
+  for (const block of blocks) {
+    const marker = comments.find(
+      (c) =>
+        c.end <= block.start &&
+        /^tcb\d+$/.test(c.value) &&
+        tcbCode.slice(c.end, block.start).trim() === '',
+    );
+    const startLine = lineOf(marker?.start ?? block.start);
+    const endLine = lineOf(block.end) + 1;
+    for (let line = startLine; line < endLine; line++) inserted[line] = true;
+    tcbRanges.push({
+      startLine,
+      endLine,
+      filePath,
+      sourceCode,
+      templateSources,
+    });
+  }
+  // NGP also adds a header comment and blank lines around each block: the source is the document
+  // with insertions only, so the remaining lines align with it in order and the rest are inserted.
+  const sourceLines = sourceCode.split('\n');
+  const lineMap: number[] = [];
+  let next = 0;
+  for (let line = 0; line < lines.length; line++) {
+    if (
+      !inserted[line] &&
+      next < sourceLines.length &&
+      lines[line] === sourceLines[next]
+    ) {
+      lineMap.push(next++);
+    } else {
+      lineMap.push(-1);
+    }
+  }
+  if (next !== sourceLines.length) return null;
+  return {
+    text: tcbCode,
+    meta: {
+      filePath,
+      sourceLineCount: lines.length,
+      lines,
+      tcbRanges,
+      lineMap,
+    },
+  };
 }
 
 function inPlaceDocument(
@@ -149,6 +240,10 @@ function inPlaceDocument(
   if (!tcbCode)
     return { text: sourceCode, meta: { filePath, sourceLineCount } };
   const parts = splitTcb(tcbCode);
+  if (!parts && tcbCode.includes('/*tcb')) {
+    const inline = inlineTcbDocument(filePath, sourceCode, tcbCode);
+    if (inline) return inline;
+  }
   const suffix = parts
     ? [...parts.imports, ...parts.blocks]
         .map((stmt) => tcbCode.slice(stmt.start, stmt.end))
@@ -573,6 +668,7 @@ export class LspTypeChecker {
     lines?: string[],
     tcbRanges?: TcbLineRange[],
     inMemory = false,
+    lineMap?: number[],
   ): Promise<string[]> {
     const resolvedPath = resolve(filePath);
     const errors: string[] = [];
@@ -583,7 +679,11 @@ export class LspTypeChecker {
       if (item.severity !== 1) continue;
       if (inMemory && IGNORED_IN_MEMORY_CODES.has(Number(item.code))) continue;
       const line = item.range.start.line;
-      if (sourceLineCount !== undefined && line >= sourceLineCount) {
+      const mapped = lineMap?.[line];
+      if (
+        mapped === -1 ||
+        (sourceLineCount !== undefined && line >= sourceLineCount)
+      ) {
         if (
           !IGNORED_TCB_CODES.has(Number(item.code)) &&
           !lines?.[line]?.includes('/*D:ignore*/') &&
@@ -607,7 +707,7 @@ export class LspTypeChecker {
       } else {
         const location = {
           file: filePath,
-          line: line + 1,
+          line: (mapped ?? line) + 1,
           character: item.range.start.character + 1,
         };
         errors.push(
@@ -774,6 +874,7 @@ export class LspTypeChecker {
         sourceLineCount: hostMeta.sourceLineCount,
         lines: hasHostTcb ? hostLines : undefined,
         tcbRanges: hasHostTcb ? hostTcbRanges : undefined,
+        lineMap: hostMeta.lineMap,
       });
     } else {
       for (const [filePath, { sourceCode, tcbCode }] of entries) {
@@ -800,19 +901,21 @@ export class LspTypeChecker {
         first.lines,
         first.tcbRanges,
         isInMemory(first.filePath),
+        first.lineMap,
       )),
     );
 
     for (let i = 1; i < metas.length; i += BATCH_SIZE) {
       const slice = metas.slice(i, i + BATCH_SIZE);
       const batchResults = await Promise.all(
-        slice.map(({ filePath, sourceLineCount, lines, tcbRanges }) =>
+        slice.map(({ filePath, sourceLineCount, lines, tcbRanges, lineMap }) =>
           this.checkFile(
             filePath,
             sourceLineCount,
             lines,
             tcbRanges,
             isInMemory(filePath),
+            lineMap,
           ),
         ),
       );
