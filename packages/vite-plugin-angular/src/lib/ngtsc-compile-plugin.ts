@@ -97,7 +97,7 @@ interface DeclarationFile {
 
 export interface FileMetadataResult {
   errors?: string[];
-  warnings?: (string | ts.DiagnosticMessageChain)[];
+  warnings?: string[];
   hmrUpdateCodes?: Map<string, string>;
   hmrEligible?: boolean;
 }
@@ -268,6 +268,9 @@ export function ngtscCompilePlugin(
   let initialCompilation = false;
   let activeBuilds = 0;
   let closeRequested = false;
+  // A build reports every file's type errors at `buildEnd`, as `ng build` does,
+  // rather than stopping at the first file. Keyed by environment name.
+  const buildErrors = new Map<string, Set<string>>();
   const declarationFiles: DeclarationFile[] = [];
   const fileTransformMap = new Map<string, string>();
   let styleTransform: (
@@ -825,15 +828,24 @@ export function ngtscCompilePlugin(
       }
     },
     async buildEnd(): Promise<void> {
+      const environment = this.environment?.name ?? '';
+      const errors = [...(buildErrors.get(environment) ?? [])];
+      buildErrors.delete(environment);
       // Environments (e.g. client and ssr) build in parallel and share this
       // plugin's compilation state, so only reset after the last one ends.
       activeBuilds = Math.max(0, activeBuilds - 1);
-      if (activeBuilds > 0) return;
-      if (closeRequested) {
-        await closeCompilation();
-        return;
+      if (activeBuilds === 0) {
+        if (closeRequested) {
+          await closeCompilation();
+        } else if (!ctx.watchMode) {
+          releaseCompilation();
+        }
       }
-      if (!ctx.watchMode) releaseCompilation();
+      if (errors.length > 0) {
+        this.error(
+          `${errors.length} TypeScript/Angular error(s):\n\n${errors.join('\n\n')}`,
+        );
+      }
     },
     async handleHotUpdate(hmrCtx) {
       if (ctx.hmr.isIgnoredFile(hmrCtx.file)) {
@@ -1251,7 +1263,22 @@ export function ngtscCompilePlugin(
         }
 
         if (typescriptResult.errors && typescriptResult.errors.length > 0) {
-          this.error(`${typescriptResult.errors.join('\n')}`);
+          // Watch builds fail here too: Rollup only attaches the watch files
+          // to errors thrown while building the graph, so an error from
+          // `buildEnd` would leave the watcher without files to rebuild on.
+          const buildWatch = (this.environment?.config ?? ctx.resolvedConfig)
+            ?.build?.watch;
+          if (ctx.watchMode || buildWatch) {
+            this.error(`${typescriptResult.errors.join('\n')}`);
+          } else {
+            const environment = this.environment?.name ?? '';
+            const errors = buildErrors.get(environment) ?? new Set<string>();
+            // A Set: query variants of one file report its errors once
+            for (const error of typescriptResult.errors) {
+              errors.add(ts.flattenDiagnosticMessageText(error, '\n'));
+            }
+            buildErrors.set(environment, errors);
+          }
         }
 
         let data = typescriptResult.content ?? '';
@@ -1370,15 +1397,11 @@ export function getFileMetadata(
 
     const errors = diagnostics
       .filter((d) => d.category === ts.DiagnosticCategory?.Error)
-      .map((d) =>
-        typeof d.messageText === 'object'
-          ? d.messageText.messageText
-          : d.messageText,
-      );
+      .map((d) => formatDiagnostic(ts, d));
 
     const warnings = diagnostics
       .filter((d) => d.category === ts.DiagnosticCategory?.Warning)
-      .map((d) => d.messageText);
+      .map((d) => formatDiagnostic(ts, d));
 
     const hmrUpdateCodes = new Map<string, string>();
     let hmrEligible = false;
@@ -1409,6 +1432,29 @@ export function getFileMetadata(
       hmrEligible,
     };
   };
+}
+
+/**
+ * Formats a diagnostic as `ng build` does: `file:line:col - TS2322: message`,
+ * with Angular's negative codes as `NG8002` and every message in the chain.
+ */
+function formatDiagnostic(
+  ts: typeof import('typescript'),
+  diagnostic: ts.Diagnostic,
+): string {
+  const message = ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n');
+  // Angular diagnostic codes are `-99` followed by the NG code
+  const code =
+    diagnostic.code < 0
+      ? `NG${String(-diagnostic.code).slice(2)}`
+      : `TS${diagnostic.code}`;
+  if (!diagnostic.file || diagnostic.start === undefined) {
+    return `${code}: ${message}`;
+  }
+  const { line, character } = diagnostic.file.getLineAndCharacterOfPosition(
+    diagnostic.start,
+  );
+  return `${diagnostic.file.fileName}:${line + 1}:${character + 1} - ${code}: ${message}`;
 }
 
 function getDiagnosticsForSourceFile(
