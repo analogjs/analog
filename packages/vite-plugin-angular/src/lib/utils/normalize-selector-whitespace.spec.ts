@@ -1,5 +1,4 @@
 import { encapsulateStyle } from '@angular/compiler';
-import postcss from 'postcss';
 import { describe, expect, it } from 'vitest';
 
 import { normalizeSelectorWhitespace } from './normalize-selector-whitespace.js';
@@ -44,6 +43,25 @@ describe('normalizeSelectorWhitespace', () => {
     );
   });
 
+  it('preserves comments inside selectors while collapsing surrounding line breaks', () => {
+    expect(
+      normalizeSelectorWhitespace('.a /* keep\nme */\n  > .b { color: red; }'),
+    ).toBe('.a /* keep\nme */ > .b { color: red; }');
+
+    const onlyCommentNewline = '.a /* line1\nline2 */ > .b { color: red; }';
+    expect(normalizeSelectorWhitespace(onlyCommentNewline)).toBe(
+      onlyCommentNewline,
+    );
+  });
+
+  it('preserves escaped delimiters in selectors such as Tailwind arbitrary variants', () => {
+    expect(
+      normalizeSelectorWhitespace(
+        '.\\[\\&\\>svg\\]\\:size-4\n  > svg { width: 1rem; }',
+      ),
+    ).toBe('.\\[\\&\\>svg\\]\\:size-4 > svg { width: 1rem; }');
+  });
+
   it('does not touch declarations, comments or at-rule params', () => {
     const css =
       '/* a\n b */\n@media (min-width:\n  1px) {\n  .a\n  > .b { content: "x\ty"; grid-template-areas:\n    "a" "b"; }\n}';
@@ -55,6 +73,70 @@ describe('normalizeSelectorWhitespace', () => {
     expect(out).toContain('.a > .b {');
   });
 
+  it('normalizes nested rules following url(data:...;...) declarations', () => {
+    const css = [
+      '.card {',
+      '  background: url(data:image/svg+xml;utf8,<svg></svg>);',
+      '  &',
+      '    > .child { color: red; }',
+      '}',
+    ].join('\n');
+    expect(normalizeSelectorWhitespace(css)).toBe(
+      [
+        '.card {',
+        '  background: url(data:image/svg+xml;utf8,<svg></svg>);',
+        '  & > .child { color: red; }',
+        '}',
+      ].join('\n'),
+    );
+  });
+
+  it('skips custom property block values while normalizing later rules', () => {
+    const withSemicolon = [
+      '.a {',
+      '  --theme: {',
+      '    .inside',
+      '      > .untouched { color: red; }',
+      '  };',
+      '  &',
+      '    > .after { color: blue; }',
+      '}',
+    ].join('\n');
+    expect(normalizeSelectorWhitespace(withSemicolon)).toBe(
+      [
+        '.a {',
+        '  --theme: {',
+        '    .inside',
+        '      > .untouched { color: red; }',
+        '  };',
+        '  & > .after { color: blue; }',
+        '}',
+      ].join('\n'),
+    );
+
+    const withoutSemicolon = [
+      '.a {',
+      '  --theme: {',
+      '    .inside',
+      '      > .untouched { color: red; }',
+      '  }',
+      '}',
+      '.after',
+      '  > .b { color: green; }',
+    ].join('\n');
+    expect(normalizeSelectorWhitespace(withoutSemicolon)).toBe(
+      [
+        '.a {',
+        '  --theme: {',
+        '    .inside',
+        '      > .untouched { color: red; }',
+        '  }',
+        '}',
+        '.after > .b { color: green; }',
+      ].join('\n'),
+    );
+  });
+
   it('keeps every rule of Angular-specific and nested selectors', () => {
     const css = [
       ':host\n  > .a {}',
@@ -64,24 +146,27 @@ describe('normalizeSelectorWhitespace', () => {
       '.f\n  /deep/ .g {}',
       '.parent {\n  &\n    > .child { color: red; }\n}',
     ].join('\n');
-    const out = normalizeSelectorWhitespace(css);
-    const selectors: string[] = [];
-    postcss.parse(out).walkRules((rule) => {
-      selectors.push(rule.selector);
-    });
-    expect(selectors).toEqual([
-      ':host > .a',
-      ':host-context(.dark) .b',
-      '::ng-deep .c',
-      '.d >>> .e',
-      '.f /deep/ .g',
-      '.parent',
-      '& > .child',
-    ]);
+    expect(normalizeSelectorWhitespace(css)).toBe(
+      [
+        ':host > .a {}',
+        ':host-context(.dark) .b {}',
+        '::ng-deep .c {}',
+        '.d >>> .e {}',
+        '.f /deep/ .g {}',
+        '.parent {\n  & > .child { color: red; }\n}',
+      ].join('\n'),
+    );
   });
 
-  it('returns CSS postcss cannot parse unchanged', () => {
-    const css = '.a\n > .b { color: red;';
-    expect(normalizeSelectorWhitespace(css)).toBe(css);
+  it('returns malformed CSS unchanged', () => {
+    const cases = [
+      '.a\n > .b { color: red;',
+      '.a\n > .b { color: red; } }',
+      '.a\n > .b { /* unclosed comment }',
+      '.a\n > .b { content: "unclosed; }',
+    ];
+    for (const css of cases) {
+      expect(normalizeSelectorWhitespace(css)).toBe(css);
+    }
   });
 });
