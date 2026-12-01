@@ -247,6 +247,26 @@ describe('stylesheet-registry', () => {
     ]);
   });
 
+  it('eagerly tracks the paired wrapper request for a direct request without a component id', () => {
+    const registry = new AnalogStylesheetRegistry();
+
+    registry.registerExternalRequest(
+      'abc123.css',
+      '/project/src/app/demo.component.css',
+    );
+    registry.registerServedStylesheet({
+      publicId: 'abc123.css',
+      sourcePath: '/project/src/app/demo.component.css',
+      normalizedCode: '.demo { color: red; }',
+    });
+
+    registry.registerActiveRequest('/abc123.css?direct&ngcomp&e=2&t=123');
+
+    expect(
+      registry.getRequestIdsForSource('/project/src/app/demo.component.css'),
+    ).toEqual(['abc123.css?direct&ngcomp&e=2', 'abc123.css?ngcomp&e=2']);
+  });
+
   it('returns structured transform results from preprocessors', () => {
     const result = preprocessStylesheetResult(
       '.demo { color: red; }',

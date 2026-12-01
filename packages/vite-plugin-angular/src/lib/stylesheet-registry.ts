@@ -1,6 +1,10 @@
 import { createHash } from 'node:crypto';
 import { dirname, normalize, resolve } from 'node:path';
 import { normalizePath } from 'vite';
+import {
+  getComponentStyleWrapperId,
+  isDirectComponentStyleSheet,
+} from './encapsulation-plugin.js';
 import type {
   StylePreprocessor,
   StylesheetDependency,
@@ -156,10 +160,8 @@ export class AnalogStylesheetRegistry {
     // derived wrapper id eagerly so HMR can reason about the browser-visible
     // stylesheet identity without waiting for that wrapper request to be
     // observed later in the session.
-    if (normalizedRequestId.includes('?direct&ngcomp=')) {
-      requestIds.add(
-        normalizedRequestId.replace('?direct&ngcomp=', '?ngcomp='),
-      );
+    if (isDirectComponentStyleSheet(normalizedRequestId)) {
+      requestIds.add(getComponentStyleWrapperId(normalizedRequestId));
     }
     this.sourceToRequestIds.set(sourcePath, requestIds);
   }
