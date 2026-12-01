@@ -173,12 +173,15 @@ npm install -D @typescript/native-preview
 
 ### Choosing a type checker
 
-The `typeChecker` option selects the TypeScript 7 language server NGP type-checks with:
+The `typeChecker` option selects the TypeScript 7 checker NGP uses:
 
 - `'tsgo'` (default): `typescript@^7` or `@typescript/native-preview`. Set the
   `TSNATIVE_BINARY_PATH` environment variable to use a specific binary.
 - `'tsrs'`: [tsrs](https://github.com/oxc-project/tsrs), a Rust port of the
-  TypeScript 7 checker. Install the `tsrs` package.
+  TypeScript 7 checker, running as a language server. Install the `tsrs` package.
+- `'tsrs-api'`: uses the Node API from `tsrs` (tested with `0.20.0-ts7.1.0-beta`).
+  This opt-in mode uses less memory and can speed up type checking. The beta
+  Node API handles requests serially.
 - `{ command, args }`: any executable that serves the TypeScript 7 language
   server over stdio. `args` defaults to `['--lsp', '--stdio']`.
 

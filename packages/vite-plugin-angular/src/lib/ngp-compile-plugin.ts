@@ -38,11 +38,14 @@ import {
 import { releaseCssPreprocessorWorkers } from './utils/css-preprocessor-workers.js';
 import { angularFullVersion } from './utils/devkit.js';
 import { findHmrComponentUpdates } from './utils/hmr-component-updates.js';
-import {
-  LspTypeChecker,
-  type FileChangeType,
-  type SourceLocation,
-} from './utils/lsp-type-checker.js';
+import { LspTypeChecker } from './utils/lsp-type-checker.js';
+import { TsrsApiTypeChecker } from './utils/tsrs-api-type-checker.js';
+import type {
+  FileChangeType,
+  SourceLocation,
+  TypeChecker,
+  TypeCheckerHost,
+} from './utils/type-checker.js';
 import {
   canonicalPath,
   createNgpHostFs,
@@ -273,7 +276,7 @@ export function ngpCompilePlugin(
   let activeBuilds = 0;
   let analyzer: NgpAnalyzer | undefined;
   let compiler: NgpCompiler | undefined;
-  let typeChecker: LspTypeChecker | undefined;
+  let typeChecker: TypeChecker | undefined;
   let api: NgpApi;
   let toAnalyzerPath = (path: string) => path;
   let fromAnalyzerPath = vite.normalizePath;
@@ -742,10 +745,9 @@ export function ngpCompilePlugin(
     sourceCode: string,
     tcbCode?: string | null,
   ): Promise<void> {
-    typeChecker ??= new LspTypeChecker(
-      resolveTsConfigPath(),
-      options.typeChecker,
-      {
+    if (!typeChecker) {
+      const tsconfig = resolveTsConfigPath();
+      const host: TypeCheckerHost = {
         inMemoryFiles: () =>
           new Map(
             [...sourceModules].map(([file, { lowered }]) => [
@@ -754,8 +756,12 @@ export function ngpCompilePlugin(
             ]),
           ),
         mapLocation: toSourceLocation,
-      },
-    );
+      };
+      typeChecker =
+        options.typeChecker === 'tsrs-api'
+          ? new TsrsApiTypeChecker(tsconfig, host)
+          : new LspTypeChecker(tsconfig, options.typeChecker, host);
+    }
     typeChecker.queueFile(filePath, sourceCode, tcbCode);
     if (!watchMode) return;
     const typeErrors = await typeChecker.flushQueue(true);

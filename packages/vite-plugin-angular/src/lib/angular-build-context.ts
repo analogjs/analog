@@ -45,7 +45,7 @@ import {
   type DebugOption,
 } from './utils/debug.js';
 import { angularFullVersion } from './utils/devkit.js';
-import type { TypeCheckerOption } from './utils/lsp-type-checker.js';
+import type { TypeCheckerOption } from './utils/type-checker.js';
 import {
   createTsConfigGetter,
   getTsConfigPath,
@@ -101,8 +101,9 @@ export interface PluginOptions {
   disableTypeChecking?: boolean;
   /**
    * TypeScript 7 type checker used with `compilation: 'ngp'`: `'tsgo'`
-   * (default), `'tsrs'`, or a command serving the TypeScript 7 language
-   * server over stdio (`args` defaults to `['--lsp', '--stdio']`).
+   * (default), `'tsrs'` (language server), `'tsrs-api'` (Node API), or a
+   * command serving the TypeScript 7 language server over stdio
+   * (`args` defaults to `['--lsp', '--stdio']`).
    */
   typeChecker?: TypeCheckerOption;
   /**

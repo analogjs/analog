@@ -1711,6 +1711,9 @@ importers:
       tinyglobby:
         specifier: 'catalog:'
         version: 0.2.16
+      tsrs:
+        specifier: ^0.20.0-ts7.1.0-beta
+        version: 0.20.0-ts7.1.0-beta
     devDependencies:
       '@angular/build':
         specifier: 'catalog:'

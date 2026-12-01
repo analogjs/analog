@@ -24,10 +24,14 @@
     "url": "https://github.com/sponsors/brandonroberts"
   },
   "peerDependencies": {
-    "@angular/build": "catalog:peerAngularBuilders"
+    "@angular/build": "catalog:peerAngularBuilders",
+    "tsrs": "^0.20.0-ts7.1.0-beta"
   },
   "peerDependenciesMeta": {
     "@angular/build": {
+      "optional": true
+    },
+    "tsrs": {
       "optional": true
     },
     "vite": {

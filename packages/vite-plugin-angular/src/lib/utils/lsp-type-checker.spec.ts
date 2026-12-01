@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   LspTypeChecker,
   resolveTypeChecker,
-  type TypeCheckerOption,
+  type LspTypeCheckerOption,
 } from './lsp-type-checker.js';
 
 const root = resolve(import.meta.dirname, '../../../../..');
@@ -35,7 +35,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-describe.each<TypeCheckerOption>(['tsgo', 'tsrs'])(
+describe.each<LspTypeCheckerOption>(['tsgo', 'tsrs'])(
   'LspTypeChecker (%s)',
   (option) => {
     it('relocates inline TCBs without trailing source in build mode', async () => {

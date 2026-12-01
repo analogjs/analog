@@ -45,7 +45,7 @@ import type { FastCompileApi } from './fast-compile-api.js';
 import { ComponentScanner, type ResolveImport } from './component-scanner.js';
 import type { StylePreprocessor } from './style-preprocessor.js';
 import { preprocessStylesheet } from './stylesheet-registry.js';
-import type { TypeCheckerOption } from './utils/lsp-type-checker.js';
+import type { TypeCheckerOption } from './utils/type-checker.js';
 import {
   discoverAnalogIntegrations,
   type ComponentRegistryEntries,
