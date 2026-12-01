@@ -1,3 +1,9 @@
+## [3.0.2-beta.2](https://github.com/analogjs/analog/compare/v3.0.2-beta.1...v3.0.2-beta.2) (2026-12-01)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** report type diagnostics during vite build ([#2880](https://github.com/analogjs/analog/issues/2880)) ([37ccf1f](https://github.com/analogjs/analog/commit/37ccf1f55b7f714de88ef29e062f76c14b7f795d))
+
 ## [3.0.2-beta.1](https://github.com/analogjs/analog/compare/v3.0.1...v3.0.2-beta.1) (2026-11-30)
 
 ### Bug Fixes

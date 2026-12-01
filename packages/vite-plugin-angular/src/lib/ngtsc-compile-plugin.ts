@@ -562,7 +562,8 @@ export function ngtscCompilePlugin(
     const fileMetadata = getFileMetadata(
       builder,
       angularCompiler,
-      ctx.options.liveReload,
+      // HMR update modules are only needed by the dev server.
+      ctx.watchMode && ctx.options.liveReload,
       ctx.options.disableTypeChecking,
       ctx.hmr.classNames,
     );
@@ -606,7 +607,11 @@ export function ngtscCompilePlugin(
         return;
       }
 
-      const metadata = ctx.watchMode ? fileMetadata(filename) : {};
+      // A build has to collect diagnostics too, unless type checking is off.
+      const metadata =
+        ctx.watchMode || !ctx.options.disableTypeChecking
+          ? fileMetadata(filename)
+          : {};
       const existing = outputFiles.get(filename);
 
       outputFiles.set(filename, {
