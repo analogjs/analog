@@ -10,7 +10,10 @@ import {
   encapsulationPlugin as encapsulateComponentStylesPlugin,
   encapsulateViteCssOutput,
   getComponentStyleSheetMeta,
+  getComponentStyleWrapperId,
   isComponentStyleSheet,
+  isComponentStyleWrapper,
+  isDirectComponentStyleSheet,
 } from './encapsulation-plugin';
 import {
   AnalogStylesheetRegistry,
@@ -43,6 +46,29 @@ describe('component stylesheet id helpers', () => {
     expect(isComponentStyleSheet('/abc123.css?e=2&ngcomp')).toBe(true);
     expect(isComponentStyleSheet('/abc123.css?ngcompat=1')).toBe(false);
     expect(isComponentStyleSheet('/abc123.css?x=ngcomp&e=2')).toBe(false);
+  });
+
+  it('derives the wrapper id from a direct stylesheet id with or without a component id', () => {
+    expect(isDirectComponentStyleSheet('/abc123.css?direct&ngcomp&e=2')).toBe(
+      true,
+    );
+    expect(isDirectComponentStyleSheet(EMULATED_ID)).toBe(true);
+    expect(isDirectComponentStyleSheet('/abc123.css?direct&ngcompat=1')).toBe(
+      false,
+    );
+    expect(isComponentStyleWrapper('/abc123.css?ngcomp&e=2')).toBe(true);
+    expect(isComponentStyleWrapper('/abc123.css?ngcomp=ng-c1&e=0')).toBe(true);
+    expect(isComponentStyleWrapper('/abc123.css?direct&ngcomp&e=2')).toBe(
+      false,
+    );
+    expect(isComponentStyleWrapper('/abc123.css?ngcompat=1')).toBe(false);
+    expect(getComponentStyleWrapperId('/abc123.css')).toBe('/abc123.css');
+    expect(getComponentStyleWrapperId('/abc123.css?direct&ngcomp&e=2')).toBe(
+      '/abc123.css?ngcomp&e=2',
+    );
+    expect(getComponentStyleWrapperId(EMULATED_ID)).toBe(
+      `/src/app/card.component.scss?ngcomp=${COMPONENT_ID}&e=0`,
+    );
   });
 
   it('serves a stylesheet requested without a component id', () => {

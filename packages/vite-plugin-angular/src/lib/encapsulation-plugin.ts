@@ -2,8 +2,23 @@ import { encapsulateStyle } from '@angular/compiler';
 import { Plugin } from 'vite';
 import { debugStylesV } from './utils/debug.js';
 
+const DIRECT_COMPONENT_STYLE_RE = /\?direct&(?=ngcomp(=|&|$))/;
+const COMPONENT_STYLE_WRAPPER_RE = /\?ngcomp(=|&|$)/;
+
 export function isComponentStyleSheet(id: string): boolean {
   return /[?&]ngcomp(=|&|$)/.test(id);
+}
+
+export function isDirectComponentStyleSheet(id: string): boolean {
+  return DIRECT_COMPONENT_STYLE_RE.test(id);
+}
+
+export function isComponentStyleWrapper(id: string): boolean {
+  return COMPONENT_STYLE_WRAPPER_RE.test(id);
+}
+
+export function getComponentStyleWrapperId(directId: string): string {
+  return directId.replace(DIRECT_COMPONENT_STYLE_RE, '?');
 }
 
 export function getComponentStyleSheetMeta(id: string): {
