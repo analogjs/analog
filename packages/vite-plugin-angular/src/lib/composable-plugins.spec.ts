@@ -3,6 +3,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -601,6 +602,112 @@ export class HelloComponent {}
 
       expect(existsSync(dtsPath)).toBe(true);
       expect(readFileSync(dtsPath, 'utf-8')).toContain('"v2"');
+    }, 30_000);
+
+    it('reports the type errors of every file at buildEnd with their location, code and full message', async () => {
+      vi.stubEnv('NODE_ENV', 'production');
+      vi.stubEnv('VITEST', '');
+
+      // The real path: TypeScript names files by it (`/var` is a symlink on macOS)
+      const root = realpathSync(makeTempDir('analog-ngtsc-build-diagnostics-'));
+      symlinkSync(
+        resolve(import.meta.dirname, '../../../../node_modules'),
+        join(root, 'node_modules'),
+        'junction',
+      );
+      mkdirSync(join(root, 'src'), { recursive: true });
+      const tsconfig = join(root, 'tsconfig.app.json');
+      const componentFile = join(root, 'src', 'app.component.ts');
+      const handlerFile = join(root, 'src', 'handler.ts');
+
+      writeFileSync(
+        componentFile,
+        `import { Component, input } from '@angular/core';
+
+@Component({ selector: 'app-child', template: '{{ flag() }}' })
+export class ChildComponent {
+  readonly flag = input.required<boolean>();
+}
+
+@Component({
+  selector: 'app-root',
+  imports: [ChildComponent],
+  template: \`<app-child [flag]="'not a boolean'" />\`,
+})
+export class AppComponent {}
+`,
+        'utf-8',
+      );
+      writeFileSync(
+        handlerFile,
+        'export const handler: (value: string) => void = (value: number) => {};\n',
+        'utf-8',
+      );
+      writeFileSync(
+        tsconfig,
+        JSON.stringify({
+          compilerOptions: {
+            target: 'es2022',
+            module: 'esnext',
+            moduleResolution: 'bundler',
+            strict: true,
+            skipLibCheck: true,
+            types: [],
+          },
+          angularCompilerOptions: { strictTemplates: true },
+          files: ['src/app.component.ts', 'src/handler.ts'],
+        }),
+        'utf-8',
+      );
+
+      const ctx = createAngularBuildContext({
+        tsconfig,
+        workspaceRoot: root,
+        jit: false,
+        disableTypeChecking: false,
+      });
+      const compiler = ngtscCompilePlugin(ctx);
+
+      const inlineConfig = {
+        configFile: false as const,
+        root,
+        mode: 'production',
+        build: { outDir: 'dist' },
+      };
+      await (compiler.config as any)(inlineConfig, {
+        command: 'build',
+        mode: 'production',
+      });
+      const resolved = await resolveConfig(inlineConfig, 'build', 'production');
+      await (compiler.configResolved as any)(resolved);
+
+      const pluginContext = {
+        addWatchFile: vi.fn(),
+        environment: undefined,
+        warn: vi.fn(),
+        error: (message: string) => {
+          throw new Error(message);
+        },
+      };
+      await (compiler.buildStart as any).call(pluginContext);
+      // Neither file fails its transform: the build reports both at the end
+      for (const file of [componentFile, handlerFile]) {
+        await (compiler.transform as any).handler.call(
+          pluginContext,
+          readFileSync(file, 'utf-8'),
+          file,
+        );
+      }
+
+      const buildEnd = (compiler.buildEnd as any).call(pluginContext);
+      await expect(buildEnd).rejects.toThrow('2 TypeScript/Angular error(s)');
+      const message = await buildEnd.catch((error: Error) => error.message);
+      expect(message).toContain(
+        `${normalizePath(componentFile)}:11:26 - TS2322: Type 'string' is not assignable to type 'boolean'.`,
+      );
+      expect(message).toContain(`${normalizePath(handlerFile)}:1:14 - TS2322:`);
+      // The whole message chain, not just its first line
+      expect(message).toContain("Types of parameters 'value' and 'value'");
     }, 30_000);
 
     it('skips redundant Vitest sourcemap OXC re-transform for files already emitted by fastCompilePlugin', async () => {
