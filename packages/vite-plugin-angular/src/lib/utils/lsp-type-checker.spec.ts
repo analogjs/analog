@@ -316,6 +316,145 @@ describe.each<TypeCheckerOption>(['tsgo', 'tsrs'])(
       }
     });
 
+    it('does not take a source declaration named like a TCB local for a generated block', async () => {
+      const { dir } = checkerDirectory();
+      try {
+        const file = resolve(dir, 'named.ts');
+        // A source helper named `_ctor1`, inside a function: only the `tcbN` marker and its
+        // `_tcbN` function are generated.
+        const source =
+          'export class App {}\nexport function helper() {\n  const _ctor1 = 1;\n  return _ctor1;\n}\n';
+        writeFileSync(file, source);
+        const tcb =
+          'export class App {}\n\n/*tcb1*/\nfunction _tcb1(this: App) {\n  (this).missing;\n}\nexport function helper() {\n  const _ctor1 = 1;\n  return _ctor1;\n}\n';
+        checker = new LspTypeChecker(resolve(dir, 'tsconfig.json'), option);
+        checker.queueFile(file, source, tcb);
+
+        const errors = await checker.flushQueue();
+        expect(errors).toEqual([
+          expect.stringContaining(`${file} (template): error TS2339`),
+        ]);
+        expect(errors[0]).toContain("'missing'");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it('checks a nested component whose block NGP inserts mid-line', async () => {
+      const { dir } = checkerDirectory();
+      try {
+        const file = resolve(dir, 'shared-line.ts');
+        // `class Inner {} return Inner;` on one line: NGP inserts the block after the class's
+        // brace and the rest of the line follows the block's closing brace.
+        const source =
+          "export function make() {\n  class Inner { label = 'x'; } return Inner;\n}\nexport const late: number = 'not a number';\n";
+        writeFileSync(file, source);
+        const tcb =
+          "export function make() {\n  class Inner { label = 'x'; }\n\n/*tcb1*/\nfunction _tcb1(this: Inner) {\n  \"\" + (this).label;\n  (this).missing;\n} return Inner;\n}\nexport const late: number = 'not a number';\n";
+        checker = new LspTypeChecker(resolve(dir, 'tsconfig.json'), option);
+        checker.queueFile(file, source, tcb);
+
+        const errors = await checker.flushQueue();
+        // The template error is the block's; the source error keeps its own line (4) and
+        // column (14) of the source; nothing is declared twice.
+        expect(errors).toEqual([
+          expect.stringContaining(`${file} (template): error TS2339`),
+          expect.stringContaining(`${file}:4:14 - error TS2322`),
+        ]);
+        expect(errors[0]).toContain("'missing'");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it('checks the source unchanged when an inline TCB does not reproduce it', async () => {
+      const { dir } = checkerDirectory();
+      try {
+        const file = resolve(dir, 'drifted.ts');
+        const source =
+          "export function make() {\n  class Inner {}\n  return Inner;\n}\nexport const late: number = 'not a number';\n";
+        writeFileSync(file, source);
+        // A TCB whose source text no longer matches the module (a stale compile): never the
+        // module a second time, so no declaration is reported twice.
+        const tcb =
+          "export function make() {\n  class Inner { extra = 1; }\n\n/*tcb1*/\nfunction _tcb1(this: Inner) {\n}\n  return Inner;\n}\nexport const late: number = 'not a number';\n";
+        checker = new LspTypeChecker(resolve(dir, 'tsconfig.json'), option);
+        checker.queueFile(file, source, tcb);
+
+        const errors = await checker.flushQueue();
+        // A second copy of the module would redeclare `make` (TS2393) and `late` (TS2451).
+        expect(errors.filter((e) => /TS(2300|2393|2451)\b/.test(e))).toEqual(
+          [],
+        );
+        // Only the module's own error: the nested block's `this: Inner` cannot resolve after the
+        // module, so its template is left unchecked rather than reported as a false TS2304.
+        expect(errors).toEqual([
+          expect.stringContaining(`${file}:5:14 - error TS2322`),
+        ]);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    // A component with an external template: NGP hoists its `_pipeN` (and `_ctorN`) declarations
+    // to module level ahead of the block's marker, and the block refers to them. Relocation into
+    // the host must carry the declarations with the references it renames.
+    it.each([
+      ['after another file', false],
+      ['as the host document', true],
+    ])(
+      "relocates a block's hoisted pipe declaration %s",
+      async (_label, first) => {
+        const { dir, host } = checkerDirectory();
+        try {
+          writeFileSync(
+            resolve(dir, 'upper.pipe.ts'),
+            'export class UpperPipe {\n  transform(value: unknown): string {\n    return String(value);\n  }\n}\n',
+          );
+          const app = resolve(dir, 'app.ts');
+          const source = 'export class App {\n  label = 1;\n}\n';
+          writeFileSync(app, source);
+          const tcb = [
+            '/**',
+            ` * TCB for ${app}`,
+            ' * @generated',
+            ' */',
+            '',
+            "import * as i0 from './app';",
+            "import * as i1 from './upper.pipe';",
+            '',
+            'var _pipe1 = null! as i1.UpperPipe;',
+            '',
+            '/*tcb1*/',
+            'function _tcb1(this: i0.App) {',
+            '  "" + (_pipe1.transform((this).label));',
+            '  (this).missing;',
+            '}',
+            '',
+          ].join('\n');
+          checker = new LspTypeChecker(resolve(dir, 'tsconfig.json'), option);
+          const queueHost = () =>
+            checker!.queueFile(
+              host,
+              'export class Host {}\n',
+              'export class Host {}\n/*tcb1*/\nfunction _tcb1(this: Host) {}\n',
+            );
+          if (!first) queueHost();
+          checker.queueFile(app, source, tcb);
+          if (first) queueHost();
+
+          const errors = await checker.flushQueue();
+          // The template's own error only: no TS2304 for a renamed `_pipe1` left undeclared.
+          expect(errors).toEqual([
+            expect.stringContaining(`${app} (template): error TS2339`),
+          ]);
+          expect(errors[0]).toContain("'missing'");
+        } finally {
+          rmSync(dir, { recursive: true, force: true });
+        }
+      },
+    );
+
     it("reads the component's own private members, as ngtsc does", async () => {
       const dir = realpathSync(mkdtempSync(resolve(tmpdir(), 'lsp-checker-')));
       try {
