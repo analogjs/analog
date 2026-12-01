@@ -285,8 +285,8 @@ catalogs:
     md4x: '>=0.0.29'
     satori: ^0.10.14
 patchedDependencies:
-  "@tanstack/router-generator": .grafts/tanstack-router-generator-angular-target/variants/v1.patch
-  "@tanstack/router-plugin": .grafts/tanstack-router-plugin-angular-target/variants/v1.patch
+  '@tanstack/router-generator': .grafts/tanstack-router-generator-angular-target/variants/v1.patch
+  '@tanstack/router-plugin': .grafts/tanstack-router-plugin-angular-target/variants/v1.patch
 ignorePatchFailures: false
 
 # Build-script allowlists belong in the root package.json under pnpm.* config.

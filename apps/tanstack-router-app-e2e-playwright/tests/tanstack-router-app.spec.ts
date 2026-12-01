@@ -45,7 +45,9 @@ afterEach(async () => {
     (error) => !expectedErrors.some((expected) => error.includes(expected)),
   );
   await page?.close();
-  expect(unexpected).toEqual([]);
+  if (unexpected.length > 0) {
+    throw new Error(`Unexpected console errors:\n${unexpected.join('\n')}`);
+  }
 });
 
 async function hydrated(targetPage: Page): Promise<void> {
