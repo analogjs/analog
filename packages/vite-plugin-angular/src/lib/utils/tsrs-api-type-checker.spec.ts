@@ -82,6 +82,7 @@ export function fallsThrough(value: number) {
 }
 const a = 1, b = 2;
 const { a: x, b: y } = { a: 1, b: 2 };
+export const comma = (0, 1);
 `,
     );
 
@@ -129,6 +130,9 @@ const { a: x, b: y } = { a: 1, b: 2 };
       'error TS6198: All destructured elements are unused.',
     );
     expect(lsp).toContain('error TS6199: All variables are unused.');
+    expect(lsp).toContain(
+      'error TS2695: Left side of comma operator is unused and has no side effects.',
+    );
     expect(api).toBe(lsp);
   }, 20_000);
 
@@ -177,5 +181,61 @@ const { a: x, b: y } = { a: 1, b: 2 };
       diskChanged: [error],
     });
     expect(await diagnostics('api')).toEqual(lsp);
+  });
+  it('checks an imported module that exists only in the overlay', async () => {
+    const main = resolve(root, 'app.ts');
+    const dependency = resolve(root, 'virtual.ts');
+    const source = "import { value } from './virtual';\nexport { value };";
+    writeFileSync(main, source);
+
+    for (const option of ['tsrs', 'tsrs-api'] as const) {
+      const files = new Map([[dependency, 'export const value = 1;']]);
+      const host: TypeCheckerHost = {
+        inMemoryFiles: () => files,
+        mapLocation: (location) => location,
+      };
+      const checker =
+        option === 'tsrs'
+          ? new LspTypeChecker(tsconfig, option, host)
+          : new TsrsApiTypeChecker(tsconfig, host);
+      try {
+        checker.queueFile(main, source);
+        expect(await checker.flushQueue(true)).toEqual([]);
+
+        files.delete(dependency);
+        checker.queueFile(main, source);
+        expect(await checker.flushQueue(true)).toEqual([
+          `${main}:1:23 - error TS2307: Cannot find module './virtual' or its corresponding type declarations.`,
+        ]);
+      } finally {
+        checker.close();
+      }
+    }
+  });
+
+  it('keeps diagnostics paired with the source in overlapping watch checks', async () => {
+    const file = resolve(root, 'app.ts');
+    const original = 'export const value = 1;';
+    const changed = "\nexport const value: number = 'wrong';";
+    writeFileSync(file, original);
+    const checker = new TsrsApiTypeChecker(tsconfig);
+    try {
+      checker.queueFile(file, original);
+      const first = checker.flushQueue(true);
+
+      writeFileSync(file, changed);
+      checker.notifyFileChanged(file, 2);
+      checker.queueFile(file, changed);
+      const second = checker.flushQueue(true);
+
+      expect(await Promise.all([first, second])).toEqual([
+        [],
+        [
+          `${file}:2:14 - error TS2322: Type 'string' is not assignable to type 'number'.`,
+        ],
+      ]);
+    } finally {
+      checker.close();
+    }
   });
 });

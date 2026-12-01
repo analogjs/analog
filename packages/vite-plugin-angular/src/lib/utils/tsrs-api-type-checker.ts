@@ -80,7 +80,8 @@ export class TsrsApiTypeChecker extends TypeChecker {
   private readonly overlay = new Map<string, string>();
   private readonly changed = new Map<string, string>();
   private notifications: FileNotifications = {};
-  private rebuild = false;
+  private readonly removed = new Set<string>();
+  private pendingFlush = Promise.resolve();
 
   constructor(tsconfig: string, host?: TypeCheckerHost) {
     super(host);
@@ -97,20 +98,36 @@ export class TsrsApiTypeChecker extends TypeChecker {
   updateDocument(filePath: string, text: string): void {
     const path = resolve(filePath);
     if (this.overlay.get(path) === text) return;
+    this.removed.delete(path);
     this.overlay.set(path, text);
     this.changed.set(path, text);
   }
 
   protected closeDocument(filePath: string): void {
     const path = resolve(filePath);
-    if (this.overlay.delete(path)) this.rebuild = true;
+    if (this.overlay.delete(path)) this.removed.add(path);
     this.changed.delete(path);
   }
 
   notifyFileChanged(filePath: string, type: FileChangeType): void {
-    this.closeDocument(filePath);
-    const change = type === 1 ? 'created' : type === 2 ? 'changed' : 'deleted';
-    (this.notifications[change] ??= []).push(resolve(filePath));
+    this.pendingFlush = this.pendingFlush.then(() => {
+      this.closeDocument(filePath);
+      const change =
+        type === 1 ? 'created' : type === 2 ? 'changed' : 'deleted';
+      (this.notifications[change] ??= []).push(resolve(filePath));
+    });
+  }
+
+  // Keep the document overlays stable while their diagnostics are mapped.
+  protected override runFlush(
+    flush: () => Promise<string[]>,
+  ): Promise<string[]> {
+    const result = this.pendingFlush.then(flush);
+    this.pendingFlush = result.then(
+      () => {},
+      () => {},
+    );
+    return result;
   }
 
   private replaceSnapshot(next: Snapshot): Snapshot {
@@ -126,7 +143,7 @@ export class TsrsApiTypeChecker extends TypeChecker {
   }: Awaited<typeof this.client>): Snapshot {
     if (
       this.snapshot &&
-      !this.rebuild &&
+      this.removed.size === 0 &&
       this.changed.size === 0 &&
       Object.keys(this.notifications).length === 0
     ) {
@@ -134,9 +151,9 @@ export class TsrsApiTypeChecker extends TypeChecker {
     }
 
     // An update's layer retains files from the previous snapshot. Rebuild
-    // when closing a document so the next read sees the host filesystem.
+    // when a closed document has no replacement overlay.
     const next =
-      !this.snapshot || this.rebuild
+      !this.snapshot || this.removed.size > 0
         ? api.createSnapshot({
             openProjects: [this.tsconfig],
             openFiles: [...this.overlay.keys()],
@@ -155,7 +172,7 @@ export class TsrsApiTypeChecker extends TypeChecker {
 
     this.changed.clear();
     this.notifications = {};
-    this.rebuild = false;
+    this.removed.clear();
     return this.replaceSnapshot(next);
   }
 
@@ -184,6 +201,9 @@ export class TsrsApiTypeChecker extends TypeChecker {
   }
 
   close(): void {
-    void this.client.then(({ api }) => api.close()).catch(() => {});
+    void this.pendingFlush
+      .then(() => this.client)
+      .then(({ api }) => api.close())
+      .catch(() => {});
   }
 }

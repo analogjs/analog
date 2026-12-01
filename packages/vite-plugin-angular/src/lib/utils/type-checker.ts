@@ -362,14 +362,16 @@ export interface TypeCheckerHost {
   mapLocation(location: SourceLocation): SourceLocation;
 }
 
+interface QueuedFile {
+  sourceCode: string;
+  tcbCode?: string | null;
+}
+
 export abstract class TypeChecker {
   abstract readonly ready: Promise<void>;
   protected readonly documentUpdateDelay: number = 0;
 
-  private queued = new Map<
-    string,
-    { sourceCode: string; tcbCode?: string | null }
-  >();
+  private queued = new Map<string, QueuedFile>();
   /** The text last sent for each open in-memory file. */
   private inMemoryText = new Map<string, string>();
 
@@ -444,6 +446,17 @@ export abstract class TypeChecker {
     if (this.queued.size === 0) return [];
     const entries = Array.from(this.queued.entries());
     this.queued.clear();
+    return this.runFlush(() => this.flushEntries(entries, watchMode));
+  }
+
+  protected runFlush(flush: () => Promise<string[]>): Promise<string[]> {
+    return flush();
+  }
+
+  private async flushEntries(
+    entries: [string, QueuedFile][],
+    watchMode: boolean,
+  ): Promise<string[]> {
     await this.ready;
 
     const toKey = (filePath: string) => filePath.replace(/\\/g, '/');
