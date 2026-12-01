@@ -45,8 +45,8 @@ reviews:
     - 'nx.json'
     - 'pnpm-workspace.yaml'
     - 'tsconfig.base.json'
-    - 'release.config.cjs'
-    - 'commitlint.config.cjs'
+    - 'release.config.ts'
+    - 'commitlint.config.ts'
     - 'eslint.config.mjs'
     - 'server.mjs'
     - '.node-version'
@@ -149,10 +149,10 @@ reviews:
     - path: 'tsconfig.base.json'
       instructions: >-
         Review as repo scope. Focus on path alias correctness and downstream workspace impact.
-    - path: 'release.config.cjs'
+    - path: 'release.config.ts'
       instructions: >-
         Review as repo scope. Prioritize release automation correctness, channel behavior, and semantic-release impact.
-    - path: 'commitlint.config.cjs'
+    - path: 'commitlint.config.ts'
       instructions: >-
         Review as repo scope. Keep supported scopes aligned with the repository's published packages and PR expectations.
     - path: 'tests/**'

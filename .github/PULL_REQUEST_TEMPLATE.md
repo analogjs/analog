@@ -2,7 +2,7 @@
 
 <!-- Please describe the current behavior that you are modifying, or link to a relevant issue. -->
 
-Closes #
+Closes analogjs/analog#
 
 ## Affected scope
 
