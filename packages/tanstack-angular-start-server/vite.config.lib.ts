@@ -32,7 +32,7 @@ export default defineConfig({
         /^@angular\/.*/,
         /^@analogjs\/.*/,
         /^@tanstack\/.*/,
-        /^tanstack-angular-router.*/,
+        /^#tanstack-.*/,
         /^rxjs/,
         /^node:/,
         'tslib',

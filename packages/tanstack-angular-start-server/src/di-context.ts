@@ -24,6 +24,7 @@ const RUN_IN_INJECTION_CONTEXT_SYMBOL = Symbol.for(
 const serverInjectorStorage = new AsyncLocalStorage<EnvironmentInjector>();
 
 let configuredProviders: Array<Provider | EnvironmentProviders> = [];
+let startEntryProviders: Array<Provider | EnvironmentProviders> = [];
 let rootServerAppPromise: Promise<ApplicationRef> | null = null;
 
 export function configureAngularServerProviders(
@@ -33,10 +34,17 @@ export function configureAngularServerProviders(
   rootServerAppPromise = null;
 }
 
+export function setStartEntryServerProviders(
+  providers: Array<Provider | EnvironmentProviders>,
+): void {
+  startEntryProviders = [...providers];
+  rootServerAppPromise = null;
+}
+
 export function getConfiguredAngularServerProviders(): Array<
   Provider | EnvironmentProviders
 > {
-  return configuredProviders;
+  return [...startEntryProviders, ...configuredProviders];
 }
 
 async function getRootServerInjector(): Promise<EnvironmentInjector> {
@@ -44,7 +52,10 @@ async function getRootServerInjector(): Promise<EnvironmentInjector> {
     const platformRef = getPlatform() ?? platformServer();
     rootServerAppPromise = createApplication(
       {
-        providers: [provideServerRendering(), ...configuredProviders],
+        providers: [
+          provideServerRendering(),
+          ...getConfiguredAngularServerProviders(),
+        ],
       },
       { platformRef },
     );

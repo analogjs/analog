@@ -1,5 +1,8 @@
-import { Injectable } from '@angular/core';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { Injectable, inject } from '@angular/core';
 import { notFound } from '@analogjs/tanstack-angular-router';
+import { firstValueFrom } from 'rxjs';
+import { POSTS_API_BASE_URL } from '../tokens/api-base-url.token';
 
 export type PostType = {
   id: number;
@@ -9,28 +12,28 @@ export type PostType = {
 
 @Injectable({ providedIn: 'root' })
 export class PostsApiService {
-  async listPosts(limit = 10): Promise<Array<PostType>> {
-    const res = await fetch('https://jsonplaceholder.typicode.com/posts');
-    if (!res.ok) {
-      throw new Error('Failed to fetch posts');
-    }
+  private readonly http = inject(HttpClient);
+  private readonly apiBaseUrl = inject(POSTS_API_BASE_URL);
 
-    const posts = (await res.json()) as Array<PostType>;
+  async listPosts(limit = 10): Promise<Array<PostType>> {
+    const posts = await firstValueFrom(
+      this.http.get<Array<PostType>>(`${this.apiBaseUrl}/posts`),
+    );
     return posts.slice(0, limit);
   }
 
   async getPost(postId: string): Promise<PostType> {
-    const res = await fetch(
-      `https://jsonplaceholder.typicode.com/posts/${encodeURIComponent(postId)}`,
-    );
-    if (!res.ok) {
-      if (res.status === 404) {
+    try {
+      return await firstValueFrom(
+        this.http.get<PostType>(
+          `${this.apiBaseUrl}/posts/${encodeURIComponent(postId)}`,
+        ),
+      );
+    } catch (error) {
+      if (error instanceof HttpErrorResponse && error.status === 404) {
         throw notFound();
       }
-
       throw new Error('Failed to fetch post');
     }
-
-    return (await res.json()) as PostType;
   }
 }

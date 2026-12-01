@@ -6,6 +6,7 @@ import {
 import { provideRouter } from '@analogjs/tanstack-angular-router';
 import {
   StartClient,
+  getClientStartProviders,
   hydrateStart,
 } from '@analogjs/tanstack-angular-start/client';
 
@@ -14,6 +15,7 @@ void hydrateStart().then((router) =>
     providers: [
       provideClientHydration(withEventReplay()),
       provideRouter(router),
+      ...getClientStartProviders(),
     ],
   }),
 );

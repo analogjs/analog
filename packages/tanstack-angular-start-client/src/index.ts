@@ -1,2 +1,2 @@
 export { StartClient } from './start-client';
-export { hydrateStart } from './hydrate-start';
+export { getClientStartProviders, hydrateStart } from './hydrate-start';
