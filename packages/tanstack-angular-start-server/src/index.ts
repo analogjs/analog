@@ -1,3 +1,4 @@
+import '@angular/compiler';
 export * from '@tanstack/start-server-core';
 export { StartServer } from './start-server';
 export { defaultRenderHandler } from './default-render-handler';

@@ -1,4 +1,10 @@
 import { Injectable, InjectionToken, inject } from '@angular/core';
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+} from '@analogjs/tanstack-angular-router';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   START_REQUEST,
@@ -63,6 +69,51 @@ describe('tanstack-angular-start-server DI bridge', () => {
     expect(result).toEqual({
       baseUrl: 'https://api.example.com',
       overridden: 'from-server-config',
+    });
+  });
+
+  it('allows direct inject() in route beforeLoad and loader during SSR router.load()', async () => {
+    setStartEntryServerProviders([
+      { provide: API_BASE_URL, useValue: 'https://ssr.example.com' },
+    ]);
+
+    const rootRoute = createRootRoute({});
+    const itemRoute = createRoute({
+      getParentRoute: () => rootRoute,
+      path: '/items/$id',
+      beforeLoad: () => {
+        const req = inject(START_REQUEST);
+        return { requestPath: new URL(req.url).pathname };
+      },
+      loader: ({ params, context }) => {
+        const svc = inject(ServerGreetingService);
+        const baseUrl = inject(API_BASE_URL);
+        return {
+          greeting: svc.greet(params.id),
+          baseUrl,
+          requestPath: context.requestPath,
+        };
+      },
+    });
+
+    const router = createRouter({
+      routeTree: rootRoute.addChildren([itemRoute]),
+      history: createMemoryHistory({ initialEntries: ['/items/99'] }),
+      isServer: true,
+    });
+
+    await runWithAngularServerContext(
+      new Request('http://localhost/items/99'),
+      () => router.load(),
+    );
+
+    const itemMatch = router.state.matches.find(
+      (m) => m.routeId === '/items/$id',
+    );
+    expect(itemMatch?.loaderData).toEqual({
+      greeting: 'Hello from Angular DI, 99!',
+      baseUrl: 'https://ssr.example.com',
+      requestPath: '/items/99',
     });
   });
 });

@@ -14,6 +14,15 @@ class PostNotFoundComponent {}
 
 export const Route = createFileRoute('/posts/$postId')({
   loader: ({ params: { postId } }) => fetchPost({ data: postId }),
+  head: ({ loaderData }) => ({
+    meta: [
+      {
+        title: loaderData
+          ? `${loaderData.title} | Posts`
+          : 'Post | TanStack Start for Angular',
+      },
+    ],
+  }),
   errorComponent: () => PostErrorComponent,
   notFoundComponent: () => PostNotFoundComponent,
   component: () => PostComponent,

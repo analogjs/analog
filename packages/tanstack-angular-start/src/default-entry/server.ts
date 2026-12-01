@@ -1,3 +1,4 @@
+import '@angular/compiler';
 import {
   createServerEntry as createCoreServerEntry,
   createStartHandler,

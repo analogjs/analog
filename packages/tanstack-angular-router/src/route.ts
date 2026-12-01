@@ -270,17 +270,7 @@ export function createRoute<
   TChildren,
   unknown
 > {
-  if (options.loader && typeof options.loader === 'function') {
-    options.loader = runFnInInjectionContext(options.loader);
-  }
-
-  if (options.shouldReload && typeof options.shouldReload === 'function') {
-    options.shouldReload = runFnInInjectionContext(options.shouldReload);
-  }
-
-  if (options.beforeLoad) {
-    options.beforeLoad = runFnInInjectionContext(options.beforeLoad);
-  }
+  wrapRouteLifecycleFns(options);
 
   return new Route<
     TParentRoute,
@@ -455,6 +445,10 @@ export function createRootRoute<
   TServerMiddlewares,
   THandlers
 > {
+  if (options) {
+    wrapRouteLifecycleFns(options);
+  }
+
   return new RootRoute<
     TRegister,
     TSearchValidator,
@@ -527,6 +521,36 @@ export class NotFoundRoute<
   }
 }
 
+const RUN_IN_SERVER_INJECTION_CONTEXT_SYMBOL = Symbol.for(
+  '@analogjs/tanstack-angular-start/runInInjectionContext',
+);
+
+type ServerInjectionContextRunner = <T>(fn: () => T) => T;
+
+function wrapRouteLifecycleFns(options: {
+  loader?: unknown;
+  shouldReload?: unknown;
+  beforeLoad?: unknown;
+}) {
+  if (options.loader && typeof options.loader === 'function') {
+    options.loader = runFnInInjectionContext(
+      options.loader as (...args: Array<any>) => any,
+    );
+  }
+
+  if (options.shouldReload && typeof options.shouldReload === 'function') {
+    options.shouldReload = runFnInInjectionContext(
+      options.shouldReload as (...args: Array<any>) => any,
+    );
+  }
+
+  if (options.beforeLoad && typeof options.beforeLoad === 'function') {
+    options.beforeLoad = runFnInInjectionContext(
+      options.beforeLoad as (...args: Array<any>) => any,
+    );
+  }
+}
+
 function runFnInInjectionContext<TFn extends (...args: Array<any>) => any>(
   fn: TFn,
 ) {
@@ -534,12 +558,23 @@ function runFnInInjectionContext<TFn extends (...args: Array<any>) => any>(
   return (...args: Parameters<TFn>) => {
     const firstArg = args[0];
     const getRouteInjector = firstArg?.context?.getRouteInjector;
-    if (typeof getRouteInjector !== 'function') {
-      return originalFn(...args);
+    if (typeof getRouteInjector === 'function') {
+      const routeInjector = getRouteInjector(
+        firstArg.route?.id || firstArg.location?.href,
+      );
+      return runInInjectionContext(
+        routeInjector,
+        originalFn.bind(null, ...args),
+      );
     }
-    const routeInjector = getRouteInjector(
-      firstArg.route?.id || firstArg.location?.href,
-    );
-    return runInInjectionContext(routeInjector, originalFn.bind(null, ...args));
+
+    const runInServerContext = (
+      globalThis as Record<symbol, ServerInjectionContextRunner | undefined>
+    )[RUN_IN_SERVER_INJECTION_CONTEXT_SYMBOL];
+    if (typeof runInServerContext === 'function') {
+      return runInServerContext(() => originalFn(...args));
+    }
+
+    return originalFn(...args);
   };
 }

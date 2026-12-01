@@ -77,11 +77,25 @@ function renderManagedTag(tag: RouterManagedTag): string {
   return `<${tag.tag}${attrs}>${children}</${tag.tag}>`;
 }
 
+function getMetaKey(entry: Record<string, unknown>): string | null {
+  if (typeof entry['name'] === 'string') return `name:${entry['name']}`;
+  if (typeof entry['property'] === 'string')
+    return `property:${entry['property']}`;
+  if (typeof entry['httpEquiv'] === 'string')
+    return `http-equiv:${entry['httpEquiv']}`;
+  if (typeof entry['http-equiv'] === 'string')
+    return `http-equiv:${entry['http-equiv']}`;
+  return null;
+}
+
 function collectHeadTags(router: AnyRouter): Array<string> {
   const tags: Array<string> = [];
   const matches = router.stores.matches.get();
   const manifest = router.ssr?.manifest;
   const seenLinks = new Set<string>();
+  let latestTitle: string | undefined;
+  const keyedMetas = new Map<string, Record<string, unknown>>();
+  const unkeyedMetas: Array<Record<string, unknown>> = [];
 
   if (manifest?.inlineStyle) {
     tags.push(
@@ -124,9 +138,14 @@ function collectHeadTags(router: AnyRouter): Array<string> {
       for (const entry of metaList) {
         if (!entry) continue;
         if ('title' in entry && typeof entry['title'] === 'string') {
-          tags.push(`<title>${escapeHtml(entry['title'])}</title>`);
+          latestTitle = entry['title'];
+          continue;
+        }
+        const key = getMetaKey(entry);
+        if (key) {
+          keyedMetas.set(key, entry);
         } else {
-          tags.push(`<meta${renderTagAttributes(entry)} />`);
+          unkeyedMetas.push(entry);
         }
       }
     }
@@ -136,7 +155,10 @@ function collectHeadTags(router: AnyRouter): Array<string> {
     if (Array.isArray(linkList)) {
       for (const entry of linkList) {
         if (!entry) continue;
-        const rendered = `<link${renderTagAttributes(entry)} />`;
+        const rendered = `<link${renderTagAttributes({
+          ...entry,
+          'data-tsr-head': '',
+        })} />`;
         if (!seenLinks.has(rendered)) {
           seenLinks.add(rendered);
           tags.push(rendered);
@@ -156,6 +178,15 @@ function collectHeadTags(router: AnyRouter): Array<string> {
         );
       }
     }
+  }
+
+  if (latestTitle !== undefined) {
+    tags.push(`<title>${escapeHtml(latestTitle)}</title>`);
+  }
+  for (const entry of [...keyedMetas.values(), ...unkeyedMetas]) {
+    tags.push(
+      `<meta${renderTagAttributes({ ...entry, 'data-tsr-head': '' })} />`,
+    );
   }
 
   return tags;

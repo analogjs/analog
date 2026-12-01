@@ -7,6 +7,12 @@ import {
 import { fetchPosts } from '../app/utils/posts';
 
 export const Route = createFileRoute('/posts')({
+  head: () => ({
+    meta: [
+      { title: 'Posts | TanStack Start for Angular' },
+      { name: 'description', content: 'Browse posts loaded via Angular DI.' },
+    ],
+  }),
   loader: () => fetchPosts(),
   component: () => PostsComponent,
 });

@@ -95,17 +95,18 @@ export async function runWithAngularServerContext<T>(
   }
 }
 
-export async function runInStartInjectionContext<T>(
+export function runInStartInjectionContext<T>(
   fn: () => T | Promise<T>,
-): Promise<T> {
+): T | Promise<T> {
   const existing = serverInjectorStorage.getStore();
   if (existing) {
-    return await runInInjectionContext(existing, fn);
+    return runInInjectionContext(existing, fn);
   }
 
-  const rootInjector = await getRootServerInjector();
-  return await serverInjectorStorage.run(rootInjector, () =>
-    runInInjectionContext(rootInjector, fn),
+  return getRootServerInjector().then((rootInjector) =>
+    serverInjectorStorage.run(rootInjector, () =>
+      runInInjectionContext(rootInjector, fn),
+    ),
   );
 }
 
