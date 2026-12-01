@@ -1,3 +1,9 @@
+## [3.0.2-beta.3](https://github.com/analogjs/analog/compare/v3.0.2-beta.2...v3.0.2-beta.3) (2026-12-01)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** serve styles requested without a component id ([#2889](https://github.com/analogjs/analog/issues/2889)) ([14e67ce](https://github.com/analogjs/analog/commit/14e67ced48a3269fc41b4605ba0c8a0003f25242))
+
 ## [3.0.2-beta.2](https://github.com/analogjs/analog/compare/v3.0.2-beta.1...v3.0.2-beta.2) (2026-12-01)
 
 ### Bug Fixes
