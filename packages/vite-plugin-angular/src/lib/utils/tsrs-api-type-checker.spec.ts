@@ -33,6 +33,8 @@ describe('tsrs Node API diagnostic parity', () => {
           strict: true,
           skipLibCheck: true,
           noUnusedLocals: true,
+          noImplicitReturns: true,
+          noFallthroughCasesInSwitch: true,
           types: [],
         },
         angularCompilerOptions: { strictTemplates: true },
@@ -69,6 +71,17 @@ export class App {
       handler,
       `const unused = 1;
 export const handler: (value: string) => void = (value: number) => {};
+export function partialReturn(value: boolean) {
+  if (value) return 1;
+}
+export function fallsThrough(value: number) {
+  switch (value) {
+    case 0: value++;
+    case 1: break;
+  }
+}
+const a = 1, b = 2;
+const { a: x, b: y } = { a: 1, b: 2 };
 `,
     );
 
@@ -111,7 +124,11 @@ export const handler: (value: string) => void = (value: number) => {};
         "  Types of parameters 'value' and 'value' are incompatible.\n" +
         "    Type 'string' is not assignable to type 'number'.",
     );
-    expect(lsp).not.toContain('TS6133');
+    expect(lsp).not.toMatch(/TS(?:6133|7029|7030)/);
+    expect(lsp).toContain(
+      'error TS6198: All destructured elements are unused.',
+    );
+    expect(lsp).toContain('error TS6199: All variables are unused.');
     expect(api).toBe(lsp);
   }, 20_000);
 

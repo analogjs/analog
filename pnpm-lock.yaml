@@ -1711,13 +1711,13 @@ importers:
       tinyglobby:
         specifier: 'catalog:'
         version: 0.2.16
-      tsrs:
-        specifier: ^0.20.0-ts7.1.0-beta
-        version: 0.20.0-ts7.1.0-beta
     devDependencies:
       '@angular/build':
         specifier: 'catalog:'
         version: 22.3.0(aa656e235edfb7c6df813ac0daad5ae3)
+      tsrs:
+        specifier: 0.20.0-ts7.1.0-beta
+        version: 0.20.0-ts7.1.0-beta
 
   packages/vite-plugin-angular-tools: {}
 

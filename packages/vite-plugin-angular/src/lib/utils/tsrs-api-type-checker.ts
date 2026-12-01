@@ -50,13 +50,18 @@ function flattenMessage(diagnostic: Diagnostic, depth = 0): string {
 
 // Translate TypeScript's warning, error, suggestion and message categories.
 const LSP_SEVERITIES = [2, 1, 4, 3];
+// Match tsrs LSP style-check severity. Some unnecessary-code diagnostics,
+// including unused declaration groups, remain errors.
+const LSP_STYLE_CHECK_CODES = new Set([
+  6133, 6138, 6192, 6196, 7027, 7028, 7029, 7030,
+]);
 
 function toCheckerDiagnostic(diagnostic: Diagnostic): TypeCheckerDiagnostic {
   return {
     code: diagnostic.code,
     message: flattenMessage(diagnostic),
     severity:
-      diagnostic.category === 1 && diagnostic.reportsUnnecessary
+      diagnostic.category === 1 && LSP_STYLE_CHECK_CODES.has(diagnostic.code)
         ? 2
         : (LSP_SEVERITIES[diagnostic.category] ?? 3),
     range: { start: diagnostic.startPosition ?? { line: 0, character: 0 } },

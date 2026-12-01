@@ -25,7 +25,7 @@
   },
   "peerDependencies": {
     "@angular/build": "catalog:peerAngularBuilders",
-    "tsrs": "^0.20.0-ts7.1.0-beta"
+    "tsrs": "*"
   },
   "peerDependenciesMeta": {
     "@angular/build": {
@@ -61,7 +61,8 @@
     "tinyglobby": "catalog:"
   },
   "devDependencies": {
-    "@angular/build": "catalog:"
+    "@angular/build": "catalog:",
+    "tsrs": "0.20.0-ts7.1.0-beta"
   },
   "builders": "./dist/src/lib/tools/builders.json",
   "ng-update": {
