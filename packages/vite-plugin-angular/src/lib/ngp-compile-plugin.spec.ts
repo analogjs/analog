@@ -420,7 +420,7 @@ describe.each([
     rmSync(root, { recursive: true, force: true });
   });
 
-  it('scopes a selector written across lines as @angular/build does', async () => {
+  it('scopes a selector written across lines as a one-line selector', async () => {
     mkdirSync(tmp, { recursive: true });
     root = normalizePath(mkdtempSync(resolve(tmp, 'ngp-styles-')));
     writeFileSync(
@@ -464,7 +464,7 @@ export class App {}
 
     // Each compound carries its scoping attribute and the child combinators survive.
     expect(code).toMatch(
-      /\[_nghost-%COMP%\]:is\(\[data-x\], ?\[data-y\]\) *> *\.a\[_ngcontent-%COMP%\] *> *\.b\[_ngcontent-%COMP%\]/,
+      /\[_nghost-%COMP%\]:is\( *\[data-x\], *\[data-y\] *\) *> *\.a\[_ngcontent-%COMP%\] *> *\.b\[_ngcontent-%COMP%\]/,
     );
     // Never an attribute standing alone after a line break, which reads as a descendant.
     expect(code).not.toMatch(/\\n\[_ngcontent-%COMP%\]/);

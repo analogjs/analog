@@ -53,6 +53,7 @@
     "obug": "catalog:",
     "oxc-parser": "catalog:",
     "oxc-resolver": "catalog:",
+    "postcss": "catalog:",
     "rolldown": "catalog:",
     "tinyglobby": "catalog:"
   },

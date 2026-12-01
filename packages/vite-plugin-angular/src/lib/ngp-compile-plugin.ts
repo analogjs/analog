@@ -1,4 +1,5 @@
 import * as compilerCli from '@angular/compiler-cli';
+import { normalizeSelectorWhitespace } from './utils/normalize-selector-whitespace.js';
 import { existsSync, promises as fsPromises, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
@@ -36,10 +37,7 @@ import {
   type TsConfigResolutionContext,
 } from './utils/plugin-config.js';
 import { releaseCssPreprocessorWorkers } from './utils/css-preprocessor-workers.js';
-import {
-  angularFullVersion,
-  printComponentStylesheet,
-} from './utils/devkit.js';
+import { angularFullVersion } from './utils/devkit.js';
 import { findHmrComponentUpdates } from './utils/hmr-component-updates.js';
 import {
   LspTypeChecker,
@@ -647,7 +645,7 @@ export function ngpCompilePlugin(
               activeConfig,
             );
             result.deps?.forEach(watch);
-            return printComponentStylesheet(result.code, path);
+            return normalizeSelectorWhitespace(result.code);
           };
           return {
             ...metadata,
