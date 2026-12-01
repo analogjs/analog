@@ -24,7 +24,7 @@ This skill **prepares and opens the PR only**. It does not create branches and d
   `npx prettier --write <changed files>` then `npx prettier --check <changed files>`.
   (Prefer the repo's own prettier if installed; fall back to `npx` when deps aren't installed.)
 - Stage the intended files explicitly (`git add <paths>`) — don't blindly `git add -A`.
-- Write a **conventional commit** message: `<type>(<scope>): <summary>`, with a body explaining the _why_, and `Closes #<issue>` if one applies.
+- Write a **conventional commit** message: `<type>(<scope>): <summary>`, with a body explaining the _why_, and `Closes analogjs/analog#<issue>` if one applies.
 - Do not add co-author trailers or generated-by attribution to commits or PR descriptions.
 
 - If commits already exist and there's nothing new to add, skip committing.
