@@ -33,6 +33,7 @@ class Page {}
         [target]="target()"
         [replaceUrl]="true"
         [state]="{ source: 'link' }"
+        [info]="{ source: 'link' }"
       >
         User
       </a>
@@ -123,6 +124,7 @@ describe('LinkTo', () => {
         expect.objectContaining({
           replaceUrl: true,
           state: { source: 'link' },
+          info: { source: 'link' },
         }),
       );
     },
