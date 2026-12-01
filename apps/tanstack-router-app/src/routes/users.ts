@@ -1,11 +1,12 @@
 import { ChangeDetectionStrategy, Component, computed } from '@angular/core';
-import { Link, Outlet, createRoute } from '@analogjs/tanstack-angular-router';
-import { fetchUsers } from '../utils/users';
-import { rootRoute } from './root.route';
+import {
+  Link,
+  Outlet,
+  createFileRoute,
+} from '@analogjs/tanstack-angular-router';
+import { fetchUsers } from '../app/utils/users';
 
-export const usersRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/users',
+export const Route = createFileRoute('/users')({
   loader: () => fetchUsers(),
   component: () => UsersComponent,
 });
@@ -34,8 +35,8 @@ export const usersRoute = createRoute({
     </div>
   `,
 })
-export class UsersComponent {
-  private readonly users = usersRoute.loaderData();
+class UsersComponent {
+  private readonly users = Route.loaderData();
   protected readonly usersWithMissing = computed(() => [
     ...(this.users() ?? []).map((user) => ({
       ...user,

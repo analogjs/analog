@@ -1,6 +1,5 @@
 import { ChangeDetectionStrategy, Component } from '@angular/core';
-import { createRoute } from '@analogjs/tanstack-angular-router';
-import { rootRoute } from './root.route';
+import { createFileRoute } from '@analogjs/tanstack-angular-router';
 
 @Component({
   selector: 'app-home',
@@ -11,10 +10,8 @@ import { rootRoute } from './root.route';
     </div>
   `,
 })
-export class HomeComponent {}
+class HomeComponent {}
 
-export const indexRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/',
+export const Route = createFileRoute('/')({
   component: () => HomeComponent,
 });

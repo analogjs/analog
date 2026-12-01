@@ -1,9 +1,8 @@
 import { ChangeDetectionStrategy, Component } from '@angular/core';
-import { createRoute } from '@analogjs/tanstack-angular-router';
-import { NotFoundComponent } from '../components/not-found.component';
-import { UserErrorComponent } from '../components/user-error.component';
-import { fetchUser } from '../utils/users';
-import { usersRoute } from './users.route';
+import { createFileRoute } from '@analogjs/tanstack-angular-router';
+import { NotFoundComponent } from '../app/components/not-found.component';
+import { UserErrorComponent } from '../app/components/user-error.component';
+import { fetchUser } from '../app/utils/users';
 
 @Component({
   selector: 'app-user-not-found',
@@ -11,11 +10,9 @@ import { usersRoute } from './users.route';
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `<app-not-found message="User not found" />`,
 })
-export class UserNotFoundComponent {}
+class UserNotFoundComponent {}
 
-export const userRoute = createRoute({
-  getParentRoute: () => usersRoute,
-  path: '$userId',
+export const Route = createFileRoute('/users/$userId')({
   loader: ({ params: { userId } }) => fetchUser({ data: userId }),
   errorComponent: () => UserErrorComponent,
   notFoundComponent: () => UserNotFoundComponent,
@@ -42,6 +39,6 @@ export const userRoute = createRoute({
     }
   `,
 })
-export class UserComponent {
-  protected readonly user = userRoute.loaderData();
+class UserComponent {
+  protected readonly user = Route.loaderData();
 }

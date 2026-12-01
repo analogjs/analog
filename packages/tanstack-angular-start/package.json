@@ -28,10 +28,12 @@
     "@tanstack/start-server-core": "catalog:"
   },
   "devDependencies": {
+    "@analogjs/tanstack-angular-router": "workspace:*",
     "@analogjs/vite-plugin-angular": "workspace:*",
     "@analogjs/vitest-angular": "workspace:*",
+    "@tanstack/router-generator": "catalog:",
+    "@tanstack/router-plugin": "catalog:",
     "@tanstack/start-storage-context": "catalog:",
-    "@analogjs/tanstack-angular-router": "workspace:*",
     "typescript": "catalog:"
   },
   "exports": {

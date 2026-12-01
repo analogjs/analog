@@ -68,7 +68,6 @@ export type {
   Expand,
   FileBaseRouteOptions,
   FileRouteTypes,
-  FileRoutesByPath,
   FullSearchSchema,
   FullSearchSchemaInput,
   FullSearchSchemaOption,
@@ -231,6 +230,9 @@ export {
   createLazyFileRoute,
   createLazyRoute,
 } from './file-route';
+export type { FileRoutesByPath } from './file-route';
+export { lazyRouteComponent } from './lazy-route-component';
+export type { AsyncRouteComponent } from './lazy-route-component';
 export {
   ERROR_COMPONENT_CONTEXT,
   NOT_FOUND_COMPONENT_CONTEXT,

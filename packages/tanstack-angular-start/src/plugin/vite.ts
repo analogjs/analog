@@ -57,30 +57,16 @@ const startPackageAliases: Array<Alias> = [
   },
 ];
 
-const FILE_ROUTER_PLUGIN_PREFIXES = [
-  'tanstack-start:route-tree-client-plugin',
-  'tanstack:router-generator',
-  'tanstack:router-',
-  'tanstack-router-generator',
-  'tanstack-router-code-splitter',
-  'tanstack-router:',
-];
-
-function isUnsupportedFileRouterPlugin(plugin: Plugin): boolean {
-  return FILE_ROUTER_PLUGIN_PREFIXES.some(
-    (prefix) => plugin.name === prefix || plugin.name.startsWith(prefix),
-  );
-}
-
 function adaptPluginForAngular(plugin: Plugin): Plugin {
   // `@analogjs/vite-plugin-angular` compiles `.ts` files from disk in either
   // `pre` (fast-compile / compilation-api) or normal (`ngtsc`) phase. Running
-  // Start's server-fn compiler and import-protection in `post` ensures they
-  // transform Angular's compiled JS output instead of having their transforms
-  // overwritten by Angular's compiler.
+  // Start's server-fn compiler, route code-splitter, and import-protection in
+  // `post` ensures they transform Angular's compiled JS output instead of
+  // having their transforms overwritten by Angular's compiler.
   if (
     plugin.enforce === 'pre' &&
     (plugin.name.startsWith('tanstack-start-core::server-fn:') ||
+      plugin.name.startsWith('tanstack-router:code-splitter:') ||
       plugin.name === 'tanstack-start-core:import-protection')
   ) {
     return { ...plugin, enforce: 'post' };
@@ -88,18 +74,15 @@ function adaptPluginForAngular(plugin: Plugin): Plugin {
   return plugin;
 }
 
-function filterPluginOptions(options: PluginOption): PluginOption {
+function adaptPluginOptions(options: PluginOption): PluginOption {
   if (!options || typeof options !== 'object') {
     return options;
   }
   if (Array.isArray(options)) {
-    return options.map(filterPluginOptions).filter(Boolean);
+    return options.map(adaptPluginOptions).filter(Boolean);
   }
   if ('then' in options) {
-    return options.then(filterPluginOptions);
-  }
-  if (isUnsupportedFileRouterPlugin(options)) {
-    return null;
+    return options.then(adaptPluginOptions);
   }
   return adaptPluginForAngular(options);
 }
@@ -133,7 +116,7 @@ export function tanstackStart(
     },
   };
 
-  const corePlugins = filterPluginOptions(
+  const corePlugins = adaptPluginOptions(
     tanStackStartVite(corePluginOpts, mergedOptions),
   );
 

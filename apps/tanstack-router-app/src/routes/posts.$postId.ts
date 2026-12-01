@@ -1,9 +1,8 @@
 import { ChangeDetectionStrategy, Component, computed } from '@angular/core';
-import { Link, createRoute } from '@analogjs/tanstack-angular-router';
-import { NotFoundComponent } from '../components/not-found.component';
-import { PostErrorComponent } from '../components/post-error.component';
-import { fetchPost } from '../utils/posts';
-import { postsRoute } from './posts.route';
+import { Link, createFileRoute } from '@analogjs/tanstack-angular-router';
+import { NotFoundComponent } from '../app/components/not-found.component';
+import { PostErrorComponent } from '../app/components/post-error.component';
+import { fetchPost } from '../app/utils/posts';
 
 @Component({
   selector: 'app-post-not-found',
@@ -11,11 +10,9 @@ import { postsRoute } from './posts.route';
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `<app-not-found message="Post not found" />`,
 })
-export class PostNotFoundComponent {}
+class PostNotFoundComponent {}
 
-export const postRoute = createRoute({
-  getParentRoute: () => postsRoute,
-  path: '$postId',
+export const Route = createFileRoute('/posts/$postId')({
   loader: ({ params: { postId } }) => fetchPost({ data: postId }),
   errorComponent: () => PostErrorComponent,
   notFoundComponent: () => PostNotFoundComponent,
@@ -42,7 +39,7 @@ export const postRoute = createRoute({
     }
   `,
 })
-export class PostComponent {
-  protected readonly post = postRoute.loaderData();
+class PostComponent {
+  protected readonly post = Route.loaderData();
   protected readonly postId = computed(() => String(this.post()?.id ?? ''));
 }

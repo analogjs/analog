@@ -1,11 +1,12 @@
 import { ChangeDetectionStrategy, Component, computed } from '@angular/core';
-import { Link, Outlet, createRoute } from '@analogjs/tanstack-angular-router';
-import { fetchPosts } from '../utils/posts';
-import { rootRoute } from './root.route';
+import {
+  Link,
+  Outlet,
+  createFileRoute,
+} from '@analogjs/tanstack-angular-router';
+import { fetchPosts } from '../app/utils/posts';
 
-export const postsRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/posts',
+export const Route = createFileRoute('/posts')({
   loader: () => fetchPosts(),
   component: () => PostsComponent,
 });
@@ -34,8 +35,8 @@ export const postsRoute = createRoute({
     </div>
   `,
 })
-export class PostsComponent {
-  private readonly posts = postsRoute.loaderData();
+class PostsComponent {
+  private readonly posts = Route.loaderData();
   protected readonly postsWithMissing = computed(() => [
     ...(this.posts() ?? []).map((post) => ({
       ...post,

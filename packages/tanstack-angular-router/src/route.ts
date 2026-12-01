@@ -33,12 +33,18 @@ import type { ParamsRoute } from './params';
 import type { RouteContextRoute } from './route-context';
 import type { SearchRoute } from './search';
 
+import type { AsyncRouteComponent } from './lazy-route-component';
+
 declare module '@tanstack/router-core' {
   export interface UpdatableRouteOptionsExtensions {
-    component?: () => RouteComponent;
-    errorComponent?: false | null | (() => RouteComponent);
-    notFoundComponent?: () => RouteComponent;
-    pendingComponent?: () => RouteComponent;
+    component?: AsyncRouteComponent | (() => RouteComponent);
+    errorComponent?:
+      | false
+      | null
+      | AsyncRouteComponent
+      | (() => RouteComponent);
+    notFoundComponent?: AsyncRouteComponent | (() => RouteComponent);
+    pendingComponent?: AsyncRouteComponent | (() => RouteComponent);
     providers?: Array<Provider>;
   }
 

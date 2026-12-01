@@ -18,6 +18,7 @@ import {
   combineLatest,
   distinctUntilChanged,
   filter,
+  from,
   map,
   of,
   switchMap,
@@ -35,7 +36,26 @@ import { routerState$ } from './router-state';
 import { pick, shallow } from './utils';
 
 import type { ComponentRef, OnInit, Type } from '@angular/core';
-import type { Subscription } from 'rxjs';
+import type { Observable, Subscription } from 'rxjs';
+
+function resolveRouteComponent$(
+  componentFn?:
+    | ((() => Type<any>) & { preload?: () => Promise<Type<any>> })
+    | null
+    | false,
+): Observable<Type<any> | undefined> {
+  if (!componentFn) {
+    return of(undefined);
+  }
+  const resolved = componentFn();
+  if (resolved) {
+    return of(resolved);
+  }
+  if (typeof componentFn.preload === 'function') {
+    return from(componentFn.preload());
+  }
+  return of(undefined);
+}
 
 @Directive()
 export class OnRendered {}
@@ -136,42 +156,42 @@ export class RouteMatch implements OnInit {
         switchMap(([match, route]) => {
           if (match.status === 'notFound') {
             invariant(isNotFound(match.error), 'Expected a notFound error');
-            let notFoundCmp: Type<any> | undefined;
-            if (!route.options.notFoundComponent) {
-              notFoundCmp = this.router.options.defaultNotFoundComponent?.();
-              if (!notFoundCmp) {
-                if (this.isDevMode) {
-                  warning(
-                    route.options.notFoundComponent,
-                    `A notFoundError was encountered on the route with ID "${route.id}", but a notFoundComponent option was not configured, nor was a router level defaultNotFoundComponent configured. Consider configuring at least one of these to avoid TanStack Router's overly generic defaultNotFoundComponent (<p>Page not found</p>)`,
-                  );
-                }
-                notFoundCmp = DefaultNotFound;
-              }
-            } else {
-              notFoundCmp = route.options.notFoundComponent();
+            const notFoundFn =
+              route.options.notFoundComponent ||
+              this.router.options.defaultNotFoundComponent;
+            if (!notFoundFn && this.isDevMode) {
+              warning(
+                route.options.notFoundComponent,
+                `A notFoundError was encountered on the route with ID "${route.id}", but a notFoundComponent option was not configured, nor was a router level defaultNotFoundComponent configured. Consider configuring at least one of these to avoid TanStack Router's overly generic defaultNotFoundComponent (<p>Page not found</p>)`,
+              );
             }
-
-            this.cmp = undefined;
-            this.cmpRef = undefined;
-            const injector = this.router.getRouteInjector(
-              route.id + '-not-found',
-              this.injector,
-              [{ provide: NOT_FOUND_COMPONENT_CONTEXT, useValue: {} }],
+            return resolveRouteComponent$(notFoundFn).pipe(
+              map((resolvedNotFound) => {
+                const notFoundCmp = resolvedNotFound || DefaultNotFound;
+                this.cmp = undefined;
+                this.cmpRef = undefined;
+                const injector = this.router.getRouteInjector(
+                  route.id + '-not-found',
+                  this.injector,
+                  [{ provide: NOT_FOUND_COMPONENT_CONTEXT, useValue: {} }],
+                );
+                return {
+                  component: notFoundCmp,
+                  injector,
+                  environmentInjector: null,
+                  clearView: true,
+                } as const;
+              }),
             );
-            return of({
-              component: notFoundCmp,
-              injector,
-              environmentInjector: null,
-              clearView: true,
-            } as const);
           }
 
           if (match.status === 'pending') {
             return this.pendingComponent$.pipe(
               take(1),
-              map((pendingComponent) => {
-                const pendingCmp = pendingComponent?.();
+              switchMap((pendingComponent) =>
+                resolveRouteComponent$(pendingComponent),
+              ),
+              map((pendingCmp) => {
                 if (!pendingCmp) return null;
                 this.cmp = undefined;
                 this.cmpRef = undefined;
@@ -188,62 +208,70 @@ export class RouteMatch implements OnInit {
           if (match.status === 'error') {
             return this.errorComponent$.pipe(
               take(1),
-              switchMap((errorComponent) => {
-                this.cmp = undefined;
-                this.cmpRef = undefined;
-                const errorCmp = errorComponent?.() || DefaultError;
-                const injector = this.router.getRouteInjector(
-                  route.id + '-error',
-                  this.injector,
-                  [
-                    {
-                      provide: ERROR_COMPONENT_CONTEXT,
-                      useValue: {
-                        error: match.error,
-                        info: { componentStack: '' },
-                        reset: () => void this.router.invalidate(),
-                      },
-                    },
-                  ],
-                );
-                return of({
-                  component: errorCmp,
-                  injector,
-                  environmentInjector: null,
-                  clearView: true,
-                } as const);
-              }),
+              switchMap((errorComponent) =>
+                resolveRouteComponent$(errorComponent).pipe(
+                  map((resolvedError) => {
+                    this.cmp = undefined;
+                    this.cmpRef = undefined;
+                    const errorCmp = resolvedError || DefaultError;
+                    const injector = this.router.getRouteInjector(
+                      route.id + '-error',
+                      this.injector,
+                      [
+                        {
+                          provide: ERROR_COMPONENT_CONTEXT,
+                          useValue: {
+                            error: match.error,
+                            info: { componentStack: '' },
+                            reset: () => void this.router.invalidate(),
+                          },
+                        },
+                      ],
+                    );
+                    return {
+                      component: errorCmp,
+                      injector,
+                      environmentInjector: null,
+                      clearView: true,
+                    } as const;
+                  }),
+                ),
+              ),
             );
           }
 
-          const successComponent = route.options.component?.() || Outlet;
+          return resolveRouteComponent$(route.options.component).pipe(
+            map((resolvedComponent) => {
+              const successComponent = resolvedComponent || Outlet;
 
-          if (this.cmp === successComponent) {
-            return of({ clearView: false } as const);
-          }
+              if (this.cmp === successComponent) {
+                return { clearView: false } as const;
+              }
 
-          this.cmpRef = undefined;
-          this.cmp = successComponent;
-          const injector = this.router.getRouteInjector(
-            route.id,
-            this.injector,
-          );
-          const environmentInjector = this.router.getRouteEnvInjector(
-            route.id,
-            this.environmentInjector,
-            route.options.providers || [],
-            this.router,
-          );
+              this.cmpRef = undefined;
+              this.cmp = successComponent;
+              const injector = this.router.getRouteInjector(
+                route.id,
+                this.injector,
+              );
+              const environmentInjector = this.router.getRouteEnvInjector(
+                route.id,
+                this.environmentInjector,
+                route.options.providers || [],
+                this.router,
+              );
 
-          return of({
-            component: successComponent,
-            injector: Injector.create({
-              providers: [{ provide: MATCH_ID, useValue: match.id }],
-              parent: injector,
+              return {
+                component: successComponent,
+                injector: Injector.create({
+                  providers: [{ provide: MATCH_ID, useValue: match.id }],
+                  parent: injector,
+                }),
+                environmentInjector,
+                clearView: true,
+              } as const;
             }),
-            environmentInjector,
-            clearView: true,
-          } as const);
+          );
         }),
       );
     }),

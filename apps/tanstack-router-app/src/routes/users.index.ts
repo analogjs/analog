@@ -1,6 +1,5 @@
 import { ChangeDetectionStrategy, Component } from '@angular/core';
-import { createRoute } from '@analogjs/tanstack-angular-router';
-import { usersRoute } from './users.route';
+import { createFileRoute } from '@analogjs/tanstack-angular-router';
 
 @Component({
   selector: 'app-users-index',
@@ -14,10 +13,8 @@ import { usersRoute } from './users.route';
     </div>
   `,
 })
-export class UsersIndexComponent {}
+class UsersIndexComponent {}
 
-export const usersIndexRoute = createRoute({
-  getParentRoute: () => usersRoute,
-  path: '/',
+export const Route = createFileRoute('/users/')({
   component: () => UsersIndexComponent,
 });

@@ -1,12 +1,9 @@
 import { AsyncPipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, signal } from '@angular/core';
-import { createRoute } from '@analogjs/tanstack-angular-router';
-import { personServerFn, slowServerFn } from '../utils/deferred';
-import { rootRoute } from './root.route';
+import { createFileRoute } from '@analogjs/tanstack-angular-router';
+import { personServerFn, slowServerFn } from '../app/utils/deferred';
 
-export const deferredRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/deferred',
+export const Route = createFileRoute('/deferred')({
   loader: async () => {
     return {
       deferredStuff: new Promise<string>((resolve) =>
@@ -49,8 +46,8 @@ export const deferredRoute = createRoute({
     </div>
   `,
 })
-export class DeferredComponent {
-  protected readonly data = deferredRoute.loaderData();
+class DeferredComponent {
+  protected readonly data = Route.loaderData();
   protected readonly count = signal(0);
 
   protected increment() {

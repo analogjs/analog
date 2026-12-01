@@ -1,6 +1,9 @@
 import { ChangeDetectionStrategy, Component } from '@angular/core';
-import { Link, Outlet, createRoute } from '@analogjs/tanstack-angular-router';
-import { pathlessLayoutRoute } from './pathless-layout.route';
+import {
+  Link,
+  Outlet,
+  createFileRoute,
+} from '@analogjs/tanstack-angular-router';
 
 @Component({
   selector: 'app-nested-layout',
@@ -19,10 +22,8 @@ import { pathlessLayoutRoute } from './pathless-layout.route';
     </div>
   `,
 })
-export class NestedLayoutComponent {}
+class NestedLayoutComponent {}
 
-export const nestedLayoutRoute = createRoute({
-  getParentRoute: () => pathlessLayoutRoute,
-  id: '_nested-layout',
+export const Route = createFileRoute('/_pathlessLayout/_nested-layout')({
   component: () => NestedLayoutComponent,
 });

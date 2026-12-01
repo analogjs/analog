@@ -1,0 +1,66 @@
+import { Component } from '@angular/core';
+import { render, screen } from '@testing-library/angular';
+import { createMemoryHistory } from '@tanstack/history';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  RouterRoot,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  lazyRouteComponent,
+  provideRouter,
+} from '../src';
+
+@Component({
+  selector: 'test-lazy-page',
+  template: `<h1>Loaded Lazily!</h1>`,
+})
+class LazyPageComponent {}
+
+@Component({
+  selector: 'test-host',
+  imports: [RouterRoot],
+  template: `<router-root />`,
+})
+class TestHostComponent {}
+
+describe('lazyRouteComponent', () => {
+  it('preloads and unwraps factory exports from code-split route modules', async () => {
+    const importer = vi.fn(async () => ({
+      component: () => LazyPageComponent,
+    }));
+
+    const lazyComp = lazyRouteComponent(importer, 'component');
+    expect(lazyComp()).toBeUndefined();
+
+    const first = await lazyComp.preload?.();
+    const second = await lazyComp.preload?.();
+
+    expect(importer).toHaveBeenCalledTimes(1);
+    expect(first).toBe(LazyPageComponent);
+    expect(second).toBe(LazyPageComponent);
+    expect(lazyComp()).toBe(LazyPageComponent);
+  });
+
+  it('preloads and renders lazy route components inside RouterRoot', async () => {
+    const rootRoute = createRootRoute({});
+    const lazyRoute = createRoute({
+      getParentRoute: () => rootRoute,
+      path: '/',
+      component: lazyRouteComponent(
+        async () => ({ component: () => LazyPageComponent }),
+        'component',
+      ),
+    });
+    const router = createRouter({
+      routeTree: rootRoute.addChildren([lazyRoute]),
+      history: createMemoryHistory({ initialEntries: ['/'] }),
+    });
+
+    await render(TestHostComponent, {
+      providers: [provideRouter(router)],
+    });
+
+    expect(await screen.findByText('Loaded Lazily!')).toBeInTheDocument();
+  });
+});

@@ -14,7 +14,6 @@ import type {
   Constrain,
   ConstrainLiteral,
   FileBaseRouteOptions,
-  FileRoutesByPath,
   LazyRouteOptions,
   ResolveParams,
   RouteById,
@@ -31,6 +30,8 @@ import type { ParamsRoute } from './params';
 import type { Route } from './route';
 import type { RouteContextRoute } from './route-context';
 import type { SearchRoute } from './search';
+
+export interface FileRoutesByPath {}
 
 export function createFileRoute<
   TFilePath extends keyof FileRoutesByPath,
@@ -122,7 +123,7 @@ export class FileRoute<
       this.silent,
       'FileRoute is deprecated and will be removed in the next major version. Use the createFileRoute(path)(options) function instead.',
     );
-    const route = createRoute(options as any);
+    const route = createRoute((options ?? {}) as any);
     (route as any).isRoot = false;
     return route as any;
   };

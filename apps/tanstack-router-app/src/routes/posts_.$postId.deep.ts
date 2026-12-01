@@ -1,16 +1,21 @@
 import { ChangeDetectionStrategy, Component } from '@angular/core';
-import { Link, createRoute } from '@analogjs/tanstack-angular-router';
-import { PostErrorComponent } from '../components/post-error.component';
-import { fetchPost } from '../utils/posts';
-import { PostNotFoundComponent } from './post.route';
-import { rootRoute } from './root.route';
+import { Link, createFileRoute } from '@analogjs/tanstack-angular-router';
+import { NotFoundComponent } from '../app/components/not-found.component';
+import { PostErrorComponent } from '../app/components/post-error.component';
+import { fetchPost } from '../app/utils/posts';
 
-export const postDeepRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/posts/$postId/deep',
+@Component({
+  selector: 'app-post-deep-not-found',
+  imports: [NotFoundComponent],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `<app-not-found message="Post not found" />`,
+})
+class PostDeepNotFoundComponent {}
+
+export const Route = createFileRoute('/posts_/$postId/deep')({
   loader: ({ params: { postId } }) => fetchPost({ data: postId }),
   errorComponent: () => PostErrorComponent,
-  notFoundComponent: () => PostNotFoundComponent,
+  notFoundComponent: () => PostDeepNotFoundComponent,
   component: () => PostDeepComponent,
 });
 
@@ -30,6 +35,6 @@ export const postDeepRoute = createRoute({
     }
   `,
 })
-export class PostDeepComponent {
-  protected readonly post = postDeepRoute.loaderData();
+class PostDeepComponent {
+  protected readonly post = Route.loaderData();
 }

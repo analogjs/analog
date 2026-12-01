@@ -65,6 +65,8 @@ catalog:
   '@tanstack/query-core': 5.108.0
   '@tanstack/router-core': ^1.171.39
   '@tanstack/router-devtools-core': ^1.168.4
+  '@tanstack/router-generator': ^1.169.0
+  '@tanstack/router-plugin': ^1.170.0
   '@tanstack/start-client-core': ^1.170.39
   '@tanstack/start-plugin-core': ^1.173.0
   '@tanstack/start-server-core': ^1.169.45
@@ -282,6 +284,10 @@ catalogs:
   peerContentOptional:
     md4x: '>=0.0.29'
     satori: ^0.10.14
+patchedDependencies:
+  "@tanstack/router-generator": .grafts/tanstack-router-generator-angular-target/variants/v1.patch
+  "@tanstack/router-plugin": .grafts/tanstack-router-plugin-angular-target/variants/v1.patch
+ignorePatchFailures: false
 
 # Build-script allowlists belong in the root package.json under pnpm.* config.
 # Keep this file focused on workspace membership and shared dependency versions.

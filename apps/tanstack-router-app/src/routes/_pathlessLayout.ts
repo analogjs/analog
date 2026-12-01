@@ -1,6 +1,5 @@
 import { ChangeDetectionStrategy, Component } from '@angular/core';
-import { Outlet, createRoute } from '@analogjs/tanstack-angular-router';
-import { rootRoute } from './root.route';
+import { Outlet, createFileRoute } from '@analogjs/tanstack-angular-router';
 
 @Component({
   selector: 'app-pathless-layout',
@@ -15,10 +14,8 @@ import { rootRoute } from './root.route';
     </div>
   `,
 })
-export class PathlessLayoutComponent {}
+class PathlessLayoutComponent {}
 
-export const pathlessLayoutRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  id: '_pathlessLayout',
+export const Route = createFileRoute('/_pathlessLayout')({
   component: () => PathlessLayoutComponent,
 });
