@@ -270,7 +270,7 @@ export function ngtscCompilePlugin(
   let closeRequested = false;
   // A build reports every file's type errors at `buildEnd`, as `ng build` does,
   // rather than stopping at the first file. Keyed by environment name.
-  const buildErrors = new Map<string, string[]>();
+  const buildErrors = new Map<string, Set<string>>();
   const declarationFiles: DeclarationFile[] = [];
   const fileTransformMap = new Map<string, string>();
   let styleTransform: (
@@ -829,7 +829,7 @@ export function ngtscCompilePlugin(
     },
     async buildEnd(): Promise<void> {
       const environment = this.environment?.name ?? '';
-      const errors = buildErrors.get(environment) ?? [];
+      const errors = [...(buildErrors.get(environment) ?? [])];
       buildErrors.delete(environment);
       // Environments (e.g. client and ssr) build in parallel and share this
       // plugin's compilation state, so only reset after the last one ends.
@@ -1263,16 +1263,20 @@ export function ngtscCompilePlugin(
         }
 
         if (typescriptResult.errors && typescriptResult.errors.length > 0) {
-          if (ctx.watchMode) {
+          // Watch builds fail here too: Rollup only attaches the watch files
+          // to errors thrown while building the graph, so an error from
+          // `buildEnd` would leave the watcher without files to rebuild on.
+          const buildWatch = (this.environment?.config ?? ctx.resolvedConfig)
+            ?.build?.watch;
+          if (ctx.watchMode || buildWatch) {
             this.error(`${typescriptResult.errors.join('\n')}`);
           } else {
             const environment = this.environment?.name ?? '';
-            const errors = buildErrors.get(environment) ?? [];
-            errors.push(
-              ...typescriptResult.errors.map((error) =>
-                ts.flattenDiagnosticMessageText(error, '\n'),
-              ),
-            );
+            const errors = buildErrors.get(environment) ?? new Set<string>();
+            // A Set: query variants of one file report its errors once
+            for (const error of typescriptResult.errors) {
+              errors.add(ts.flattenDiagnosticMessageText(error, '\n'));
+            }
             buildErrors.set(environment, errors);
           }
         }

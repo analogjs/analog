@@ -604,7 +604,11 @@ export class HelloComponent {}
       expect(readFileSync(dtsPath, 'utf-8')).toContain('"v2"');
     }, 30_000);
 
-    it('reports the type errors of every file at buildEnd with their location, code and full message', async () => {
+    /**
+     * A build-mode ngtsc compilation of a component with a strict template error
+     * and a file with a chained TypeScript error
+     */
+    async function setUpDiagnosticsBuild(build: Record<string, unknown>) {
       vi.stubEnv('NODE_ENV', 'production');
       vi.stubEnv('VITEST', '');
 
@@ -672,7 +676,7 @@ export class AppComponent {}
         configFile: false as const,
         root,
         mode: 'production',
-        build: { outDir: 'dist' },
+        build: { outDir: 'dist', ...build },
       };
       await (compiler.config as any)(inlineConfig, {
         command: 'build',
@@ -690,24 +694,50 @@ export class AppComponent {}
         },
       };
       await (compiler.buildStart as any).call(pluginContext);
-      // Neither file fails its transform: the build reports both at the end
-      for (const file of [componentFile, handlerFile]) {
-        await (compiler.transform as any).handler.call(
-          pluginContext,
-          readFileSync(file, 'utf-8'),
-          file,
-        );
+
+      return {
+        componentFile,
+        handlerFile,
+        transform: (id: string) =>
+          (compiler.transform as any).handler.call(
+            pluginContext,
+            readFileSync(id.replace(/\?.*/, ''), 'utf-8'),
+            id,
+          ),
+        buildEnd: () => (compiler.buildEnd as any).call(pluginContext),
+      };
+    }
+
+    it('reports the type errors of every file at buildEnd with their location, code and full message', async () => {
+      const { componentFile, handlerFile, transform, buildEnd } =
+        await setUpDiagnosticsBuild({});
+
+      // No transform fails: the build reports every error at the end, and a
+      // query variant of a file doesn't report its errors twice
+      for (const id of [componentFile, handlerFile, `${handlerFile}?variant`]) {
+        await transform(id);
       }
 
-      const buildEnd = (compiler.buildEnd as any).call(pluginContext);
-      await expect(buildEnd).rejects.toThrow('2 TypeScript/Angular error(s)');
-      const message = await buildEnd.catch((error: Error) => error.message);
+      const result = buildEnd();
+      await expect(result).rejects.toThrow('2 TypeScript/Angular error(s)');
+      const message = await result.catch((error: Error) => error.message);
       expect(message).toContain(
         `${normalizePath(componentFile)}:11:26 - TS2322: Type 'string' is not assignable to type 'boolean'.`,
       );
       expect(message).toContain(`${normalizePath(handlerFile)}:1:14 - TS2322:`);
       // The whole message chain, not just its first line
       expect(message).toContain("Types of parameters 'value' and 'value'");
+    }, 30_000);
+
+    it('fails the transform of the first file with type errors in a watch build', async () => {
+      const { componentFile, transform, buildEnd } =
+        await setUpDiagnosticsBuild({ watch: {} });
+
+      // Rollup only watches the files of an error thrown while building the graph
+      await expect(transform(componentFile)).rejects.toThrow(
+        `${normalizePath(componentFile)}:11:26 - TS2322:`,
+      );
+      await expect(buildEnd()).resolves.toBeUndefined();
     }, 30_000);
 
     it('skips redundant Vitest sourcemap OXC re-transform for files already emitted by fastCompilePlugin', async () => {
