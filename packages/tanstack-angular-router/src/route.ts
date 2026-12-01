@@ -147,9 +147,13 @@ export class Route<
   in out TLoaderFn = undefined,
   in out TChildren = unknown,
   in out TFileRouteTypes = unknown,
+  in out TRegister = Register,
+  in out TSSR = unknown,
+  in out TServerMiddlewares = unknown,
+  in out THandlers = undefined,
 > extends BaseRoute<
+  TRegister,
   TParentRoute,
-  AnyRoute,
   TPath,
   TFullPath,
   TCustomId,
@@ -162,15 +166,18 @@ export class Route<
   TLoaderDeps,
   TLoaderFn,
   TChildren,
-  TFileRouteTypes
+  TFileRouteTypes,
+  TSSR,
+  TServerMiddlewares,
+  THandlers
 > {
   /**
    * @deprecated Use the `createRoute` function instead.
    */
   constructor(
     options?: RouteOptions<
+      TRegister,
       TParentRoute,
-      AnyRoute,
       TId,
       TCustomId,
       TFullPath,
@@ -181,7 +188,10 @@ export class Route<
       TLoaderFn,
       TRouterContext,
       TRouteContextFn,
-      TBeforeLoadFn
+      TBeforeLoadFn,
+      TSSR,
+      TServerMiddlewares,
+      THandlers
     >,
   ) {
     super(options);
@@ -238,10 +248,14 @@ export function createRoute<
   TLoaderDeps extends Record<string, any> = {},
   TLoaderFn = undefined,
   TChildren = unknown,
+  TRegister = Register,
+  TSSR = unknown,
+  const TServerMiddlewares = unknown,
+  THandlers = undefined,
 >(
   options: RouteOptions<
+    TRegister,
     TParentRoute,
-    AnyRoute,
     TId,
     TCustomId,
     TFullPath,
@@ -252,7 +266,10 @@ export function createRoute<
     TLoaderFn,
     AnyContext,
     TRouteContextFn,
-    TBeforeLoadFn
+    TBeforeLoadFn,
+    TSSR,
+    TServerMiddlewares,
+    THandlers
   >,
 ): Route<
   TParentRoute,
@@ -268,7 +285,11 @@ export function createRoute<
   TLoaderDeps,
   TLoaderFn,
   TChildren,
-  unknown
+  unknown,
+  TRegister,
+  TSSR,
+  TServerMiddlewares,
+  THandlers
 > {
   wrapRouteLifecycleFns(options);
 
@@ -286,7 +307,11 @@ export function createRoute<
     TLoaderDeps,
     TLoaderFn,
     TChildren,
-    unknown
+    unknown,
+    TRegister,
+    TSSR,
+    TServerMiddlewares,
+    THandlers
   >(options);
 }
 
@@ -492,8 +517,8 @@ export class NotFoundRoute<
   constructor(
     options: Omit<
       RouteOptions<
+        Register,
         TParentRoute,
-        AnyRoute,
         string,
         string,
         string,
@@ -527,10 +552,53 @@ const RUN_IN_SERVER_INJECTION_CONTEXT_SYMBOL = Symbol.for(
 
 type ServerInjectionContextRunner = <T>(fn: () => T) => T;
 
+function wrapServerHandlerRecord(handlers: Record<string, unknown>) {
+  const wrapped: Record<string, unknown> = {};
+  for (const [method, entry] of Object.entries(handlers)) {
+    if (typeof entry === 'function') {
+      wrapped[method] = runFnInInjectionContext(
+        entry as (...args: Array<any>) => any,
+      );
+    } else if (
+      entry &&
+      typeof entry === 'object' &&
+      typeof (entry as { handler?: unknown }).handler === 'function'
+    ) {
+      wrapped[method] = {
+        ...entry,
+        handler: runFnInInjectionContext(
+          (entry as { handler: (...args: Array<any>) => any }).handler,
+        ),
+      };
+    } else {
+      wrapped[method] = entry;
+    }
+  }
+  return wrapped;
+}
+
+function wrapServerHandlers(handlers: unknown): unknown {
+  if (typeof handlers === 'function') {
+    const originalFactory = handlers as (...args: Array<any>) => any;
+    return (...args: Array<any>) => {
+      const result = originalFactory(...args);
+      if (result && typeof result === 'object') {
+        return wrapServerHandlerRecord(result as Record<string, unknown>);
+      }
+      return result;
+    };
+  }
+  if (handlers && typeof handlers === 'object') {
+    return wrapServerHandlerRecord(handlers as Record<string, unknown>);
+  }
+  return handlers;
+}
+
 function wrapRouteLifecycleFns(options: {
   loader?: unknown;
   shouldReload?: unknown;
   beforeLoad?: unknown;
+  server?: unknown;
 }) {
   if (options.loader && typeof options.loader === 'function') {
     options.loader = runFnInInjectionContext(
@@ -548,6 +616,18 @@ function wrapRouteLifecycleFns(options: {
     options.beforeLoad = runFnInInjectionContext(
       options.beforeLoad as (...args: Array<any>) => any,
     );
+  }
+
+  if (
+    options.server &&
+    typeof options.server === 'object' &&
+    'handlers' in options.server &&
+    options.server.handlers
+  ) {
+    options.server = {
+      ...options.server,
+      handlers: wrapServerHandlers(options.server.handlers),
+    };
   }
 }
 

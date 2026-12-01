@@ -57,7 +57,7 @@ const startPackageAliases: Array<Alias> = [
   },
 ];
 
-function adaptPluginForAngular(plugin: Plugin): Plugin {
+function adaptPluginForAngular(plugin: Plugin): PluginOption {
   // `@analogjs/vite-plugin-angular` compiles `.ts` files from disk in either
   // `pre` (fast-compile / compilation-api) or normal (`ngtsc`) phase. Running
   // Start's server-fn compiler, route code-splitter, and import-protection in
@@ -71,6 +71,40 @@ function adaptPluginForAngular(plugin: Plugin): Plugin {
   ) {
     return { ...plugin, enforce: 'post' };
   }
+
+  // `tanstack-start:route-tree-client-plugin` prunes server-only routes from
+  // `routeTree.gen.ts` in a `pre` `load` hook, which `ngtsc` later overwrites
+  // with the unpruned file from disk during normal `transform`. Re-applying
+  // the pruned JS route tree in a `post` `transform` hook keeps server-only
+  // route modules out of the client bundle.
+  if (
+    plugin.name === 'tanstack-start:route-tree-client-plugin' &&
+    plugin.load
+  ) {
+    const loadHook = plugin.load;
+    const loadHandler =
+      typeof loadHook === 'function' ? loadHook : loadHook.handler;
+
+    const postPrunePlugin: Plugin = {
+      name: 'tanstack-angular-start:route-tree-client-post',
+      enforce: 'post',
+      applyToEnvironment: plugin.applyToEnvironment,
+      transform(_code, id) {
+        if (typeof loadHook !== 'function') {
+          const include = (
+            loadHook as { filter?: { id?: { include?: RegExp } } }
+          ).filter?.id?.include;
+          if (include instanceof RegExp && !include.test(id)) {
+            return null;
+          }
+        }
+        return loadHandler.call(this, id);
+      },
+    };
+
+    return [plugin, postPrunePlugin];
+  }
+
   return plugin;
 }
 

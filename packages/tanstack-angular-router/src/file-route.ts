@@ -15,6 +15,7 @@ import type {
   ConstrainLiteral,
   FileBaseRouteOptions,
   LazyRouteOptions,
+  Register,
   ResolveParams,
   RouteById,
   RouteConstraints,
@@ -70,6 +71,7 @@ export class FileRoute<
   }
 
   createRoute = <
+    TRegister = Register,
     TSearchValidator = undefined,
     TParams = ResolveParams<TPath>,
     TRouteContextFn = AnyContext,
@@ -77,10 +79,13 @@ export class FileRoute<
     TLoaderDeps extends Record<string, any> = {},
     TLoaderFn = undefined,
     TChildren = unknown,
+    TSSR = unknown,
+    const TServerMiddlewares = unknown,
+    THandlers = undefined,
   >(
     options?: FileBaseRouteOptions<
+      TRegister,
       TParentRoute,
-      AnyRoute,
       TId,
       TPath,
       TSearchValidator,
@@ -89,7 +94,11 @@ export class FileRoute<
       TLoaderFn,
       AnyContext,
       TRouteContextFn,
-      TBeforeLoadFn
+      TBeforeLoadFn,
+      AnyContext,
+      TSSR,
+      TServerMiddlewares,
+      THandlers
     > &
       UpdatableRouteOptions<
         TParentRoute,
@@ -117,7 +126,11 @@ export class FileRoute<
     TLoaderDeps,
     TLoaderFn,
     TChildren,
-    unknown
+    unknown,
+    TRegister,
+    TSSR,
+    TServerMiddlewares,
+    THandlers
   > => {
     warning(
       this.silent,
@@ -143,6 +156,7 @@ export function FileRouteLoader<
   loaderFn: Constrain<
     TLoaderFn,
     RouteLoaderFn<
+      Register,
       TRoute['parentRoute'],
       TRoute['types']['id'],
       TRoute['types']['params'],

@@ -25,18 +25,13 @@ export default defineConfig(({ mode }) => {
     },
     plugins: [
       tailwindcss(),
-      ...(!isTest
-        ? [
-            tanstackStart({
-              srcDirectory: 'src',
-            }),
-          ]
-        : []),
+      tanstackStart({
+        srcDirectory: 'src',
+      }),
       angular(),
       ...(!isTest
         ? [
             nitro({
-              serverDir: 'src/server',
               output: {
                 dir: resolve(
                   import.meta.dirname,

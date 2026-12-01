@@ -34,9 +34,16 @@ describe('tanstack-angular-start vite plugin', () => {
 
     expect(names).toContain('tanstack-angular-start:config');
     expect(names).toContain('tanstack:router-generator');
+    expect(names).toContain('tanstack-angular-start:route-tree-client-post');
     expect(
       names.some((name) => name.startsWith('tanstack-router:code-splitter:')),
     ).toBe(true);
+
+    const clientRouteTreePostPlugin = plugins.find(
+      (plugin) =>
+        plugin.name === 'tanstack-angular-start:route-tree-client-post',
+    );
+    expect(clientRouteTreePostPlugin?.enforce).toBe('post');
 
     const serverFnPlugins = plugins.filter((plugin) =>
       plugin.name.startsWith('tanstack-start-core::server-fn:'),

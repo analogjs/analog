@@ -1387,9 +1387,6 @@ importers:
       '@testing-library/jest-dom':
         specifier: 'catalog:'
         version: 6.9.1
-      h3:
-        specifier: 'catalog:'
-        version: 2.0.8(crossws@0.4.17(srvx@1.0.8))(ocache@0.3.1)
       nitro:
         specifier: 'catalog:'
         version: 3.0.261103-rc

@@ -116,4 +116,99 @@ describe('tanstack-angular-start-server DI bridge', () => {
       requestPath: '/items/99',
     });
   });
+
+  it('allows direct inject() in server route handlers (function, object, and factory forms) after async boundaries', async () => {
+    setStartEntryServerProviders([
+      { provide: API_BASE_URL, useValue: 'https://handlers.example.com' },
+    ]);
+
+    const rootRoute = createRootRoute({});
+    const directRoute = createRoute({
+      getParentRoute: () => rootRoute,
+      path: '/api/direct',
+      server: {
+        handlers: {
+          GET: async ({ request }: { request: Request }) => {
+            const svc = inject(ServerGreetingService);
+            const baseUrl = inject(API_BASE_URL);
+            const req = inject(START_REQUEST);
+            return Response.json({
+              greeting: svc.greet('direct'),
+              baseUrl,
+              sameUrl: req.url === request.url,
+            });
+          },
+        },
+      },
+    } as any);
+
+    const factoryRoute = createRoute({
+      getParentRoute: () => rootRoute,
+      path: '/api/factory',
+      server: {
+        handlers: ({
+          createHandlers,
+        }: {
+          createHandlers: <T>(handlers: T) => T;
+        }) =>
+          createHandlers({
+            POST: {
+              handler: () => {
+                const svc = inject(ServerGreetingService);
+                const baseUrl = inject(API_BASE_URL);
+                return Response.json({
+                  greeting: svc.greet('factory'),
+                  baseUrl,
+                });
+              },
+            },
+          }),
+      },
+    } as any);
+
+    const req = new Request('http://localhost/api/direct');
+    const directRes = await runWithAngularServerContext(req, async () => {
+      // Simulate async middleware running before the server route handler
+      await Promise.resolve();
+      const handlers = (
+        directRoute.options as unknown as {
+          server: {
+            handlers: {
+              GET: (ctx: { request: Request }) => Promise<Response>;
+            };
+          };
+        }
+      ).server.handlers;
+      return handlers.GET({ request: req });
+    });
+
+    expect(await directRes.json()).toEqual({
+      greeting: 'Hello from Angular DI, direct!',
+      baseUrl: 'https://handlers.example.com',
+      sameUrl: true,
+    });
+
+    const factoryRes = await runWithAngularServerContext(
+      new Request('http://localhost/api/factory', { method: 'POST' }),
+      async () => {
+        await Promise.resolve();
+        const factory = (
+          factoryRoute.options as unknown as {
+            server: {
+              handlers: (opts: { createHandlers: <T>(handlers: T) => T }) => {
+                POST: { handler: () => Response };
+              };
+            };
+          }
+        ).server.handlers;
+        const handlers = factory({ createHandlers: (d) => d });
+        return handlers.POST.handler();
+      },
+    );
+
+    expect(await factoryRes.json()).toEqual({
+      greeting: 'Hello from Angular DI, factory!',
+      baseUrl: 'https://handlers.example.com',
+    });
+  });
 });
