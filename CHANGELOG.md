@@ -1,3 +1,9 @@
+# [3.1.0-beta.1](https://github.com/analogjs/analog/compare/v3.0.2-beta.4...v3.1.0-beta.1) (2026-12-01)
+
+### Features
+
+- **router:** forward RouterLink info input from LinkTo ([#2893](https://github.com/analogjs/analog/issues/2893)) ([07b77e9](https://github.com/analogjs/analog/commit/07b77e973cf84dc3a1e517169ff640270f0b59eb)), closes [analogjs/analog#2892](https://github.com/analogjs/analog/issues/2892)
+
 ## [3.0.2-beta.4](https://github.com/analogjs/analog/compare/v3.0.2-beta.3...v3.0.2-beta.4) (2026-12-01)
 
 ### Bug Fixes
