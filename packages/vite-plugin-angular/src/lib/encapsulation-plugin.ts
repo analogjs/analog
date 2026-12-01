@@ -3,7 +3,7 @@ import { Plugin } from 'vite';
 import { debugStylesV } from './utils/debug.js';
 
 export function isComponentStyleSheet(id: string): boolean {
-  return id.includes('ngcomp=');
+  return /[?&]ngcomp(=|&|$)/.test(id);
 }
 
 export function getComponentStyleSheetMeta(id: string): {
@@ -39,7 +39,7 @@ export function getComponentStyleSheetMeta(id: string): {
  * inside :host {} — before Angular's ShadowCss rewrites selectors.
  * (#2293)
  *
- * The `ngcomp=` query only appears on requests Angular's runtime makes for
+ * The `ngcomp` query only appears on requests Angular's runtime makes for
  * externalized component styles, so it is the only gate needed. This plugin
  * is shared by the ngtsc and Angular Compilation API paths and must not
  * depend on either path's private state.
