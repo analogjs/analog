@@ -179,9 +179,9 @@ The `typeChecker` option selects the TypeScript 7 checker NGP uses:
   `TSNATIVE_BINARY_PATH` environment variable to use a specific binary.
 - `'tsrs'`: [tsrs](https://github.com/oxc-project/tsrs), a Rust port of the
   TypeScript 7 checker, running as a language server. Install the `tsrs` package.
-- `'tsrs-api'`: uses the Node API from `tsrs` (tested with `0.20.0-ts7.1.0-beta`).
-  This opt-in mode uses less memory and can speed up type checking. The beta
-  Node API handles requests serially.
+- `'tsrs-api'`: uses the Node API from `tsrs`. Install `0.20.0-ts7.1.0-beta` or a
+  newer release that exports `tsrs/sync` and `tsrs/fs`. This opt-in mode can
+  reduce peak memory and speed up type checking, depending on the workload.
 - `{ command, args }`: any executable that serves the TypeScript 7 language
   server over stdio. `args` defaults to `['--lsp', '--stdio']`.
 

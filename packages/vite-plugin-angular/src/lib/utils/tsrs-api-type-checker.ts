@@ -36,7 +36,7 @@ async function loadTsrs(tsconfig: string) {
     };
   }
   throw new Error(
-    "typeChecker: 'tsrs-api' requires the tsrs package with Node API support.",
+    "typeChecker: 'tsrs-api' requires tsrs 0.20.0-ts7.1.0-beta or a newer release that exports tsrs/sync and tsrs/fs.",
   );
 }
 
