@@ -115,6 +115,11 @@
         "packages/platform/**/*",
         "packages/router/**/*",
         "packages/storybook-angular/**/*",
+        "packages/tanstack-angular-router/**/*",
+        "packages/tanstack-angular-router-devtools/**/*",
+        "packages/tanstack-angular-start/**/*",
+        "packages/tanstack-angular-start-client/**/*",
+        "packages/tanstack-angular-start-server/**/*",
         "packages/vite-plugin-angular/**/*",
         "packages/vite-plugin-angular-tools/**/*",
         "packages/tsrx-angular/**/*",
@@ -131,6 +136,7 @@
       "include": [
         "apps/astro-app-e2e-playwright/**/*",
         "apps/streaming-app-e2e-playwright/**/*",
+        "apps/tanstack-router-app-e2e-playwright/**/*",
         "apps/tsrx-app-e2e-playwright/**/*"
       ]
     },
@@ -154,6 +160,7 @@
         "apps/blog-app-e2e/**/*",
         "apps/docs-analog/**/*",
         "apps/streaming-app-e2e-playwright/**/*",
+        "apps/tanstack-router-app-e2e-playwright/**/*",
         "apps/tsrx-app-e2e-playwright/**/*",
         "apps/tailwind-debug-app/**/*",
         "apps/tanstack-query-app/**/*",

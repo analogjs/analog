@@ -1,0 +1,166 @@
+diff --git a/dist/cjs/config.cjs b/dist/cjs/config.cjs
+index 04d8be7b4baa2c8a14b3642a7a5253af4d463fa7..24fae1bad2ef5cdbf8cc39d551bf30601782197e 100644
+--- a/dist/cjs/config.cjs
++++ b/dist/cjs/config.cjs
+@@ -18,7 +18,8 @@ var baseConfigSchema = zod.z.object({
+ 	target: zod.z.enum([
+ 		"react",
+ 		"solid",
+-		"vue"
++		"vue",
++		"angular"
+ 	]).optional().default("react"),
+ 	virtualRouteConfig: require_config.virtualRootRouteSchema.or(zod.z.string()).optional(),
+ 	routeFilePrefix: zod.z.string().optional(),
+diff --git a/dist/cjs/template.cjs b/dist/cjs/template.cjs
+index 60c772b7d72c9ca1ddff5a7daf7a145b739cfe9e..6df12e69647412cd009adf6f12aab6e3427a71ca 100644
+--- a/dist/cjs/template.cjs
++++ b/dist/cjs/template.cjs
+@@ -144,6 +144,52 @@ function getTargetTemplate(config) {
+ 				}
+ 			}
+ 		};
++		case "angular": return {
++			fullPkg: "@analogjs/tanstack-angular-router",
++			subPkg: "tanstack-angular-router",
++			rootRoute: {
++				template: () => [
++					"import { Component } from \"@angular/core\"\n",
++					"%%tsrImports%%",
++					"\n\n",
++					"%%tsrExportStart%%{\n component: () => RootComponent\n }%%tsrExportEnd%%\n\n",
++					"@Component({\n selector: \"app-root-route\",\n imports: [Outlet],\n template: `<div>Hello \"%%tsrPath%%\"!</div><outlet />`\n})\nexport class RootComponent {}\n"
++				].join(""),
++				imports: {
++					tsrImports: () => "import { Outlet, createRootRoute } from '@analogjs/tanstack-angular-router';",
++					tsrExportStart: () => "export const Route = createRootRoute(",
++					tsrExportEnd: () => ");"
++				}
++			},
++			route: {
++				template: () => [
++					"import { Component } from \"@angular/core\"\n",
++					"%%tsrImports%%",
++					"\n\n",
++					"%%tsrExportStart%%{\n component: () => RouteComponent\n }%%tsrExportEnd%%\n\n",
++					"@Component({\n selector: \"app-route\",\n template: `<div>Hello \"%%tsrPath%%\"!</div>`\n})\nexport class RouteComponent {}\n"
++				].join(""),
++				imports: {
++					tsrImports: () => "import { createFileRoute } from '@analogjs/tanstack-angular-router';",
++					tsrExportStart: (routePath) => `export const Route = createFileRoute(${serializeRoutePath(routePath)})(`,
++					tsrExportEnd: () => ");"
++				}
++			},
++			lazyRoute: {
++				template: () => [
++					"import { Component } from \"@angular/core\"\n",
++					"%%tsrImports%%",
++					"\n\n",
++					"%%tsrExportStart%%{\n component: () => RouteComponent\n }%%tsrExportEnd%%\n\n",
++					"@Component({\n selector: \"app-route\",\n template: `<div>Hello \"%%tsrPath%%\"!</div>`\n})\nexport class RouteComponent {}\n"
++				].join(""),
++				imports: {
++					tsrImports: () => "import { createLazyFileRoute } from '@analogjs/tanstack-angular-router';",
++					tsrExportStart: (routePath) => `export const Route = createLazyFileRoute(${serializeRoutePath(routePath)})(`,
++					tsrExportEnd: () => ");"
++				}
++			}
++		};
+ 		default: throw new Error(`router-generator: Unknown target type: ${target}`);
+ 	}
+ }
+diff --git a/dist/esm/config.js b/dist/esm/config.js
+index 0a809b93f77ae56f6a99cb4b2ac785526e62ccea..f12face1eaae572263f3444af76dbd7762dc932d 100644
+--- a/dist/esm/config.js
++++ b/dist/esm/config.js
+@@ -16,7 +16,8 @@ var baseConfigSchema = z.object({
+ 	target: z.enum([
+ 		"react",
+ 		"solid",
+-		"vue"
++		"vue",
++		"angular"
+ 	]).optional().default("react"),
+ 	virtualRouteConfig: virtualRootRouteSchema.or(z.string()).optional(),
+ 	routeFilePrefix: z.string().optional(),
+diff --git a/dist/esm/template.js b/dist/esm/template.js
+index b0c48f0f6b629a7b60001c7067a60fa4c2d45e48..6429c616657c751651d2048207c595ceb3eec654 100644
+--- a/dist/esm/template.js
++++ b/dist/esm/template.js
+@@ -144,6 +144,52 @@ function getTargetTemplate(config) {
+ 				}
+ 			}
+ 		};
++		case "angular": return {
++			fullPkg: "@analogjs/tanstack-angular-router",
++			subPkg: "tanstack-angular-router",
++			rootRoute: {
++				template: () => [
++					"import { Component } from \"@angular/core\"\n",
++					"%%tsrImports%%",
++					"\n\n",
++					"%%tsrExportStart%%{\n component: () => RootComponent\n }%%tsrExportEnd%%\n\n",
++					"@Component({\n selector: \"app-root-route\",\n imports: [Outlet],\n template: `<div>Hello \"%%tsrPath%%\"!</div><outlet />`\n})\nexport class RootComponent {}\n"
++				].join(""),
++				imports: {
++					tsrImports: () => "import { Outlet, createRootRoute } from '@analogjs/tanstack-angular-router';",
++					tsrExportStart: () => "export const Route = createRootRoute(",
++					tsrExportEnd: () => ");"
++				}
++			},
++			route: {
++				template: () => [
++					"import { Component } from \"@angular/core\"\n",
++					"%%tsrImports%%",
++					"\n\n",
++					"%%tsrExportStart%%{\n component: () => RouteComponent\n }%%tsrExportEnd%%\n\n",
++					"@Component({\n selector: \"app-route\",\n template: `<div>Hello \"%%tsrPath%%\"!</div>`\n})\nexport class RouteComponent {}\n"
++				].join(""),
++				imports: {
++					tsrImports: () => "import { createFileRoute } from '@analogjs/tanstack-angular-router';",
++					tsrExportStart: (routePath) => `export const Route = createFileRoute(${serializeRoutePath(routePath)})(`,
++					tsrExportEnd: () => ");"
++				}
++			},
++			lazyRoute: {
++				template: () => [
++					"import { Component } from \"@angular/core\"\n",
++					"%%tsrImports%%",
++					"\n\n",
++					"%%tsrExportStart%%{\n component: () => RouteComponent\n }%%tsrExportEnd%%\n\n",
++					"@Component({\n selector: \"app-route\",\n template: `<div>Hello \"%%tsrPath%%\"!</div>`\n})\nexport class RouteComponent {}\n"
++				].join(""),
++				imports: {
++					tsrImports: () => "import { createLazyFileRoute } from '@analogjs/tanstack-angular-router';",
++					tsrExportStart: (routePath) => `export const Route = createLazyFileRoute(${serializeRoutePath(routePath)})(`,
++					tsrExportEnd: () => ");"
++				}
++			}
++		};
+ 		default: throw new Error(`router-generator: Unknown target type: ${target}`);
+ 	}
+ }
+diff --git a/dist/cjs/transform/transform.cjs b/dist/cjs/transform/transform.cjs
+--- a/dist/cjs/transform/transform.cjs
++++ b/dist/cjs/transform/transform.cjs
+@@ -42,7 +42,7 @@ function transform({ ctx, source, filename, node }) {
+ 	const expectedCallee = getExpectedRouteConstructor(ctx.lazy);
+ 	const expectedRouteId = `${routeIdQuote}${ctx.routeId}${routeIdQuote}`;
+ 	const currentRouteId = source.slice(routeCall.routeIdArg.start, routeCall.routeIdArg.end);
+-	const targetModule = `@tanstack/${ctx.target}-router`;
++	const targetModule = ctx.target === "angular" ? "@analogjs/tanstack-angular-router" : `@tanstack/${ctx.target}-router`;
+ 	const imports = parseTargetImports(ast.program.body, source, targetModule);
+ 	const s = new magic_string.default(source);
+ 	let modified = false;
+diff --git a/dist/esm/transform/transform.js b/dist/esm/transform/transform.js
+--- a/dist/esm/transform/transform.js
++++ b/dist/esm/transform/transform.js
+@@ -39,7 +39,7 @@ function transform({ ctx, source, filename, node }) {
+ 	const expectedCallee = getExpectedRouteConstructor(ctx.lazy);
+ 	const expectedRouteId = `${routeIdQuote}${ctx.routeId}${routeIdQuote}`;
+ 	const currentRouteId = source.slice(routeCall.routeIdArg.start, routeCall.routeIdArg.end);
+-	const targetModule = `@tanstack/${ctx.target}-router`;
++	const targetModule = ctx.target === "angular" ? "@analogjs/tanstack-angular-router" : `@tanstack/${ctx.target}-router`;
+ 	const imports = parseTargetImports(ast.program.body, source, targetModule);
+ 	const s = new MagicString(source);
+ 	let modified = false;

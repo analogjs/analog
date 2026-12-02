@@ -1,0 +1,56 @@
+import { AsyncPipe } from '@angular/common';
+import { ChangeDetectionStrategy, Component, signal } from '@angular/core';
+import { createFileRoute } from '@analogjs/tanstack-angular-router';
+import { personServerFn, slowServerFn } from '../app/utils/deferred';
+
+export const Route = createFileRoute('/deferred')({
+  loader: async () => {
+    return {
+      deferredStuff: new Promise<string>((resolve) =>
+        setTimeout(() => resolve('Hello deferred!'), 2000),
+      ),
+      deferredPerson: slowServerFn({ data: 'Tanner Linsley' }),
+      person: await personServerFn({ data: 'John Doe' }),
+    };
+  },
+  component: () => DeferredComponent,
+});
+
+@Component({
+  selector: 'app-deferred',
+  imports: [AsyncPipe],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <div class="p-2">
+      @if (data(); as d) {
+        <div data-testid="regular-person">
+          {{ d.person.name }} - {{ d.person.randomNumber }}
+        </div>
+        @if (d.deferredPerson | async; as deferredPerson) {
+          <div data-testid="deferred-person">
+            {{ deferredPerson.name }} - {{ deferredPerson.randomNumber }}
+          </div>
+        } @else {
+          <div>Loading person...</div>
+        }
+        @if (d.deferredStuff | async; as deferredStuff) {
+          <h3 data-testid="deferred-stuff">{{ deferredStuff }}</h3>
+        } @else {
+          <div>Loading stuff...</div>
+        }
+      }
+      <div>Count: {{ count() }}</div>
+      <div>
+        <button type="button" (click)="increment()">Increment</button>
+      </div>
+    </div>
+  `,
+})
+class DeferredComponent {
+  protected readonly data = Route.loaderData();
+  protected readonly count = signal(0);
+
+  protected increment() {
+    this.count.update((value) => value + 1);
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "name": "tanstack-angular-router-devtools",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "projectType": "library",
+  "sourceRoot": "packages/tanstack-angular-router-devtools/src",
+  "implicitDependencies": ["vite-plugin-angular"],
+  "prefix": "analogjs",
+  "tags": ["type:release"],
+  "targets": {
+    "assert-deps": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "node tools/scripts/assert-project-dependency.mts tanstack-angular-router-devtools build vite-plugin-angular:build tanstack-angular-router:build"
+      }
+    },
+    "build": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "dependsOn": [
+        "assert-deps",
+        "vite-plugin-angular:build",
+        "vitest-angular:build",
+        "tanstack-angular-router:build"
+      ],
+      "outputs": ["{projectRoot}/dist"],
+      "options": {
+        "commands": [
+          "node tools/scripts/build-lib.mts tanstack-angular-router-devtools",
+          "node tools/scripts/verify-package-artifacts.mts tanstack-angular-router-devtools"
+        ],
+        "parallel": false
+      }
+    },
+    "test": {
+      "dependsOn": ["build", "^build"]
+    },
+    "version": {
+      "executor": "@jscutlery/semver:version",
+      "options": {
+        "preset": "conventional",
+        "tagPrefix": "router@"
+      }
+    }
+  }
+}
