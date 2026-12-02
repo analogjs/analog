@@ -929,6 +929,39 @@ describe('JIT resolveId', () => {
     expect(assetRE.test(virtualId)).toBe(false);
   });
 
+  it.each([{ jit: true }, { jit: false }])(
+    'should exclude .ts?raw ids from the transform filter (jit: $jit)',
+    (options) => {
+      const plugins = angular(options);
+      const mainPlugin = plugins.find(
+        (p) => p.name === '@analogjs/vite-plugin-angular',
+      );
+      expect(mainPlugin).toBeDefined();
+
+      const { include, exclude } = (mainPlugin as any).transform.filter.id as {
+        include: unknown[];
+        exclude: unknown[];
+      };
+      const matches = (patterns: unknown[], id: string) =>
+        patterns.some((p) =>
+          p instanceof RegExp
+            ? p.test(id)
+            : typeof p === 'string' && id.includes(p),
+        );
+      const shouldTransform = (id: string) =>
+        matches(include, id) && !matches(exclude, id);
+
+      expect(shouldTransform('/project/src/app/foo.ts?raw')).toBe(false);
+      expect(shouldTransform('/project/src/app/foo.cts?raw')).toBe(false);
+      expect(shouldTransform('/project/src/app/foo.mts?raw')).toBe(false);
+      expect(shouldTransform('/project/src/app/foo.ts?import&raw')).toBe(false);
+
+      expect(shouldTransform('/project/src/app/foo.ts')).toBe(true);
+      expect(shouldTransform('/project/src/app/foo.ts?t=12345')).toBe(true);
+      expect(shouldTransform('/project/src/app/foo.ts?component')).toBe(true);
+    },
+  );
+
   it('should resolve style ?inline imports to absolute ?inline paths', () => {
     const plugins = angular({ jit: true });
     const mainPlugin = plugins.find(
