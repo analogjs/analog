@@ -29,6 +29,7 @@ import {
 } from '../stylesheet-registry.js';
 import {
   DiagnosticModes,
+  hasAngularDecorators,
   injectViteIgnoreForHmrMetadata,
   mapTemplateUpdatesToFiles,
   toAngularCompilationFileReplacements,
@@ -645,8 +646,7 @@ export function compilationApiPlugin(
         // Angular decorators, and `@analogjs/platform` excludes `.ts` from
         // Vite's own transform. So serve Angular's output for any emitted
         // file; only the "not emitted" warning below is decorator-specific.
-        const isAngular =
-          /(Component|Directive|Pipe|Injectable|NgModule)\(/.test(code);
+        const isAngular = hasAngularDecorators(code);
 
         if (id.includes('.ts?')) {
           id = id.replace(/\?(.*)/, '');

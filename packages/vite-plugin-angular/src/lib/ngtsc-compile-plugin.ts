@@ -55,6 +55,7 @@ import type {
 } from './plugins/file-replacements.plugin.js';
 import {
   describeStylesheetContent,
+  hasAngularDecorators,
   injectViteIgnoreForHmrMetadata,
 } from './utils/compilation-shared.js';
 import { releaseCssPreprocessorWorkers } from './utils/css-preprocessor-workers.js';
@@ -1243,8 +1244,7 @@ export function ngtscCompilePlugin(
           // or Vite's built-in transform handle it. Warn if it looks like
           // an Angular file that should have been compiled.
           const isAngular =
-            !id.includes('@ng/component') &&
-            /(Component|Directive|Pipe|Injectable|NgModule)\(/.test(code);
+            !id.includes('@ng/component') && hasAngularDecorators(code);
           debugEmit('transform emit miss', {
             id,
             normalizedId: normalizeEmitterLookupId(id),

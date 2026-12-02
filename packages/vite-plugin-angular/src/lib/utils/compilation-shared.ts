@@ -26,6 +26,18 @@ export enum DiagnosticModes {
   All = Option | Syntactic | Semantic,
 }
 
+const ANGULAR_DECORATOR_RE =
+  /(?:^|[^A-Za-z0-9_$])@(?:Component|Directive|Pipe|Injectable|NgModule)\s*\(/;
+
+/**
+ * Returns whether source code contains an Angular class decorator
+ * (`@Component`, `@Directive`, `@Pipe`, `@Injectable`, `@NgModule`) without
+ * false positives on plain identifiers such as `encodeURIComponent(`.
+ */
+export function hasAngularDecorators(code: string): boolean {
+  return ANGULAR_DECORATOR_RE.test(code);
+}
+
 export function injectViteIgnoreForHmrMetadata(code: string): string {
   let patched = code.replace(
     /\bimport\(([a-zA-Z_$][\w$]*\.\u0275\u0275getReplaceMetadataURL)/g,
