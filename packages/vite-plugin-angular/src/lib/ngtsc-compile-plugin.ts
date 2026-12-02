@@ -1145,7 +1145,12 @@ export function ngtscCompilePlugin(
       filter: {
         id: {
           include: [TS_EXT_REGEX],
-          exclude: [/node_modules/, 'type=script', '@ng/component'],
+          exclude: [
+            /node_modules/,
+            'type=script',
+            '@ng/component',
+            /[?&]raw\b/,
+          ],
         },
       },
       async handler(code, id) {
