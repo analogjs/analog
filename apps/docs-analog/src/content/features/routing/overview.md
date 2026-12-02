@@ -384,7 +384,7 @@ for (const route of routes) {
 }
 ```
 
-Each call performs a fresh filesystem scan and applies the same app-local precedence and collision rules as Analog's typed route generator. `collisions` reports the conflicting `fullPath`, `keptFile`, `droppedFile`, and whether both sources tied in priority (`samePriority`).
+Each call performs a fresh filesystem scan and applies the same app-local precedence and collision rules as Analog's typed route generator. `sourceFile` is relative to `root` for app files (e.g. `/src/app/pages/info.page.ts`) and relative to `workspaceRoot` for files from `additionalPagesDirs` or `additionalContentDirs` (e.g. `/libs/shared/src/pages/about.page.ts`). `discoverFileRoutes()` does not log collision warnings; `collisions` reports each conflicting `fullPath`, `keptFile`, `droppedFile`, and whether both sources tied in priority (`samePriority`).
 
 ## Visualizing and Debugging Routes
 

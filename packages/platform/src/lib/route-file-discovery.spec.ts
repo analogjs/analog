@@ -162,4 +162,22 @@ describe('watcher scope', () => {
       discovery.isAppLocal('/apps/app-extra/src/app/pages/about.page.ts'),
     ).toBe(false);
   });
+
+  it('classifies app-local files when root is filesystem root', () => {
+    const discovery = createRouteFileDiscovery({
+      root: '/',
+      workspaceRoot: '/',
+      additionalPagesDirs: [],
+      additionalContentDirs: [],
+    });
+    expect(
+      discovery.getDiscoveredFileKind('/src/app/pages/about.page.ts'),
+    ).toBe('route');
+    expect(discovery.getDiscoveredFileKind('/src/content/post.md')).toBe(
+      'content',
+    );
+    expect(
+      discovery.getDiscoveredFileKind('/src/app/pages/about.server.ts'),
+    ).toBe('server');
+  });
 });

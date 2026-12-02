@@ -116,15 +116,18 @@ export function createRouteFileDiscovery(
     return path.endsWith('.page.ts') || path.endsWith('.page.tsrx');
   }
 
+  const appLocalDir = (dir: string) =>
+    root === '/' ? `/${dir}` : `${root}/${dir}`;
+
   function getAppLocalFileKind(path: string): 'route' | 'content' | null {
     if (
       path.endsWith('.md') &&
       ['src/app/pages', 'src/content'].some((dir) =>
-        isWithinDir(path, `${root}/${dir}`),
+        isWithinDir(path, appLocalDir(dir)),
       )
     )
       return 'content';
-    if (isPageFile(path) && isWithinDir(path, `${root}/src/app/pages`))
+    if (isPageFile(path) && isWithinDir(path, appLocalDir('src/app/pages')))
       return 'route';
     return null;
   }
@@ -147,7 +150,7 @@ export function createRouteFileDiscovery(
     }
     if (
       normalized.endsWith('.server.ts') &&
-      [`${root}/src/app/pages`, ...additionalPagesRoots].some((dir) =>
+      [appLocalDir('src/app/pages'), ...additionalPagesRoots].some((dir) =>
         isWithinDir(normalized, dir),
       )
     ) {
@@ -158,8 +161,8 @@ export function createRouteFileDiscovery(
 
   function scanRouteFiles(): string[] {
     const appLocalGlobs = [
-      `${root}/src/app/pages/**/*.page.ts`,
-      `${root}/src/app/pages/**/*.page.tsrx`,
+      `${appLocalDir('src/app/pages')}/**/*.page.ts`,
+      `${appLocalDir('src/app/pages')}/**/*.page.tsrx`,
     ];
     const additionalGlobs = additionalPagesRoots.flatMap((dir) => [
       `${dir}/**/*.page.ts`,
@@ -187,8 +190,8 @@ export function createRouteFileDiscovery(
 
   function scanContentFiles(): string[] {
     const appLocalGlobs = [
-      `${root}/src/app/pages/**/*.md`,
-      `${root}/src/content/**/*.md`,
+      `${appLocalDir('src/app/pages')}/**/*.md`,
+      `${appLocalDir('src/content')}/**/*.md`,
     ];
     const additionalGlobs = additionalContentRoots.map(
       (dir) => `${dir}/**/*.md`,

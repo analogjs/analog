@@ -21,9 +21,13 @@ export interface DiscoverFileRoutesOptions {
    * `searchForWorkspaceRoot(root)`.
    */
   workspaceRoot?: string;
-  /** Additional page directories to scan (e.g. from `discoverLibraryRoutes()`). */
+  /**
+   * Additional page directories to scan (e.g. from `discoverLibraryRoutes()`).
+   * Relative paths and leading-`/` paths outside `workspaceRoot` resolve against
+   * `workspaceRoot` (e.g. `/libs/shared` -> `<workspaceRoot>/libs/shared`).
+   */
   additionalPagesDirs?: readonly string[];
-  /** Additional content directories to scan (e.g. from `discoverLibraryRoutes()`). */
+  /** Additional content directories to scan. Uses the same path rules as `additionalPagesDirs`. */
   additionalContentDirs?: readonly string[];
 }
 
