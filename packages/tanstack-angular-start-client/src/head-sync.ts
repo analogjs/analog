@@ -23,19 +23,21 @@ function getLinkKey(entry: Record<string, unknown>): string | null {
   return `${rel}:${href}`;
 }
 
+function attributeValue(value: unknown): string | null {
+  if (value == null || value === false) return null;
+  return value === true ? '' : String(value);
+}
+
 function setElementAttributes(
   el: Element,
   attrs: Record<string, unknown>,
 ): void {
   for (const [key, value] of Object.entries(attrs)) {
-    if (value === undefined || value === false || value === null) continue;
+    const text = attributeValue(value);
+    if (text === null) continue;
     const attrName =
       key === 'className' ? 'class' : key === 'httpEquiv' ? 'http-equiv' : key;
-    if (value === true) {
-      el.setAttribute(attrName, '');
-    } else {
-      el.setAttribute(attrName, String(value));
-    }
+    el.setAttribute(attrName, text);
   }
 }
 
@@ -127,7 +129,16 @@ export function syncDocumentHead(
   }
 
   for (const [key, entry] of linkEntries) {
-    if (existingLinks.has(key)) continue;
+    const existing = existingLinks.get(key);
+    if (existing) {
+      const media = attributeValue(entry['media']);
+      if (media === null) {
+        existing.removeAttribute('media');
+      } else if (existing.getAttribute('media') !== media) {
+        existing.media = media;
+      }
+      continue;
+    }
     const rel = typeof entry['rel'] === 'string' ? entry['rel'] : '';
     const href = typeof entry['href'] === 'string' ? entry['href'] : '';
     // Avoid duplicating SSR-rendered or static links with the same rel+href

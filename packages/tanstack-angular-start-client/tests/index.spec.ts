@@ -94,4 +94,35 @@ describe('tanstack-angular-start-client', () => {
     expect(document.querySelector('link[rel="canonical"]')).toBeNull();
     expect(document.querySelectorAll('link[rel="stylesheet"]').length).toBe(1);
   });
+
+  it('updates and clears media on the same SSR-rendered stylesheet', () => {
+    const doc = document.implementation.createHTMLDocument();
+    doc.head.innerHTML =
+      '<link rel="stylesheet" href="data:text/css," media="print" data-tsr-head>';
+    const link = doc.querySelector('link')!;
+    const stylesheet = { rel: 'stylesheet', href: 'data:text/css,' };
+
+    syncDocumentHead(doc, [{ links: [{ ...stylesheet, media: 'screen' }] }]);
+    expect(link.media).toBe('screen');
+
+    syncDocumentHead(doc, [{ links: [stylesheet] }]);
+    expect(link.hasAttribute('media')).toBe(false);
+    expect(doc.querySelectorAll('link')).toHaveLength(1);
+    expect(doc.querySelector('link')).toBe(link);
+  });
+
+  it('preserves the media of a matching static stylesheet', () => {
+    const doc = document.implementation.createHTMLDocument();
+    doc.head.innerHTML =
+      '<link rel="stylesheet" href="data:text/css," media="print">';
+
+    syncDocumentHead(doc, [
+      {
+        links: [{ rel: 'stylesheet', href: 'data:text/css,', media: 'screen' }],
+      },
+    ]);
+
+    expect(doc.querySelector('link')?.media).toBe('print');
+    expect(doc.querySelectorAll('link')).toHaveLength(1);
+  });
 });
