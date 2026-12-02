@@ -155,6 +155,27 @@ export function extractRouteParams(routePath: string): RouteParamInfo[] {
   return params;
 }
 
+export interface RouteManifestOptions {
+  /** Whether to log route collisions with `console.warn`. Defaults to `true`. */
+  warnOnCollision?: boolean;
+}
+
+const INDEX_FILE_RE = /\/index\.(page\.)?(ts|tsrx|js|md)$/;
+const LAYOUT_FILE_RE = /\.(page\.)?(ts|tsrx|js)$/;
+
+function isIndexFile(filename: string): boolean {
+  return INDEX_FILE_RE.test(filename);
+}
+
+function isLayoutIndexPair(a: string, b: string): boolean {
+  if (INDEX_FILE_RE.test(a) && LAYOUT_FILE_RE.test(b)) {
+    const dir = a.replace(INDEX_FILE_RE, '');
+    const layout = b.replace(LAYOUT_FILE_RE, '');
+    return dir === layout;
+  }
+  return false;
+}
+
 /**
  * Generates a route manifest from a list of discovered filenames.
  *
@@ -165,15 +186,17 @@ export function extractRouteParams(routePath: string): RouteParamInfo[] {
 export function generateRouteManifest(
   filenames: string[],
   collisionPriority?: (filename: string) => number,
+  options?: RouteManifestOptions,
 ): RouteManifest {
   const routes: RouteEntry[] = [];
   const collisions: RouteCollision[] = [];
   const sharedFullPaths = new Set<string>();
   const seenByFullPath = new Map<
     string,
-    { filename: string; priority: number }
+    { filename: string; priority: number }[]
   >();
   const getPriority = collisionPriority ?? getCollisionPriority;
+  const warnOnCollision = options?.warnOnCollision ?? true;
 
   // Prefer app-local route files over shared/external sources when two files
   // resolve to the same URL. This keeps `additionalPagesDirs` additive instead
@@ -214,45 +237,46 @@ export function generateRouteManifest(
     // fullPath without collision. The Angular router handles them as nested
     // layout routes, not competing page components.
     if (!isPathlessLayout) {
-      if (seenByFullPath.has(collisionKey)) {
-        const winner = seenByFullPath.get(collisionKey)!;
-        if (winner.filename === filename) {
+      const seen = seenByFullPath.get(collisionKey);
+      if (seen) {
+        if (seen.some((entry) => entry.filename === filename)) {
           continue;
         }
         // A layout file (e.g., docs.page.ts) and its index child
         // (e.g., docs/index.page.ts) intentionally share the same route
         // path — the layout wraps the index as a parent-child pair.
-        const isLayoutIndexPair = (a: string, b: string) => {
-          const indexRe = /\/index\.(page\.)?(ts|tsrx|js|md)$/;
-          const layoutRe = /\.(page\.)?(ts|tsrx|js)$/;
-          if (indexRe.test(a) && layoutRe.test(b)) {
-            const dir = a.replace(indexRe, '');
-            const layout = b.replace(layoutRe, '');
-            return dir === layout;
-          }
-          return false;
-        };
         if (
-          isLayoutIndexPair(winner.filename, filename) ||
-          isLayoutIndexPair(filename, winner.filename)
+          seen.length === 1 &&
+          (isLayoutIndexPair(seen[0].filename, filename) ||
+            isLayoutIndexPair(filename, seen[0].filename))
         ) {
+          seen.push({ filename, priority: currentPriority });
           sharedFullPaths.add(fullPath);
+        } else {
+          const winner =
+            seen.find(
+              (entry) => isIndexFile(entry.filename) === isIndexFile(filename),
+            ) ?? seen[0];
+          collisions.push({
+            fullPath,
+            keptFile: winner.filename,
+            droppedFile: filename,
+            samePriority: winner.priority === currentPriority,
+          });
+          if (warnOnCollision) {
+            console.warn(
+              `[Analog] Route collision: '${fullPath}' is defined by both ` +
+                `'${winner.filename}' and '${filename}'. ` +
+                `Keeping '${winner.filename}' based on route source precedence and skipping duplicate.`,
+            );
+          }
           continue;
         }
-        collisions.push({
-          fullPath,
-          keptFile: winner.filename,
-          droppedFile: filename,
-          samePriority: winner.priority === currentPriority,
-        });
-        console.warn(
-          `[Analog] Route collision: '${fullPath}' is defined by both ` +
-            `'${winner.filename}' and '${filename}'. ` +
-            `Keeping '${winner.filename}' based on route source precedence and skipping duplicate.`,
-        );
-        continue;
+      } else {
+        seenByFullPath.set(collisionKey, [
+          { filename, priority: currentPriority },
+        ]);
       }
-      seenByFullPath.set(collisionKey, { filename, priority: currentPriority });
     }
 
     const segments = toRouteFileKey(filename).split('/');
@@ -285,7 +309,9 @@ export function generateRouteManifest(
     const aW = getRouteWeight(a.fullPath);
     const bW = getRouteWeight(b.fullPath);
     if (aW !== bW) return aW - bW;
-    return a.fullPath.localeCompare(b.fullPath);
+    const byPath = a.fullPath.localeCompare(b.fullPath);
+    if (byPath !== 0) return byPath;
+    return a.id.localeCompare(b.id);
   });
 
   const routeByFullPath = canonicalRoutesByFullPath(routes);
@@ -294,17 +320,14 @@ export function generateRouteManifest(
 
   for (const route of routes) {
     // Use structural id-based parent lookup for any route whose id
-    // contains a group segment — this wires group children (e.g.
-    // /(auth)/sign-up) to their pathless layout parent (/(auth)).
-    // This also correctly handles nested groups like
-    // /dashboard/(settings)/profile: findNearestParentById walks up
-    // id segments and finds /(settings) if it exists, otherwise falls
-    // through to fullPathParent which resolves to /dashboard.
-    // Non-group routes always use the canonical fullPath-based lookup.
+    // contains a group segment (wiring group children to their pathless
+    // layout parent) or for index routes (wiring docs/index to docs).
+    // Non-group, non-index routes use the canonical fullPath-based lookup.
     const hasGroupSegment = route.id.includes('/(');
-    const structuralParent = hasGroupSegment
-      ? findNearestParentById(route.id, routeById)
-      : undefined;
+    const structuralParent =
+      hasGroupSegment || route.isIndex
+        ? findNearestParentById(route.id, routeById)
+        : undefined;
     const fullPathParent = findNearestParentRoute(
       route.fullPath,
       routeByFullPath,

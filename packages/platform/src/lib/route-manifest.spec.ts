@@ -368,8 +368,37 @@ describe('generateRouteManifest', () => {
 
     expect(manifest.collisions).toHaveLength(0);
     expect(spy).not.toHaveBeenCalled();
+    expect(manifest.routes).toHaveLength(2);
+    const layout = manifest.routes.find((r) => r.id === '/docs')!;
+    const index = manifest.routes.find((r) => r.id === '/docs/index')!;
+    expect(index.parentId).toBe('/docs');
+    expect(index.layouts).toEqual(['/src/app/pages/docs.page.ts']);
+    expect(layout.children).toEqual(['/docs/index']);
+    expect(manifest.sharedFullPaths.has('/docs')).toBe(true);
 
     spy.mockRestore();
+  });
+
+  it('records a collision when a third file conflicts with a layout + index pair', () => {
+    const manifest = generateRouteManifest(
+      [
+        '/src/app/pages/docs.page.ts',
+        '/src/app/pages/docs/index.page.ts',
+        '/src/app/pages/docs/index.md',
+      ],
+      undefined,
+      { warnOnCollision: false },
+    );
+
+    expect(manifest.routes).toHaveLength(2);
+    expect(manifest.collisions).toEqual([
+      {
+        fullPath: '/docs',
+        keptFile: '/src/app/pages/docs/index.md',
+        droppedFile: '/src/app/pages/docs/index.page.ts',
+        samePriority: true,
+      },
+    ]);
   });
 
   it('does not record a collision when the same file appears twice', () => {
