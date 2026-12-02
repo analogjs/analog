@@ -91,6 +91,22 @@ it('server-ngh should only mark projected nodes for hydrated islands', async () 
   expect(stat.html).not.toContain('analog-slot:');
 });
 
+it('server should keep server mode enabled when it starts undefined', async () => {
+  vi.stubGlobal('ngServerMode', undefined);
+
+  try {
+    const [, render] = renderers[0];
+    const first = await render({ title: 'First island' }, {});
+    const second = await render({ title: 'Second island' }, {});
+
+    expect(first.html).toContain('<h2>First island</h2>');
+    expect(second.html).toContain('<h2>Second island</h2>');
+    expect(globalThis.ngServerMode).toBe(true);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 describe.each(renderers)('%s renderToStaticMarkup', (_name, render) => {
   it('should bind inputs and project children', async () => {
     const { html } = await render({ title: 'Card', ignored: 'x' }, children);

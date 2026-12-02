@@ -50,6 +50,9 @@ async function renderToStaticMarkup(
 
   const elementTag = getComponentElementTag(mirror);
 
+  // The SSR bundle can fold away platformServer's server-mode initialization.
+  globalThis.ngServerMode = true;
+
   const platformRef = platformServer();
   const document = platformRef.injector.get(DOCUMENT);
   document.body.innerHTML = `<${elementTag}></${elementTag}>`;
