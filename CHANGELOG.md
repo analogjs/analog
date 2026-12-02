@@ -1,3 +1,13 @@
+# [3.1.0-beta.4](https://github.com/analogjs/analog/compare/v3.1.0-beta.3...v3.1.0-beta.4) (2026-12-02)
+
+### Bug Fixes
+
+- update stylesheet media on TanStack Start navigation ([#2900](https://github.com/analogjs/analog/issues/2900)) ([ab1aac2](https://github.com/analogjs/analog/commit/ab1aac25a3c6fcbacb3cc9c520fdbc4b10f8a896))
+
+### Features
+
+- **router:** add TanStack Start and TanStack Router packages for Angular ([#2898](https://github.com/analogjs/analog/issues/2898)) ([c513d40](https://github.com/analogjs/analog/commit/c513d406aa06927f722b5f7df274b85a5cdddf39))
+
 # [3.1.0-beta.3](https://github.com/analogjs/analog/compare/v3.1.0-beta.2...v3.1.0-beta.3) (2026-12-02)
 
 ### Features
