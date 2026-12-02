@@ -1,3 +1,9 @@
+# [3.1.0-beta.6](https://github.com/analogjs/analog/compare/v3.1.0-beta.5...v3.1.0-beta.6) (2026-12-02)
+
+### Bug Fixes
+
+- **astro-angular:** avoid destroying the SSR platform twice ([#2903](https://github.com/analogjs/analog/issues/2903)) ([68168e1](https://github.com/analogjs/analog/commit/68168e1e720f015715acb67f61be162615ed970e))
+
 # [3.1.0-beta.5](https://github.com/analogjs/analog/compare/v3.1.0-beta.4...v3.1.0-beta.5) (2026-12-02)
 
 ### Bug Fixes
