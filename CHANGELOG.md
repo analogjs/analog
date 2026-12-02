@@ -1,3 +1,9 @@
+# [3.1.0-beta.5](https://github.com/analogjs/analog/compare/v3.1.0-beta.4...v3.1.0-beta.5) (2026-12-02)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** exclude ?raw .ts imports in ngtsc compile plugin ([#2904](https://github.com/analogjs/analog/issues/2904)) ([8f26e31](https://github.com/analogjs/analog/commit/8f26e319ff50bfd24327d2403ea631bd502d61c7))
+
 # [3.1.0-beta.4](https://github.com/analogjs/analog/compare/v3.1.0-beta.3...v3.1.0-beta.4) (2026-12-02)
 
 ### Bug Fixes
