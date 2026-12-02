@@ -1,6 +1,7 @@
 import { encapsulateStyle } from '@angular/compiler';
 import { Plugin } from 'vite';
 import { debugStylesV } from './utils/debug.js';
+import { normalizeSelectorWhitespace } from './utils/normalize-selector-whitespace.js';
 
 const DIRECT_COMPONENT_STYLE_RE = /\?direct&(?=ngcomp(=|&|$))/;
 const COMPONENT_STYLE_WRAPPER_RE = /\?ngcomp(=|&|$)/;
@@ -94,7 +95,10 @@ export function encapsulateViteCssOutput(
   const match = VITE_CSS_CONST_RE.exec(code);
   if (match) {
     const css = JSON.parse(match[1]) as string;
-    const encapsulated = encapsulateStyle(css, componentId);
+    const encapsulated = encapsulateStyle(
+      normalizeSelectorWhitespace(css),
+      componentId,
+    );
     return (
       code.slice(0, match.index) +
       `const __vite__css = ${JSON.stringify(encapsulated)}` +
@@ -102,5 +106,5 @@ export function encapsulateViteCssOutput(
     );
   }
 
-  return encapsulateStyle(code, componentId);
+  return encapsulateStyle(normalizeSelectorWhitespace(code), componentId);
 }
