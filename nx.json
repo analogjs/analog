@@ -106,7 +106,6 @@
         "apps/docs-analog/**/*",
         "apps/tailwind-debug-app/**/*",
         "apps/tanstack-query-app/**/*",
-        "apps/tanstack-router-app/**/*",
         "libs/top-bar/**/*",
         "packages/astro-angular/**/*",
         "packages/content/**/*",

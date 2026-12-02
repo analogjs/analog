@@ -45,6 +45,7 @@
       }
     },
     "test": {
+      "executor": "nx:run-commands",
       "dependsOn": [
         "vite-plugin-angular:build",
         "vitest-angular:build",
@@ -55,7 +56,11 @@
       "outputs": [
         "{projectRoot}/coverage",
         "{workspaceRoot}/coverage/apps/tanstack-router-app"
-      ]
+      ],
+      "options": {
+        "cwd": "apps/tanstack-router-app",
+        "command": "pnpm exec vitest run"
+      }
     },
     "typecheck": {
       "executor": "nx:run-commands",
