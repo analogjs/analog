@@ -15,7 +15,10 @@ import {
 } from './angular-build-context.js';
 import {
   getComponentStyleSheetMeta,
+  getComponentStyleWrapperId,
   isComponentStyleSheet,
+  isComponentStyleWrapper,
+  isDirectComponentStyleSheet,
 } from './encapsulation-plugin.js';
 import type {
   StylePreprocessor,
@@ -321,7 +324,7 @@ export function diagnoseComponentStylesheetPipeline(
   }
 
   if (
-    trackedRequestIds.some((id) => id.includes('?ngcomp=')) &&
+    trackedRequestIds.some(isComponentStyleWrapper) &&
     wrapperModules.length === 0
   ) {
     anomalies.push('tracked_wrapper_missing_from_module_graph');
@@ -331,7 +334,7 @@ export function diagnoseComponentStylesheetPipeline(
   }
 
   if (
-    trackedRequestIds.every((id) => !id.includes('?ngcomp=')) &&
+    trackedRequestIds.every((id) => !isComponentStyleWrapper(id)) &&
     wrapperModules.length === 0
   ) {
     anomalies.push('wrapper_not_yet_tracked');
@@ -407,14 +410,14 @@ export async function findComponentStylesheetWrapperModules(
   for (const requestId of stylesheetRegistry?.getRequestIdsForSource(
     sourcePath ?? '',
   ) ?? []) {
-    if (requestId.includes('?ngcomp=')) {
+    if (isComponentStyleWrapper(requestId)) {
       directRequestIds.add(requestId);
     }
   }
 
   const candidateWrapperIds = [...directRequestIds]
-    .filter((id) => id.includes('?direct&ngcomp='))
-    .map((id) => id.replace('?direct&ngcomp=', '?ngcomp='));
+    .filter(isDirectComponentStyleSheet)
+    .map(getComponentStyleWrapperId);
 
   const lookupHits: Array<{
     candidate: string;
@@ -665,10 +668,11 @@ export async function handleDirectComponentStyleHmr(options: {
 
   // A css-update needs a live direct request or a known wrapper. Vite's CSS
   // hot replacement does not search shadow roots.
-  const trackedWrapperRequestIds = trackedRequestIds.filter((id) =>
-    id.includes('?ngcomp='),
+  const trackedWrapperRequestIds = trackedRequestIds.filter(
+    isComponentStyleWrapper,
   );
-  const isLiveDirectRequest = !!directModule.id?.includes('?direct&ngcomp=');
+  const isLiveDirectRequest =
+    !!directModule.id && isDirectComponentStyleSheet(directModule.id);
   const canUseCssUpdate =
     encapsulation !== 'shadow' &&
     (wrapperModules.length > 0 ||

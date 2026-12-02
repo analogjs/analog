@@ -70,7 +70,10 @@
       "kind": "package",
       "color": "0e8a16",
       "description": "Changes in @analogjs/vite-plugin-angular",
-      "prefixes": ["packages/vite-plugin-angular/"]
+      "prefixes": [
+        "packages/vite-plugin-angular/",
+        "packages/vite-plugin-angular-tools/"
+      ]
     },
     {
       "scope": "vite-plugin-nitro",
@@ -127,11 +130,11 @@
         ".github/PULL_REQUEST_TEMPLATE.md",
         ".github/pr-scope-map.json",
         "AGENTS.md",
-        "commitlint.config.cjs",
+        "commitlint.config.ts",
         "nx.json",
         "package.json",
         "pnpm-workspace.yaml",
-        "release.config.cjs",
+        "release.config.ts",
         "server.mjs",
         "tsconfig.base.json"
       ]

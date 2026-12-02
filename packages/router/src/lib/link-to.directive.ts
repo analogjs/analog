@@ -71,6 +71,7 @@ export type LinkToInput<From = undefined> =
         'skipLocationChange',
         'replaceUrl',
         'state',
+        'info',
       ],
     },
   ],

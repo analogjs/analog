@@ -63,7 +63,39 @@ Import `LinkTo` from `@analogjs/router` into your component's `imports` and bind
 
 The generated route table checks the path, required named parameters, and their value types together. Static routes accept string shorthand, such as `linkTo="/shipping"` or `[linkTo]="'/shipping'"`. Only generated routes with no parameters allow this shorthand; dynamic and catch-all routes require a destination object. Unknown paths, unrestricted `string` values, positional command arrays, and `UrlTree` values are rejected with `strictTemplates` enabled. Use the destination object with `query` and `hash` to add query parameters and fragments, including for static routes. Binding `null` or `undefined` disables the link.
 
-`LinkTo` composes Angular's `RouterLink`, preserving href generation, navigation, modifier clicks, and target behavior. It exposes `target`, `queryParamsHandling`, `preserveFragment`, `skipLocationChange`, `replaceUrl`, and `state`. Import Angular's `RouterLinkActive` separately to use active classes on the link or an ancestor. Use `[linkTo]` on its own; do not also apply `[routerLink]` to the same element.
+`LinkTo` composes Angular's `RouterLink`, preserving href generation, navigation, modifier clicks, and target behavior. It exposes `target`, `queryParamsHandling`, `preserveFragment`, `skipLocationChange`, `replaceUrl`, `state`, and `info`. Import Angular's `RouterLinkActive` separately to use active classes on the link or an ancestor. Use `[linkTo]` on its own; do not also apply `[routerLink]` to the same element.
+
+### Control scrolling per link
+
+Angular 22.3 added a `scroll` input to `RouterLink`. `LinkTo` does not forward it, because it supports Angular versions without that input. On Angular 22.3 or later, build the destination with [`toRoute`](#build-link-data-in-typescript) and bind it to Angular's `RouterLink`:
+
+```ts
+import { Component } from '@angular/core';
+import { RouterLink } from '@angular/router';
+import { toRoute } from '@analogjs/router';
+
+@Component({
+  imports: [RouterLink],
+  template: `
+    <a
+      [routerLink]="reviews.path"
+      [queryParams]="reviews.queryParams"
+      [fragment]="reviews.fragment"
+      [scroll]="'manual'"
+    >
+      Reviews
+    </a>
+  `,
+})
+export class ProductTabs {
+  readonly reviews = toRoute('/products/[id]', {
+    params: { id: 42 },
+    query: { tab: 'reviews' },
+  });
+}
+```
+
+The path and parameters are still checked when the link is built. For programmatic navigation, pass `scroll` in the navigation options of [`injectNavigate`](#navigate-programmatically), such as `navigate('/search', { query: { page: 2 } }, { scroll: 'manual' })`.
 
 Dynamic parameters accept strings or numbers. Numbers are converted to strings when building links and navigating. Required catch-all parameters accept non-empty arrays of string or number segments; optional catch-all parameters may be omitted or empty. For required catch-all arrays stored in variables, use the tuple type `[string | number, ...(string | number)[]]` to preserve the non-empty guarantee. Query values are strings, numbers, booleans, or arrays of them. Like parameters, they are converted to strings, so they read back as strings. A `null` or `undefined` value omits the key, or removes it when `queryParamsHandling` is `'merge'`. `hash` supplies the fragment. URL path segments are encoded automatically.
 

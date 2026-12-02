@@ -1,3 +1,39 @@
+# [3.1.0-beta.2](https://github.com/analogjs/analog/compare/v3.1.0-beta.1...v3.1.0-beta.2) (2026-12-02)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** align NGP type checking and component styles with Angular ([#2887](https://github.com/analogjs/analog/issues/2887)) ([de584fe](https://github.com/analogjs/analog/commit/de584fed0f7ed13ff29c93278e9ca88f15a7df38))
+
+# [3.1.0-beta.1](https://github.com/analogjs/analog/compare/v3.0.2-beta.4...v3.1.0-beta.1) (2026-12-01)
+
+### Features
+
+- **router:** forward RouterLink info input from LinkTo ([#2893](https://github.com/analogjs/analog/issues/2893)) ([07b77e9](https://github.com/analogjs/analog/commit/07b77e973cf84dc3a1e517169ff640270f0b59eb)), closes [analogjs/analog#2892](https://github.com/analogjs/analog/issues/2892)
+
+## [3.0.2-beta.4](https://github.com/analogjs/analog/compare/v3.0.2-beta.3...v3.0.2-beta.4) (2026-12-01)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** report every build diagnostic with its location ([#2890](https://github.com/analogjs/analog/issues/2890)) ([afb17f0](https://github.com/analogjs/analog/commit/afb17f0ede640a71c49dcb478266e42a70cd0ac7))
+
+## [3.0.2-beta.3](https://github.com/analogjs/analog/compare/v3.0.2-beta.2...v3.0.2-beta.3) (2026-12-01)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** serve styles requested without a component id ([#2889](https://github.com/analogjs/analog/issues/2889)) ([14e67ce](https://github.com/analogjs/analog/commit/14e67ced48a3269fc41b4605ba0c8a0003f25242))
+
+## [3.0.2-beta.2](https://github.com/analogjs/analog/compare/v3.0.2-beta.1...v3.0.2-beta.2) (2026-12-01)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** report type diagnostics during vite build ([#2880](https://github.com/analogjs/analog/issues/2880)) ([37ccf1f](https://github.com/analogjs/analog/commit/37ccf1f55b7f714de88ef29e062f76c14b7f795d))
+
+## [3.0.2-beta.1](https://github.com/analogjs/analog/compare/v3.0.1...v3.0.2-beta.1) (2026-11-30)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** match fileReplacements by resolved path ([#2879](https://github.com/analogjs/analog/issues/2879)) ([040feb1](https://github.com/analogjs/analog/commit/040feb103ef33eb2c7b110ed3b6e7698f4962c10))
+
 ## [3.0.1](https://github.com/analogjs/analog/compare/v3.0.0...v3.0.1) (2026-11-30)
 
 ### Bug Fixes

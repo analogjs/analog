@@ -45,6 +45,7 @@ vi.mock('./utils/devkit.js', async (importOriginal) => {
 import {
   angular,
   createFsWatcherCacheInvalidator,
+  diagnoseComponentStylesheetPipeline,
   evictDeletedFileMetadata,
   findTemplateOwnerModules,
   findComponentStylesheetWrapperModules,
@@ -630,15 +631,64 @@ describe('findComponentStylesheetWrapperModules', () => {
       '/abc123.css?ngcomp=ng-c1&e=0',
     );
   });
+
+  it('recovers the js wrapper module from a direct request without a component id', async () => {
+    const wrapperModule = {
+      id: '/abc123.css?ngcomp&e=2',
+      file: '/abc123.css',
+      url: '/abc123.css?ngcomp&e=2',
+      type: 'js',
+    } as any;
+    const directModule = {
+      id: '/abc123.css?direct&ngcomp&e=2',
+      file: '/abc123.css',
+      url: '/abc123.css?direct&ngcomp&e=2',
+      type: 'css',
+    } as any;
+    const server = {
+      moduleGraph: {
+        getModuleByUrl: vi.fn().mockImplementation((id: string) => {
+          return id === '/abc123.css?ngcomp&e=2' ? wrapperModule : undefined;
+        }),
+        getModuleById: vi.fn(),
+      },
+    } as any;
+    const stylesheetRegistry = {
+      resolveExternalSource: vi.fn().mockImplementation((id: string) => {
+        return id === 'abc123.css'
+          ? '/workspace/apps/demo/src/app/demo.component.css'
+          : undefined;
+      }),
+      getRequestIdsForSource: vi
+        .fn()
+        .mockReturnValue(['/abc123.css?direct&ngcomp&e=2']),
+    } as any;
+
+    const result = await findComponentStylesheetWrapperModules(
+      server,
+      '/workspace/apps/demo/src/app/demo.component.css',
+      directModule,
+      [directModule],
+      stylesheetRegistry,
+    );
+
+    expect(result).toEqual([wrapperModule]);
+    expect(server.moduleGraph.getModuleByUrl).toHaveBeenCalledWith(
+      '/abc123.css?ngcomp&e=2',
+    );
+  });
 });
 
 describe('handleDirectComponentStyleHmr', () => {
   // A browser loads an external component stylesheet through a <link>, so
   // only the `?direct&ngcomp=` CSS module exists, with no JS wrapper module.
-  async function editLinkedStylesheet(encapsulation: string) {
+  async function editLinkedStylesheet(
+    encapsulation: string,
+    ngcomp = 'ngcomp=ng-c1',
+  ) {
     const file = '/workspace/src/app/demo.component.css';
     const sourceModule = { id: file, file, url: file, type: 'css' } as any;
-    const directId = `${file}?direct&ngcomp=ng-c1&e=${encapsulation}`;
+    const directId = `${file}?direct&${ngcomp}&e=${encapsulation}`;
     const directModule = { id: directId, file, url: directId, type: 'css' };
     const server = {
       ws: { send: vi.fn() },
@@ -677,6 +727,23 @@ describe('handleDirectComponentStyleHmr', () => {
     ]);
   });
 
+  it('sends a css-update for a stylesheet without a component id', async () => {
+    const payloads = await editLinkedStylesheet('2', 'ngcomp');
+
+    expect(payloads).toEqual([
+      {
+        type: 'update',
+        updates: [
+          expect.objectContaining({
+            type: 'css-update',
+            path: '/workspace/src/app/demo.component.css?direct&ngcomp&e=2',
+            acceptedPath: '/workspace/src/app/demo.component.css',
+          }),
+        ],
+      },
+    ]);
+  });
+
   it('reloads for a shadow DOM stylesheet', async () => {
     const payloads = await editLinkedStylesheet('3');
 
@@ -684,6 +751,36 @@ describe('handleDirectComponentStyleHmr', () => {
     expect(payloads).not.toContainEqual(
       expect.objectContaining({ type: 'update' }),
     );
+  });
+});
+
+describe('diagnoseComponentStylesheetPipeline', () => {
+  it('reports the tracked wrapper of a stylesheet without a component id', () => {
+    const file = '/workspace/src/app/demo.component.css';
+    const registry = new AnalogStylesheetRegistry();
+    registry.registerExternalRequest('abc123.css', file);
+    registry.registerServedStylesheet({
+      publicId: 'abc123.css',
+      sourcePath: file,
+      normalizedCode: '.demo { color: red; }',
+    });
+    registry.registerActiveRequest('/abc123.css?direct&ngcomp&e=2');
+    const directModule = {
+      id: '/abc123.css?direct&ngcomp&e=2',
+      file,
+      url: '/abc123.css?direct&ngcomp&e=2',
+      type: 'css',
+    } as any;
+
+    const { anomalies } = diagnoseComponentStylesheetPipeline(
+      file,
+      directModule,
+      registry,
+      [],
+    );
+
+    expect(anomalies).toContain('tracked_wrapper_missing_from_module_graph');
+    expect(anomalies).not.toContain('wrapper_not_yet_tracked');
   });
 });
 

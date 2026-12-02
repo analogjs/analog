@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import MagicString from 'magic-string';
 import { parseSync } from 'oxc-parser';
+import { debugCompiler } from './debug.js';
 import { fromWasmPath } from './ngp-host-fs.js';
 
 interface LspDiagnostic {
@@ -28,6 +29,12 @@ interface TcbLineRange {
   filePath: string;
   sourceCode: string;
   templateSources: TemplateSources;
+  /**
+   * A block that starts or ends mid-line (inline TCBs): its exact text and where it starts, so a
+   * template location reads the block alone rather than the whole lines around it.
+   */
+  text?: string;
+  textStart?: { line: number; character: number };
 }
 
 interface FileMeta {
@@ -35,11 +42,22 @@ interface FileMeta {
   sourceLineCount: number;
   lines?: string[];
   tcbRanges?: TcbLineRange[];
+  /**
+   * For an inline-TCB document (`inlineTcbDocument`): the source position a document position
+   * came from, or null when the TCB inserted it.
+   */
+  toSource?: SourcePositionMap;
 }
+
+type SourcePositionMap = (
+  line: number,
+  character: number,
+) => { line: number; character: number } | null;
 
 /** NGP's footer comment mapping TCB ids to the template they were generated from. */
 export const TCB_TEMPLATE_SOURCES_PREFIX = 'ngp-tcb-template-sources:';
 
+// The same codes ngtsc's `shouldReportDiagnostic` drops from type-check blocks.
 const IGNORED_TCB_CODES = new Set([6133, 6199, 2695, 7006]);
 // "The inferred type of 'x' cannot be named": in-memory files are never emitted
 const IGNORED_IN_MEMORY_CODES = new Set([2742, 2883]);
@@ -48,6 +66,22 @@ const BATCH_SIZE = 32;
 const TCB_IMPORT_ALIAS = /^(?:_tcb_)?_?i\d+$/;
 const TCB_LOCAL_NAME = /^(?:_tcb|_ctor|_pipe)\d+$/;
 const SPAN_COMMENT = /^(\d+),(\d+)$/;
+
+/**
+ * ngtsc's `shouldReportDiagnostic` lets a template read its own component's private members:
+ * TS2341 is not reported when the type-check block reaches the member through `this.` or
+ * `(this).`. A private member read through anything else (a template reference to another
+ * component, say) is still an error.
+ */
+function isPrivateAccessOnThis(
+  code: number,
+  lineText: string,
+  character: number,
+) {
+  if (code !== 2341) return false;
+  const before = lineText.slice(0, character);
+  return before.endsWith('this.') || before.endsWith('(this).');
+}
 
 export function readSpanComment(
   value: string,
@@ -92,8 +126,62 @@ interface TcbParts {
   templateSources: TemplateSources;
 }
 
+/** A generated block: its `tcbN` marker comment through the end of the `_tcbN` function it introduces. */
+interface TcbSpan {
+  start: number;
+  end: number;
+}
+
+/**
+ * The spans NGP generated: each `tcbN` marker comment through the end of the `_tcbN` function that
+ * follows it. Blocks are found by these boundaries, never by a declaration's name, so a source
+ * declaration that happens to be named like `_ctor1` or `_tcb1` is never taken for one.
+ */
+function tcbBlockSpans(program: any, comments: any[]): TcbSpan[] {
+  const functions: any[] = [];
+  walk(program.body, (node) => {
+    if (node.type === 'FunctionDeclaration' && node.id?.name)
+      functions.push(node);
+  });
+  const spans: TcbSpan[] = [];
+  for (const marker of comments) {
+    const id = /^tcb(\d+)$/.exec(marker.value)?.[1];
+    if (id === undefined) continue;
+    const block = functions
+      .filter((fn) => fn.id.name === `_tcb${id}` && fn.start >= marker.end)
+      .sort((a, b) => a.start - b.start)[0];
+    if (block) spans.push({ start: marker.start, end: block.end });
+  }
+  return spans.sort((a, b) => a.start - b.start);
+}
+
+const within = (node: { start: number; end: number }, span: TcbSpan) =>
+  node.start >= span.start && node.end <= span.end;
+
+/**
+ * Declarations NGP hoists out of the blocks to module level, ahead of the first marker: a
+ * component with an external template gets its `_pipeN` and `_ctorN` declarations there, shared by
+ * its blocks. Such a statement is generated when it is top-level, outside every block, named like
+ * a TCB local, and absent from the source as written; a source declaration that happens to share
+ * the name is in the source and stays source.
+ */
+function hoistedDeclarations(
+  program: any,
+  spans: TcbSpan[],
+  tcbCode: string,
+  sourceCode: string | undefined,
+): any[] {
+  return program.body.filter(
+    (stmt: any) =>
+      TCB_LOCAL_NAME.test(declaredName(stmt) ?? '') &&
+      !spans.some((span) => within(stmt, span)) &&
+      (sourceCode === undefined ||
+        !sourceCode.includes(tcbCode.slice(stmt.start, stmt.end))),
+  );
+}
+
 // NGP places each block right after its class, so source can follow a block
-function splitTcb(tcbCode: string): TcbParts | null {
+function splitTcb(tcbCode: string, sourceCode?: string): TcbParts | null {
   if (!tcbCode.includes('/*tcb')) return null;
   const { program, comments, errors } = parseSync('tcb.ts', tcbCode);
   if (errors.length > 0) return null;
@@ -111,15 +199,165 @@ function splitTcb(tcbCode: string): TcbParts | null {
       footer.value.slice(TCB_TEMPLATE_SOURCES_PREFIX.length),
     );
   }
+  const spans = tcbBlockSpans(program, comments);
+  const hoisted = new Set(
+    hoistedDeclarations(program, spans, tcbCode, sourceCode),
+  );
   for (const stmt of program.body) {
-    if (TCB_LOCAL_NAME.test(declaredName(stmt) ?? '')) {
+    if (hoisted.has(stmt) || spans.some((span) => within(stmt, span))) {
       parts.blocks.push(stmt);
     } else {
       parts.source.push(stmt);
       if (isTcbImport(stmt)) parts.imports.push(stmt);
     }
   }
+  // A block inside a source statement belongs to a component declared in a function
+  // (inlineTcbDocument): it cannot move, and moving only the top-level blocks would drop it.
+  if (
+    spans.some((span) =>
+      parts.source.some(
+        (stmt) => stmt.start < span.start && span.end <= stmt.end,
+      ),
+    )
+  )
+    return null;
   return parts.blocks.length > 0 ? parts : null;
+}
+
+/** Line starts of `text`, for converting between offsets and positions. */
+function lineStarts(text: string): number[] {
+  const starts = [0];
+  for (let i = 0; i < text.length; i++)
+    if (text[i] === '\n') starts.push(i + 1);
+  return starts;
+}
+
+function positionAt(starts: number[], offset: number) {
+  let line = 0;
+  while (line + 1 < starts.length && starts[line + 1] <= offset) line++;
+  return { line, character: offset - starts[line] };
+}
+
+/**
+ * A component class declared inside a function (a spec's `describe` callback, say) gets an
+ * inline TCB: NGP writes its `_tcbN` functions into that same scope, so `tcbCode` is the whole
+ * source with the blocks interleaved, sometimes mid-line (`class Inner {}` then the block, then
+ * the rest of that line after the block's closing brace). That text is checked as the document
+ * itself. Its generated parts are the header comment, the TCB's namespace imports, each block and
+ * the footer; NGP adds only whitespace around them. Removing them must give back the source
+ * exactly, character for character, or this returns null. `toSource` maps a document position
+ * back to the source, or to null inside a generated part, and each block's own range locates a
+ * template error.
+ */
+function inlineTcbDocument(
+  filePath: string,
+  sourceCode: string,
+  tcbCode: string,
+): { text: string; meta: FileMeta } | null {
+  const { program, comments, errors } = parseSync('tcb.ts', tcbCode);
+  if (errors.length > 0) return null;
+  const footer = comments.find((c) =>
+    c.value.startsWith(TCB_TEMPLATE_SOURCES_PREFIX),
+  );
+  const templateSources: TemplateSources = footer
+    ? JSON.parse(footer.value.slice(TCB_TEMPLATE_SOURCES_PREFIX.length))
+    : {};
+  const blocks = tcbBlockSpans(program, comments);
+  if (blocks.length === 0) return null;
+  const header = comments.find(
+    (c) => c.start === tcbCode.search(/\S/) && /@generated/.test(c.value),
+  );
+  const generated: TcbSpan[] = [
+    ...blocks,
+    ...hoistedDeclarations(program, blocks, tcbCode, sourceCode),
+    ...program.body.filter(isTcbImport),
+    ...(header ? [header] : []),
+    ...(footer ? [footer] : []),
+  ].sort((a, b) => a.start - b.start);
+
+  // Align: inside a generated span nothing maps; elsewhere each character is the source's next
+  // one, or whitespace NGP added around a span. Anything else means this is not the source.
+  const sourceOffset = new Int32Array(tcbCode.length + 1).fill(-1);
+  let next = 0;
+  let span = 0;
+  for (let i = 0; i < tcbCode.length; i++) {
+    while (span < generated.length && generated[span].end <= i) span++;
+    if (span < generated.length && generated[span].start <= i) continue;
+    if (next < sourceCode.length && tcbCode[i] === sourceCode[next]) {
+      sourceOffset[i] = next++;
+    } else if (!/\s/.test(tcbCode[i])) {
+      return null;
+    }
+  }
+  if (next !== sourceCode.length) return null;
+
+  const lines = tcbCode.split('\n');
+  const documentStarts = lineStarts(tcbCode);
+  const sourceStarts = lineStarts(sourceCode);
+  const toSource: SourcePositionMap = (line, character) => {
+    const offset = (documentStarts[line] ?? tcbCode.length) + character;
+    const mapped = sourceOffset[offset] ?? -1;
+    return mapped < 0 ? null : positionAt(sourceStarts, mapped);
+  };
+  const tcbRanges: TcbLineRange[] = blocks.map(({ start, end }) => {
+    const first = positionAt(documentStarts, start);
+    return {
+      startLine: first.line,
+      endLine: positionAt(documentStarts, end).line + 1,
+      filePath,
+      sourceCode,
+      templateSources,
+      text: tcbCode.slice(start, end),
+      textStart: first,
+    };
+  });
+  return {
+    text: tcbCode,
+    meta: {
+      filePath,
+      sourceLineCount: lines.length,
+      lines,
+      tcbRanges,
+      toSource,
+    },
+  };
+}
+
+/** The generated blocks alone, for a TCB whose source could not be aligned with the module. */
+function blocksOnly(
+  filePath: string,
+  tcbCode: string,
+  sourceCode: string,
+): string | null {
+  const { program, comments, errors } = parseSync('tcb.ts', tcbCode);
+  if (errors.length > 0) return null;
+  const imports = [
+    ...program.body.filter(isTcbImport),
+    ...hoistedDeclarations(
+      program,
+      tcbBlockSpans(program, comments),
+      tcbCode,
+      sourceCode,
+    ),
+  ];
+  // Only a top-level block keeps its scope after the module: a block nested in a function types
+  // `this` as a class declared in that function, which is unresolvable at module scope and would
+  // report a false error. Its template is left unchecked, and the debug log says so.
+  const blocks = tcbBlockSpans(program, comments).filter((span) => {
+    const nested = program.body.some(
+      (stmt: any) => stmt.start < span.start && span.end <= stmt.end,
+    );
+    if (nested) {
+      debugCompiler(
+        'type check: %s has a nested TCB block its source could not be aligned with; its template is not type-checked',
+        filePath,
+      );
+    }
+    return !nested;
+  });
+  return [...imports, ...blocks]
+    .map(({ start, end }) => tcbCode.slice(start, end))
+    .join('\n');
 }
 
 function inPlaceDocument(
@@ -131,12 +369,20 @@ function inPlaceDocument(
   const sourceLineCount = lines.length;
   if (!tcbCode)
     return { text: sourceCode, meta: { filePath, sourceLineCount } };
-  const parts = splitTcb(tcbCode);
-  const suffix = parts
-    ? [...parts.imports, ...parts.blocks]
-        .map((stmt) => tcbCode.slice(stmt.start, stmt.end))
-        .join('\n')
-    : tcbCode;
+  const parts = splitTcb(tcbCode, sourceCode);
+  let suffix: string;
+  if (parts) {
+    suffix = [...parts.imports, ...parts.blocks]
+      .map((stmt) => tcbCode.slice(stmt.start, stmt.end))
+      .join('\n');
+  } else if (tcbCode.includes('/*tcb')) {
+    const inline = inlineTcbDocument(filePath, sourceCode, tcbCode);
+    if (inline) return inline;
+    // Never the whole module a second time: the source as it is, plus the blocks alone.
+    suffix = blocksOnly(filePath, tcbCode, sourceCode) ?? '';
+  } else {
+    suffix = tcbCode;
+  }
   lines.push(...suffix.split('\n'));
   const range: TcbLineRange = {
     startLine: sourceLineCount,
@@ -166,6 +412,27 @@ function trailingSpan(
   }
 }
 
+/** The offset of a line/character position in the document whose lines are `lines`. */
+function documentOffset(
+  lines: string[],
+  position: { line: number; character: number },
+): number {
+  let offset = position.character;
+  for (let i = 0; i < position.line; i++) offset += lines[i].length + 1;
+  return offset;
+}
+
+/** Whether an exact-text range (an inline block) contains a document position. */
+function containsPosition(
+  range: TcbLineRange,
+  lines: string[],
+  position: { line: number; character: number },
+): boolean {
+  const start = documentOffset(lines, range.textStart!);
+  const offset = documentOffset(lines, position);
+  return offset >= start && offset < start + range.text!.length;
+}
+
 function lineAndCharacter(text: string, offset: number) {
   const before = text.slice(0, offset).split('\n');
   return {
@@ -180,11 +447,14 @@ function templateLocation(
   lines: string[],
   position: { line: number; character: number },
 ): { file: string; line: number; character: number } | null {
-  const chunk = lines.slice(range.startLine, range.endLine).join('\n');
-  let offset = position.character;
-  for (let i = range.startLine; i < position.line; i++) {
-    offset += lines[i].length + 1;
-  }
+  const chunk =
+    range.text ?? lines.slice(range.startLine, range.endLine).join('\n');
+  const offset =
+    documentOffset(lines, position) -
+    documentOffset(
+      lines,
+      range.textStart ?? { line: range.startLine, character: 0 },
+    );
   const { program, comments } = parseSync('tcb.ts', chunk);
   const commentsByStart = new Map(comments.map((c) => [c.start, c]));
   const ancestors: any[] = [];
@@ -259,8 +529,9 @@ function relocateTcb(
   hostDir: string,
   fileIdx: number,
   sharedImports: Map<string, string>,
+  sourceCode?: string,
 ): { body: string; templateSources: TemplateSources } | null {
-  const parts = splitTcb(tcbCode);
+  const parts = splitTcb(tcbCode, sourceCode);
   if (!parts) return null;
 
   const aliasSpecs = new Map<string, string>();
@@ -314,11 +585,14 @@ function relocateTcb(
   }
 
   const ms = new MagicString(tcbCode);
+  // A binding identifier's span covers its type annotation (`_ctor1: <T>(...) => i1.Dir<T>`),
+  // so only its name is rewritten; the identifiers inside the annotation get their own edits.
+  const nameEnd = (node: any) => node.start + node.name.length;
   for (const node of identifiers) {
     if (TCB_LOCAL_NAME.test(node.name)) {
-      ms.overwrite(node.start, node.end, `_f${fileIdx}_${node.name}`);
+      ms.overwrite(node.start, nameEnd(node), `_f${fileIdx}_${node.name}`);
     } else if (aliasMap.has(node.name)) {
-      ms.overwrite(node.start, node.end, aliasMap.get(node.name)!);
+      ms.overwrite(node.start, nameEnd(node), aliasMap.get(node.name)!);
     }
   }
   if (thisTypes.length > 0) {
@@ -328,7 +602,7 @@ function relocateTcb(
     );
     const selfAlias = sharedAliasFor(selfSpec, sharedImports);
     for (const { node, exportProp } of thisTypes) {
-      ms.overwrite(node.start, node.end, `${selfAlias}.${exportProp}`);
+      ms.overwrite(node.start, nameEnd(node), `${selfAlias}.${exportProp}`);
     }
   }
 
@@ -553,6 +827,7 @@ export class LspTypeChecker {
     lines?: string[],
     tcbRanges?: TcbLineRange[],
     inMemory = false,
+    toSource?: SourcePositionMap,
   ): Promise<string[]> {
     const resolvedPath = resolve(filePath);
     const errors: string[] = [];
@@ -563,13 +838,29 @@ export class LspTypeChecker {
       if (item.severity !== 1) continue;
       if (inMemory && IGNORED_IN_MEMORY_CODES.has(Number(item.code))) continue;
       const line = item.range.start.line;
-      if (sourceLineCount !== undefined && line >= sourceLineCount) {
+      const inDocument =
+        sourceLineCount === undefined || line < sourceLineCount;
+      const mapped =
+        toSource && inDocument
+          ? toSource(line, item.range.start.character)
+          : undefined;
+      if (
+        mapped === null ||
+        (sourceLineCount !== undefined && line >= sourceLineCount)
+      ) {
         if (
           !IGNORED_TCB_CODES.has(Number(item.code)) &&
-          !lines?.[line]?.includes('/*D:ignore*/')
+          !lines?.[line]?.includes('/*D:ignore*/') &&
+          !isPrivateAccessOnThis(
+            Number(item.code),
+            lines?.[line] ?? '',
+            item.range.start.character,
+          )
         ) {
-          const range = tcbRanges?.find(
-            (r) => line >= r.startLine && line < r.endLine,
+          const range = tcbRanges?.find((r) =>
+            r.text !== undefined && r.textStart && lines
+              ? containsPosition(r, lines, item.range.start)
+              : line >= r.startLine && line < r.endLine,
           );
           const location =
             range && lines && templateLocation(range, lines, item.range.start);
@@ -582,8 +873,8 @@ export class LspTypeChecker {
       } else {
         const location = {
           file: filePath,
-          line: line + 1,
-          character: item.range.start.character + 1,
+          line: (mapped?.line ?? line) + 1,
+          character: (mapped?.character ?? item.range.start.character) + 1,
         };
         errors.push(
           `${this.formatLocation(location)} - error TS${item.code}: ${item.message}`,
@@ -683,6 +974,7 @@ export class LspTypeChecker {
             hostDir,
             i,
             sharedImports,
+            sourceCode,
           );
           if (relocated !== null) {
             relocatedChunks.push({ filePath, sourceCode, ...relocated });
@@ -749,6 +1041,7 @@ export class LspTypeChecker {
         sourceLineCount: hostMeta.sourceLineCount,
         lines: hasHostTcb ? hostLines : undefined,
         tcbRanges: hasHostTcb ? hostTcbRanges : undefined,
+        toSource: hostMeta.toSource,
       });
     } else {
       for (const [filePath, { sourceCode, tcbCode }] of entries) {
@@ -775,19 +1068,21 @@ export class LspTypeChecker {
         first.lines,
         first.tcbRanges,
         isInMemory(first.filePath),
+        first.toSource,
       )),
     );
 
     for (let i = 1; i < metas.length; i += BATCH_SIZE) {
       const slice = metas.slice(i, i + BATCH_SIZE);
       const batchResults = await Promise.all(
-        slice.map(({ filePath, sourceLineCount, lines, tcbRanges }) =>
+        slice.map(({ filePath, sourceLineCount, lines, tcbRanges, toSource }) =>
           this.checkFile(
             filePath,
             sourceLineCount,
             lines,
             tcbRanges,
             isInMemory(filePath),
+            toSource,
           ),
         ),
       );

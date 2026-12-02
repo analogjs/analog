@@ -1,4 +1,5 @@
 import * as compilerCli from '@angular/compiler-cli';
+import { normalizeSelectorWhitespace } from './utils/normalize-selector-whitespace.js';
 import { existsSync, promises as fsPromises, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
@@ -644,7 +645,7 @@ export function ngpCompilePlugin(
               activeConfig,
             );
             result.deps?.forEach(watch);
-            return result.code;
+            return normalizeSelectorWhitespace(result.code);
           };
           return {
             ...metadata,

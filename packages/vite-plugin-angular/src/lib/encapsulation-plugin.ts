@@ -1,9 +1,25 @@
 import { encapsulateStyle } from '@angular/compiler';
 import { Plugin } from 'vite';
 import { debugStylesV } from './utils/debug.js';
+import { normalizeSelectorWhitespace } from './utils/normalize-selector-whitespace.js';
+
+const DIRECT_COMPONENT_STYLE_RE = /\?direct&(?=ngcomp(=|&|$))/;
+const COMPONENT_STYLE_WRAPPER_RE = /\?ngcomp(=|&|$)/;
 
 export function isComponentStyleSheet(id: string): boolean {
-  return id.includes('ngcomp=');
+  return /[?&]ngcomp(=|&|$)/.test(id);
+}
+
+export function isDirectComponentStyleSheet(id: string): boolean {
+  return DIRECT_COMPONENT_STYLE_RE.test(id);
+}
+
+export function isComponentStyleWrapper(id: string): boolean {
+  return COMPONENT_STYLE_WRAPPER_RE.test(id);
+}
+
+export function getComponentStyleWrapperId(directId: string): string {
+  return directId.replace(DIRECT_COMPONENT_STYLE_RE, '?');
 }
 
 export function getComponentStyleSheetMeta(id: string): {
@@ -39,7 +55,7 @@ export function getComponentStyleSheetMeta(id: string): {
  * inside :host {} — before Angular's ShadowCss rewrites selectors.
  * (#2293)
  *
- * The `ngcomp=` query only appears on requests Angular's runtime makes for
+ * The `ngcomp` query only appears on requests Angular's runtime makes for
  * externalized component styles, so it is the only gate needed. This plugin
  * is shared by the ngtsc and Angular Compilation API paths and must not
  * depend on either path's private state.
@@ -79,7 +95,10 @@ export function encapsulateViteCssOutput(
   const match = VITE_CSS_CONST_RE.exec(code);
   if (match) {
     const css = JSON.parse(match[1]) as string;
-    const encapsulated = encapsulateStyle(css, componentId);
+    const encapsulated = encapsulateStyle(
+      normalizeSelectorWhitespace(css),
+      componentId,
+    );
     return (
       code.slice(0, match.index) +
       `const __vite__css = ${JSON.stringify(encapsulated)}` +
@@ -87,5 +106,5 @@ export function encapsulateViteCssOutput(
     );
   }
 
-  return encapsulateStyle(code, componentId);
+  return encapsulateStyle(normalizeSelectorWhitespace(code), componentId);
 }
