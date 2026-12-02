@@ -1,3 +1,9 @@
+# [3.1.0-beta.2](https://github.com/analogjs/analog/compare/v3.1.0-beta.1...v3.1.0-beta.2) (2026-12-02)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** align NGP type checking and component styles with Angular ([#2887](https://github.com/analogjs/analog/issues/2887)) ([de584fe](https://github.com/analogjs/analog/commit/de584fed0f7ed13ff29c93278e9ca88f15a7df38))
+
 # [3.1.0-beta.1](https://github.com/analogjs/analog/compare/v3.0.2-beta.4...v3.1.0-beta.1) (2026-12-01)
 
 ### Features
