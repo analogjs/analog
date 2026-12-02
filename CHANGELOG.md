@@ -1,3 +1,9 @@
+# [3.1.0-beta.3](https://github.com/analogjs/analog/compare/v3.1.0-beta.2...v3.1.0-beta.3) (2026-12-02)
+
+### Features
+
+- **platform:** expose read-only discoverFileRoutes API ([#2897](https://github.com/analogjs/analog/issues/2897)) ([70f75a0](https://github.com/analogjs/analog/commit/70f75a0c0b59e0ea2b373440693d1f37429719c5))
+
 # [3.1.0-beta.2](https://github.com/analogjs/analog/compare/v3.1.0-beta.1...v3.1.0-beta.2) (2026-12-02)
 
 ### Bug Fixes
