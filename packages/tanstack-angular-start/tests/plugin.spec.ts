@@ -110,6 +110,7 @@ describe('tanstack-angular-start vite plugin', () => {
           target: 'angular' as never,
           routesDirectory: routesDir,
           generatedRouteTree,
+          tmpDir: join(workDir, '.tanstack', 'tmp'),
           disableLogging: true,
         },
         workDir,
