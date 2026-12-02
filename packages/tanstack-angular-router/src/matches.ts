@@ -44,7 +44,7 @@ export class Matches implements OnInit {
   private run$ = combineLatest([this.rootMatchId$, this.resetKey$]).pipe(
     map(([matchId]) => {
       if (!matchId) return null;
-      if (this.cmpRef) return { clearView: false } as const;
+      if (this.cmpRef) return { clearView: false, matchId } as const;
       return {
         component: RouteMatch,
         matchId,
@@ -66,6 +66,9 @@ export class Matches implements OnInit {
       next: (runData) => {
         if (!runData) return;
         if (!runData.clearView) {
+          if (runData.matchId) {
+            this.cmpRef?.setInput('matchId', runData.matchId);
+          }
           this.cmpRef?.changeDetectorRef.markForCheck();
           return;
         }

@@ -42,6 +42,26 @@ describe('lazyRouteComponent', () => {
     expect(lazyComp()).toBe(LazyPageComponent);
   });
 
+  it('evicts a rejected preload promise so a subsequent preload retries', async () => {
+    let attempts = 0;
+    const importer = vi.fn(async () => {
+      attempts++;
+      if (attempts === 1) {
+        throw new Error('transient network error');
+      }
+      return { component: () => LazyPageComponent };
+    });
+
+    const lazyComp = lazyRouteComponent(importer, 'component');
+    await expect(lazyComp.preload?.()).rejects.toThrow(
+      'transient network error',
+    );
+    const recovered = await lazyComp.preload?.();
+
+    expect(importer).toHaveBeenCalledTimes(2);
+    expect(recovered).toBe(LazyPageComponent);
+  });
+
   it('preloads and renders lazy route components inside RouterRoot', async () => {
     const rootRoute = createRootRoute({});
     const lazyRoute = createRoute({

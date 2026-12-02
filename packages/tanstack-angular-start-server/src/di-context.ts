@@ -58,7 +58,10 @@ async function getRootServerInjector(): Promise<EnvironmentInjector> {
         ],
       },
       { platformRef },
-    );
+    ).catch((error) => {
+      rootServerAppPromise = null;
+      throw error;
+    });
   }
   const appRef = await rootServerAppPromise;
   return appRef.injector;
@@ -77,6 +80,7 @@ export async function runWithAngularServerContext<T>(
 ): Promise<T> {
   const parentInjector = await getRootServerInjector();
   const providers: Array<Provider | EnvironmentProviders> = [
+    ...getConfiguredAngularServerProviders(),
     ...(request ? [{ provide: START_REQUEST, useValue: request }] : []),
     ...extraProviders,
   ];

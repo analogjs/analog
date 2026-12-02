@@ -64,6 +64,12 @@
     },
     "typecheck": {
       "executor": "nx:run-commands",
+      "dependsOn": [
+        "vite-plugin-angular:build",
+        "tanstack-angular-router:build",
+        "tanstack-angular-router-devtools:build",
+        "tanstack-angular-start:build"
+      ],
       "options": {
         "cwd": "apps/tanstack-router-app",
         "command": "pnpm exec tsgo -p tsconfig.app.json --noEmit"

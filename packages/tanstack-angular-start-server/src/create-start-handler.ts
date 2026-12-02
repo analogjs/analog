@@ -45,6 +45,8 @@ async function ensureStartEntryProvidersLoaded(): Promise<void> {
         }
       } catch {
         // Running outside a bundled Start runtime (e.g. unit tests without virtual entry)
+        // or transient load failure; clear cache so a subsequent request can retry.
+        startEntryProvidersPromise = null;
       }
     })();
   }

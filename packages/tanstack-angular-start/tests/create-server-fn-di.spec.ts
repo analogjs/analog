@@ -6,7 +6,12 @@ import {
   START_REQUEST,
   runWithAngularServerContext,
 } from '@analogjs/tanstack-angular-start-server';
-import { createMiddleware, createServerFn } from '../src/index';
+import {
+  TSS_SERVER_FUNCTION,
+  createMiddleware,
+  createServerFn,
+  createStart,
+} from '../src/index';
 
 const TEST_GREETING_SERVICE = new InjectionToken<{
   greet: (name: string, path: string) => string;
@@ -77,5 +82,64 @@ describe('createServerFn and createMiddleware Angular DI integration', () => {
       message: 'Hello Ada from /posts/42',
       caller: 'angular-start-test',
     });
+  });
+
+  it('preserves url and serverFnMeta on single-argument compiled client RPC stubs', () => {
+    const clientRpcStub = Object.assign(async () => ({ ok: true }), {
+      url: '/_serverFn/test-rpc-id',
+      serverFnMeta: { id: 'test-rpc-id' },
+      [TSS_SERVER_FUNCTION]: true,
+    });
+
+    const fn = createServerFn({ method: 'GET' }).handler(
+      clientRpcStub as never,
+    );
+
+    expect(fn.url).toBe('/_serverFn/test-rpc-id');
+    expect(
+      (fn as unknown as { serverFnMeta?: { id: string } }).serverFnMeta,
+    ).toEqual({ id: 'test-rpc-id' });
+  });
+
+  it('wraps startInstance.createMiddleware() server callbacks in Angular DI', async () => {
+    const startInstance = createStart(() => ({}));
+    const mw = startInstance
+      .createMiddleware({ type: 'function' })
+      .server(async ({ next }) => {
+        const request = inject(START_REQUEST);
+        return next({
+          context: { pathname: new URL(request.url).pathname },
+        });
+      });
+
+    const fn = createServerFn({ method: 'GET' })
+      .middleware([mw])
+      .handler(
+        (async (opts: any) => opts) as any,
+        ({ context }) => context.pathname,
+      );
+
+    const response = (await runWithStartContext(
+      {
+        getRouter: () => {
+          throw new Error('Not needed');
+        },
+        startOptions: {},
+        contextAfterGlobalMiddlewares: {},
+        executedRequestMiddlewares: new Set(),
+      } as never,
+      () =>
+        runWithAngularServerContext(
+          new Request('http://localhost/from-start-instance'),
+          () =>
+            fn.__executeServer({
+              method: 'GET',
+              data: undefined,
+              context: {},
+            }),
+        ),
+    )) as { result: string };
+
+    expect(response.result).toBe('/from-start-instance');
   });
 });

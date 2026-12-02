@@ -211,4 +211,45 @@ describe('tanstack-angular-start-server DI bridge', () => {
       baseUrl: 'https://handlers.example.com',
     });
   });
+
+  it('allows serverProviders factory tokens to inject START_REQUEST and root services to inject shared tokens', async () => {
+    const REQUEST_PATH = new InjectionToken<string>('REQUEST_PATH');
+    @Injectable({ providedIn: 'root' })
+    class RootTokenConsumer {
+      readonly baseUrl = inject(API_BASE_URL);
+    }
+
+    setStartEntryServerProviders([
+      { provide: API_BASE_URL, useValue: 'https://shared.example.com' },
+      {
+        provide: REQUEST_PATH,
+        useFactory: () => new URL(inject(START_REQUEST).url).pathname,
+      },
+    ]);
+
+    const first = await runWithAngularServerContext(
+      new Request('http://localhost/first-req'),
+      () => ({
+        path: inject(REQUEST_PATH),
+        baseUrl: inject(RootTokenConsumer).baseUrl,
+      }),
+    );
+
+    const second = await runWithAngularServerContext(
+      new Request('http://localhost/second-req'),
+      () => ({
+        path: inject(REQUEST_PATH),
+        baseUrl: inject(RootTokenConsumer).baseUrl,
+      }),
+    );
+
+    expect(first).toEqual({
+      path: '/first-req',
+      baseUrl: 'https://shared.example.com',
+    });
+    expect(second).toEqual({
+      path: '/second-req',
+      baseUrl: 'https://shared.example.com',
+    });
+  });
 });

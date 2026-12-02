@@ -1,3 +1,4 @@
+import { provideZonelessChangeDetection } from '@angular/core';
 import {
   bootstrapApplication,
   provideClientHydration,
@@ -13,6 +14,7 @@ import {
 void hydrateStart().then((router) =>
   bootstrapApplication(StartClient, {
     providers: [
+      provideZonelessChangeDetection(),
       provideClientHydration(withEventReplay()),
       provideRouter(router),
       ...getClientStartProviders(),

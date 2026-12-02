@@ -9,7 +9,8 @@ import type { User } from '../../app/utils/users';
 
 const userLoggerMiddleware = createMiddleware().server(async ({ next }) => {
   console.info('In: /users');
-  console.info('Request Headers:', getRequestHeaders());
+  const headers = getRequestHeaders();
+  console.info('Request Accept:', headers.get('accept') ?? '*/*');
   const result = await next();
   result.response.headers.set('x-users', 'true');
   console.info('Out: /users');

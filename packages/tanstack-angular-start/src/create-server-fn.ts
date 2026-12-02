@@ -1,6 +1,8 @@
 import {
+  TSS_SERVER_FUNCTION,
   createMiddleware as coreCreateMiddleware,
   createServerFn as coreCreateServerFn,
+  createStart as coreCreateStart,
 } from '@tanstack/start-client-core';
 
 const RUN_IN_INJECTION_CONTEXT_SYMBOL = Symbol.for(
@@ -55,7 +57,13 @@ function wrapServerFnBuilder<T extends object>(builder: T): T {
             args[1] = wrapCallbackInInjectionContext(
               args[1] as (...a: Array<unknown>) => unknown,
             );
-          } else if (args.length === 1 && typeof args[0] === 'function') {
+          } else if (
+            args.length === 1 &&
+            typeof args[0] === 'function' &&
+            !(TSS_SERVER_FUNCTION in args[0]) &&
+            !('serverFnMeta' in args[0]) &&
+            !('url' in args[0])
+          ) {
             args[0] = wrapCallbackInInjectionContext(
               args[0] as (...a: Array<unknown>) => unknown,
             );
@@ -111,3 +119,13 @@ export const createMiddleware: typeof coreCreateMiddleware = ((
   wrapMiddlewareBuilder(
     coreCreateMiddleware(...args) as object,
   )) as typeof coreCreateMiddleware;
+
+export const createStart: typeof coreCreateStart = ((
+  ...args: Parameters<typeof coreCreateStart>
+) => {
+  const instance = coreCreateStart(...args);
+  return {
+    ...instance,
+    createMiddleware,
+  };
+}) as typeof coreCreateStart;

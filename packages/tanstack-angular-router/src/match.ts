@@ -1,12 +1,11 @@
 import {
   Injector,
   assertInInjectionContext,
-  computed,
   inject,
   runInInjectionContext,
 } from '@angular/core';
-import { toObservable, toSignal } from '@angular/core/rxjs-interop';
-import { combineLatest, distinctUntilChanged, map } from 'rxjs';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { distinctUntilChanged, map } from 'rxjs';
 import invariant from 'tiny-invariant';
 import { shallow } from './utils';
 import { MATCH_ID } from './outlet';
@@ -93,16 +92,10 @@ export function match$<
 
   return runInInjectionContext(injector, () => {
     const closestMatchId = inject(MATCH_ID, { optional: true });
-    const nearestMatchId = computed(() => {
-      if (opts.from) return null;
-      return closestMatchId;
-    });
+    const matchId = opts.from ? null : closestMatchId;
 
-    return combineLatest([
-      routerState$({ select: (s) => s.matches, injector }),
-      toObservable(nearestMatchId),
-    ]).pipe(
-      map(([matches, matchId]) => {
+    return routerState$({ select: (s) => s.matches, injector }).pipe(
+      map((matches) => {
         const match = matches.find((d) => {
           return opts.from ? opts.from === d.routeId : d.id === matchId;
         });

@@ -14,14 +14,19 @@ export function lazyRouteComponent<
 
   const load = (): Promise<RouteComponent> => {
     if (!loadPromise) {
-      loadPromise = importer().then((mod) => {
-        const exported = mod[exportName ?? ('default' as TKey)];
-        resolvedComponent =
-          typeof exported === 'function' && !('ɵcmp' in exported)
-            ? exported()
-            : exported;
-        return resolvedComponent as RouteComponent;
-      });
+      loadPromise = importer()
+        .then((mod) => {
+          const exported = mod[exportName ?? ('default' as TKey)];
+          resolvedComponent =
+            typeof exported === 'function' && !('ɵcmp' in exported)
+              ? exported()
+              : exported;
+          return resolvedComponent as RouteComponent;
+        })
+        .catch((err) => {
+          loadPromise = undefined;
+          throw err;
+        });
     }
     return loadPromise;
   };

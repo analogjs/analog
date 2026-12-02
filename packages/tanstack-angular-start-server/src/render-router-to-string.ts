@@ -1,5 +1,14 @@
-import type { EnvironmentProviders, Provider, Type } from '@angular/core';
-import { bootstrapApplication } from '@angular/platform-browser';
+import {
+  provideZonelessChangeDetection,
+  type EnvironmentProviders,
+  type Provider,
+  type Type,
+} from '@angular/core';
+import {
+  bootstrapApplication,
+  provideClientHydration,
+  withEventReplay,
+} from '@angular/platform-browser';
 import {
   provideServerRendering,
   renderApplication,
@@ -224,6 +233,8 @@ export async function renderRouterToString({
             App,
             {
               providers: [
+                provideZonelessChangeDetection(),
+                provideClientHydration(withEventReplay()),
                 provideServerRendering(),
                 provideRouter(router),
                 ...(activeRequest

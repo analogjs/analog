@@ -143,8 +143,16 @@ export function tanstackStart(
         ...options?.importProtection?.client,
         specifiers: [
           '@analogjs/tanstack-angular-start/server',
+          '@analogjs/tanstack-angular-start/server-only',
           '@analogjs/tanstack-angular-start-server',
           ...(options?.importProtection?.client?.specifiers ?? []),
+        ],
+      },
+      server: {
+        ...options?.importProtection?.server,
+        specifiers: [
+          '@analogjs/tanstack-angular-start/client-only',
+          ...(options?.importProtection?.server?.specifiers ?? []),
         ],
       },
     },

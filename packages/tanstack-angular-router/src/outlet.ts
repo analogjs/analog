@@ -169,6 +169,7 @@ export class RouteMatch implements OnInit {
               map((resolvedNotFound) => {
                 const notFoundCmp = resolvedNotFound || DefaultNotFound;
                 this.cmp = undefined;
+                this.renderedMatchId = undefined;
                 this.cmpRef = undefined;
                 const injector = this.router.getRouteInjector(
                   route.id + '-not-found',
@@ -194,6 +195,7 @@ export class RouteMatch implements OnInit {
               map((pendingCmp) => {
                 if (!pendingCmp) return null;
                 this.cmp = undefined;
+                this.renderedMatchId = undefined;
                 this.cmpRef = undefined;
                 return {
                   component: pendingCmp,
@@ -212,6 +214,7 @@ export class RouteMatch implements OnInit {
                 resolveRouteComponent$(errorComponent).pipe(
                   map((resolvedError) => {
                     this.cmp = undefined;
+                    this.renderedMatchId = undefined;
                     this.cmpRef = undefined;
                     const errorCmp = resolvedError || DefaultError;
                     const injector = this.router.getRouteInjector(
@@ -244,12 +247,16 @@ export class RouteMatch implements OnInit {
             map((resolvedComponent) => {
               const successComponent = resolvedComponent || Outlet;
 
-              if (this.cmp === successComponent) {
+              if (
+                this.cmp === successComponent &&
+                this.renderedMatchId === match.id
+              ) {
                 return { clearView: false } as const;
               }
 
               this.cmpRef = undefined;
               this.cmp = successComponent;
+              this.renderedMatchId = match.id;
               const injector = this.router.getRouteInjector(
                 route.id,
                 this.injector,
@@ -257,7 +264,7 @@ export class RouteMatch implements OnInit {
               const environmentInjector = this.router.getRouteEnvInjector(
                 route.id,
                 this.environmentInjector,
-                route.options.providers || [],
+                [],
                 this.router,
               );
 
@@ -271,6 +278,38 @@ export class RouteMatch implements OnInit {
                 clearView: true,
               } as const;
             }),
+            catchError((error) =>
+              this.onCatch$.pipe(
+                take(1),
+                map((onCatch) => {
+                  if (onCatch) onCatch(error);
+                  console.error(error);
+                  this.cmp = undefined;
+                  this.cmpRef = undefined;
+                  this.renderedMatchId = undefined;
+                  const injector = this.router.getRouteInjector(
+                    route.id + '-error',
+                    this.injector,
+                    [
+                      {
+                        provide: ERROR_COMPONENT_CONTEXT,
+                        useValue: {
+                          error,
+                          info: { componentStack: '' },
+                          reset: () => void this.router.invalidate(),
+                        },
+                      },
+                    ],
+                  );
+                  return {
+                    component: DefaultError,
+                    injector,
+                    environmentInjector: null,
+                    clearView: true,
+                  } as const;
+                }),
+              ),
+            ),
           );
         }),
       );
@@ -284,6 +323,7 @@ export class RouteMatch implements OnInit {
   );
 
   private cmp?: Type<any>;
+  private renderedMatchId?: string;
   private cmpRef?: ComponentRef<any>;
   private subscription?: Subscription;
 
@@ -297,6 +337,7 @@ export class RouteMatch implements OnInit {
       this.matchIdSubject.complete();
       this.vcr.clear();
       this.cmp = undefined;
+      this.renderedMatchId = undefined;
       this.cmpRef = undefined;
     });
   }
@@ -392,41 +433,56 @@ export class Outlet implements OnInit {
     switchMap(([parentGlobalNotFound, childMatchId]) => {
       if (parentGlobalNotFound) {
         return this.route$.pipe(
-          map((route) => {
-            let notFoundCmp: Type<any> | undefined = undefined;
+          switchMap((route) => {
+            const targetNotFound =
+              route.options.notFoundComponent ||
+              this.router.options.defaultNotFoundComponent;
 
-            if (!route.options.notFoundComponent) {
-              notFoundCmp = this.router.options.defaultNotFoundComponent?.();
-              if (!notFoundCmp) {
-                if (this.isDevMode) {
-                  warning(
-                    route.options.notFoundComponent,
-                    `A notFoundError was encountered on the route with ID "${route.id}", but a notFoundComponent option was not configured, nor was a router level defaultNotFoundComponent configured. Consider configuring at least one of these to avoid TanStack Router's overly generic defaultNotFoundComponent (<p>Page not found</p>)`,
-                  );
+            return resolveRouteComponent$(targetNotFound).pipe(
+              map((resolvedNotFound) => {
+                let notFoundCmp = resolvedNotFound;
+
+                if (!notFoundCmp) {
+                  if (!route.options.notFoundComponent && this.isDevMode) {
+                    warning(
+                      route.options.notFoundComponent,
+                      `A notFoundError was encountered on the route with ID "${route.id}", but a notFoundComponent option was not configured, nor was a router level defaultNotFoundComponent configured. Consider configuring at least one of these to avoid TanStack Router's overly generic defaultNotFoundComponent (<p>Page not found</p>)`,
+                    );
+                  }
+                  notFoundCmp = DefaultNotFound;
                 }
-                notFoundCmp = DefaultNotFound;
-              }
-            } else {
-              notFoundCmp = route.options.notFoundComponent();
-            }
 
-            this.renderedId = route.id + '-not-found';
-            const injector = this.router.getRouteInjector(
-              route.id + '-not-found',
-              this.vcr.injector,
-              [{ provide: NOT_FOUND_COMPONENT_CONTEXT, useValue: {} }],
+                this.renderedId = route.id + '-not-found';
+                const injector = this.router.getRouteInjector(
+                  route.id + '-not-found',
+                  this.vcr.injector,
+                  [{ provide: NOT_FOUND_COMPONENT_CONTEXT, useValue: {} }],
+                );
+                return {
+                  component: notFoundCmp,
+                  injector,
+                  clearView: true,
+                  childMatchId: null,
+                } as const;
+              }),
             );
-            return {
-              component: notFoundCmp,
-              injector,
-              clearView: true,
-              childMatchId: null,
-            } as const;
           }),
         );
       }
 
-      if (!childMatchId) return of(null);
+      if (!childMatchId) {
+        if (!this.renderedId && !this.cmpRef) {
+          return of(null);
+        }
+        this.renderedId = undefined;
+        this.cmpRef = undefined;
+        return of({
+          component: null,
+          injector: null,
+          clearView: true,
+          childMatchId: null,
+        } as const);
+      }
 
       if (this.renderedId === childMatchId) {
         return of({ clearView: false } as const);
