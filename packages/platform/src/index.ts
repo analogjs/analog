@@ -13,6 +13,14 @@ export type {
   SitemapRouteSource,
   SitemapTransform,
 } from './lib/options.js';
+export { discoverFileRoutes } from './lib/discover-file-routes.js';
+export type {
+  DiscoverFileRoutesOptions,
+  DiscoveredFileRoute,
+  DiscoveredFileRouteCollision,
+  DiscoveredFileRouteParam,
+  DiscoveredFileRoutes,
+} from './lib/discover-file-routes.js';
 export { discoverLibraryRoutes } from './lib/discover-library-routes.js';
 export type { DiscoveredLibraryRoutes } from './lib/discover-library-routes.js';
 export default platformPlugin;

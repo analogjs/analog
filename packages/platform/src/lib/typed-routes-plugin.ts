@@ -1,11 +1,11 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
-import { readConfiguration } from '@angular/compiler-cli';
 import { parseSync } from 'oxc-parser';
-import { normalizePath, searchForWorkspaceRoot, type Plugin } from 'vite';
+import { normalizePath, type Plugin } from 'vite';
 
 import {
   createRouteFileDiscovery,
+  resolveRouteDiscoveryRoots,
   type RouteFileDiscovery,
 } from './route-file-discovery.js';
 import {
@@ -40,9 +40,10 @@ export function typedRoutes(options: TypedRoutesPluginOptions = {}): Plugin {
 
   let getTsConfigPath: (() => string) | undefined;
 
-  function verifyTypeInclusion(): void {
+  async function verifyTypeInclusion(): Promise<void> {
     if (!getTsConfigPath) return;
     const tsconfig = getTsConfigPath();
+    const { readConfiguration } = await import('@angular/compiler-cli');
     const { rootNames, errors } = readConfiguration(tsconfig);
     if (errors.length) {
       throw new Error(
@@ -113,14 +114,10 @@ export function typedRoutes(options: TypedRoutesPluginOptions = {}): Plugin {
     name: 'analog-typed-routes',
     config(config, env) {
       command = env.command;
-      root = normalizePath(
-        resolve(options.workspaceRoot ?? process.cwd(), config.root ?? '.'),
-      );
-      workspaceRoot = normalizePath(
-        options.workspaceRoot ??
-          process.env['NX_WORKSPACE_ROOT'] ??
-          searchForWorkspaceRoot(root),
-      );
+      ({ root, workspaceRoot } = resolveRouteDiscoveryRoots({
+        root: config.root,
+        workspaceRoot: options.workspaceRoot,
+      }));
       discovery = createRouteFileDiscovery({
         root,
         workspaceRoot,
@@ -130,7 +127,7 @@ export function typedRoutes(options: TypedRoutesPluginOptions = {}): Plugin {
       // Generate before Angular reads the application tsconfig.
       generate();
     },
-    configResolved(config) {
+    async configResolved(config) {
       const compiler = config.plugins.find(
         (plugin) =>
           plugin.name === '@analogjs/vite-plugin-angular' ||
@@ -144,12 +141,12 @@ export function typedRoutes(options: TypedRoutesPluginOptions = {}): Plugin {
           '[analog] Typed routing requires a matching @analogjs/vite-plugin-angular version to verify the application tsconfig.',
         );
       }
-      verifyTypeInclusion();
+      await verifyTypeInclusion();
     },
-    buildStart() {
+    async buildStart() {
       discovery.reset();
       generate();
-      verifyTypeInclusion();
+      await verifyTypeInclusion();
     },
     configureServer(server) {
       server.watcher.add(join(root, outFile));
