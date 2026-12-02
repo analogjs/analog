@@ -5,7 +5,7 @@
   "sourceRoot": "packages/tanstack-angular-router-devtools/src",
   "implicitDependencies": ["vite-plugin-angular"],
   "prefix": "analogjs",
-  "tags": ["type:release"],
+  "tags": [],
   "targets": {
     "assert-deps": {
       "executor": "nx:run-commands",
