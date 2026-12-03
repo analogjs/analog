@@ -605,15 +605,10 @@ it
     expect(() => process.kill(pid, 0)).toThrow('ESRCH');
   } finally {
     try {
-      process.kill(Number(readFileSync(pidFile, 'utf8')), 'SIGKILL');
-    } catch (error) {
-      if (
-        !['ESRCH', 'ENOENT'].includes(
-          (error as NodeJS.ErrnoException).code ?? '',
-        )
-      ) {
-        throw error;
-      }
+      const pid = Number(readFileSync(pidFile, 'utf8'));
+      if (Number.isInteger(pid) && pid > 0) process.kill(pid, 'SIGKILL');
+    } catch {
+      // The process may already have exited. Preserve the test result.
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
