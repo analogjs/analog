@@ -4,14 +4,14 @@
 
 Repo-local debugging guidance for Analog package development lives in [docs/debugging.md](docs/debugging.md).
 
-## Adding and updating an package
+## Adding and updating a package
 
 Adding or updating a package requires some extra step if its part of `dependencies` or `devDependencies`.
 
 ### Add/Update package.json version migration
 
 - Go to `packages/content/migrations/migration.json`
-- make and entry like below
+- make an entry like below
 
 ```json
     "next-analog-version": {
