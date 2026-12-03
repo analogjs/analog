@@ -1,0 +1,41 @@
+# yaml-language-server: $schema=https://cloud.nx.app/nx-cloud/static/schemas/workflow.schema.json
+# Built from what your GitHub Actions CI runs (.github/workflows/ci.yml).
+# Review the steps before merging.
+triggers:
+  pull-requests:
+    event: PR
+    branches: ['beta']
+  pushes:
+    event: PUSH
+    branches: ['beta']
+
+workflows:
+  main:
+    runs-on: linux-large-js
+    # Your GitHub Actions CI distributed tasks to 3 agents: these workers do the same.
+    # https://nx.dev/docs/reference/nx-cloud/ci-config#jobsjobworkers
+    workers: 3
+    env:
+      NODE_OPTIONS: '--max-old-space-size=16384'
+      NX_CLOUD_CONTINUOUS_ASSIGNMENT: 'true'
+    steps:
+      # From .github/workflows/ci.yml (job main)
+      - name: 'Run prettier:check'
+        script: |
+          pnpm run prettier:check
+      # From .github/workflows/ci.yml (job main)
+      - name: 'Run lint'
+        script: |
+          pnpm exec nx run-many -t lint --exclude=content,platform,router
+      # From .github/workflows/ci.yml (job main)
+      - name: 'Run build'
+        script: |
+          pnpm exec nx run-many -t build --exclude=astro-app
+      # From .github/workflows/ci.yml (job main)
+      - name: 'Run test'
+        script: |
+          pnpm exec nx run-many -t test
+      # From .github/workflows/ci.yml (job main)
+      - name: 'Run e2e for analog-app-e2e, blog-app-e2e, tsrx-app-e2e-playwright, tanstack-router-app-e2e-playwr...'
+        script: |
+          pnpm exec nx run-many -t e2e -p analog-app-e2e,blog-app-e2e,tsrx-app-e2e-playwright,tanstack-router-app-e2e-playwright
