@@ -74,4 +74,20 @@ describe('getMatchingContentFilesWithFrontMatter', () => {
     expect(byName['willkommen'].relativePath).toBe('erste-schritte');
     expect(byName['hochladen'].relativePath).toBe('assets');
   });
+
+  it('keeps inner dots in the name and uses the last segment as extension', () => {
+    writeFileSync(
+      join(workspaceRoot, 'src/content/docs/post.en.md'),
+      '---\ntitle: Post\n---\n# Post',
+    );
+
+    const files = getMatchingContentFilesWithFrontMatter(
+      workspaceRoot,
+      rootDir,
+      contentDir,
+    );
+
+    const post = files.find((f) => f.name === 'post.en');
+    expect(post?.extension).toBe('md');
+  });
 });

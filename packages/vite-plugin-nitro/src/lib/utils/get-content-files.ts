@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { basename, join, relative, resolve } from 'node:path';
 import { normalizePath } from 'vite';
 import { createRequire } from 'node:module';
 import { globSync } from 'tinyglobby';
@@ -99,18 +99,12 @@ export function getMatchingContentFilesWithFrontMatter(
     // Parse front matter from the file content
     const raw = fm(fileContents);
 
-    // Get the relative file path by removing the root directory
-    const filepath = f.replace(root, '');
-
-    // Extract file name and extension using regex
-    // Matches: /filename.ext or /filename (with optional extension)
-    const match = filepath.match(/\/([^/.]+)(\.([^/.]+))?$/);
-    let name = '';
-    let extension = '';
-    if (match) {
-      name = match[1]; // File name without extension
-      extension = match[3] || ''; // File extension or empty string if no extension
-    }
+    // Split the basename on the LAST dot so names with extra dots
+    // (e.g. locale suffixes like `post.en.md`) keep them in `name`.
+    const filename = basename(normalizePath(f));
+    const dot = filename.lastIndexOf('.');
+    const name = dot === -1 ? filename : filename.slice(0, dot);
+    const extension = dot === -1 ? '' : filename.slice(dot + 1);
 
     // Path of the file's directory relative to the configured contentDir.
     // For top-level files this is an empty string; for nested files it
