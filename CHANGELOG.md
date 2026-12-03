@@ -1,3 +1,9 @@
+# [3.1.0-beta.7](https://github.com/analogjs/analog/compare/v3.1.0-beta.6...v3.1.0-beta.7) (2026-12-03)
+
+### Bug Fixes
+
+- **router:** respect per-link preload settings in TanStack Angular Router ([#2912](https://github.com/analogjs/analog/issues/2912)) ([c675389](https://github.com/analogjs/analog/commit/c675389ca9b29db52be83e60e2475544219dc755))
+
 # [3.1.0-beta.6](https://github.com/analogjs/analog/compare/v3.1.0-beta.5...v3.1.0-beta.6) (2026-12-02)
 
 ### Bug Fixes
