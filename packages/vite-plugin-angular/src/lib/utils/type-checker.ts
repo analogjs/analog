@@ -32,8 +32,9 @@ export interface TypeCheckerBackend {
     event: TypeCheckerFileChangeEvent,
   ): void | Promise<void>;
   /**
-   * Return diagnostics keyed by the supplied paths. Additional resolved file
-   * paths can be returned to report plain source diagnostics from the program.
+   * Return diagnostics keyed by the supplied paths. During Vite builds,
+   * additional resolved paths report plain source diagnostics from the program.
+   * Dev transforms report diagnostics for the requested files.
    */
   getDiagnostics(
     filePaths: readonly string[],

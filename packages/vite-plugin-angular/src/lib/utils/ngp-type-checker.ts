@@ -763,7 +763,9 @@ export class NgpTypeChecker {
     if (this.closing) return this.closing;
     const path = resolve(filePath);
     return this.serialize(async () => {
-      const backend = await this.backend;
+      // Flushes report startup failures. Disk changes need a working backend.
+      const backend = await this.backend.catch(() => undefined);
+      if (!backend) return;
       await this.closeDocument(backend, path);
       await backend.notifyFileChanged?.(path, event);
     });
@@ -940,7 +942,9 @@ export class NgpTypeChecker {
       const filePaths = entries.map(([path]) => path);
       const diagnostics = new Map<string, readonly TypeCheckerDiagnostic[]>();
       for (const [filePath, items] of await backend.getDiagnostics(filePaths)) {
-        if (items.length) diagnostics.set(resolve(filePath), items);
+        if (!items.length) continue;
+        const path = resolve(filePath);
+        if (!watchMode || metas.has(path)) diagnostics.set(path, items);
       }
       const errors: string[] = [];
       for (const [path, { filePath }] of entries) {

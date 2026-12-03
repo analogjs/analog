@@ -117,7 +117,9 @@ The fast compile path currently passes ~91% of Angular's conformance suite. Beha
 
 With `compilation: 'ngp'`, pass a custom `TypeCheckerFactory` to integrate
 a programmatic checker. Analog supplies the resolved tsconfig, synchronizes
-document overlays, and requests diagnostics in batches. See the
+document overlays, and requests diagnostics in batches. Builds can report
+additional source errors from the whole program. Dev transforms report
+diagnostics for their requested files. See the
 [custom backend guide](https://analogjs.org/docs/guides/angular-compilation#writing-a-custom-backend)
 for the diagnostic and lifecycle contract.
 

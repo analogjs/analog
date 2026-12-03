@@ -216,9 +216,11 @@ requested files against one program snapshot. Analog awaits document updates,
 closes, and disk notifications before the batch and serializes all calls to
 each backend instance. Return a map keyed by the supplied absolute paths and
 use zero-based lines and UTF-16 character offsets. A missing severity defaults
-to `'error'`. Whole-program backends can include additional absolute paths
-to report errors in files outside the batch. Set `relocateTcb: false` on the
-backend to keep template check blocks in their own files.
+to `'error'`. During Vite builds, whole-program backends can include
+additional absolute paths to report source errors in files outside the batch.
+Dev transforms report diagnostics for their requested files. Set
+`relocateTcb: false` on the backend to keep template check blocks in their
+own files.
 
 ### Component HMR
 
