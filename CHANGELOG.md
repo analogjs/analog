@@ -1,3 +1,9 @@
+# [3.1.0-beta.9](https://github.com/analogjs/analog/compare/v3.1.0-beta.8...v3.1.0-beta.9) (2026-12-03)
+
+### Features
+
+- **vite-plugin-angular:** support custom NGP type checker backends ([#2914](https://github.com/analogjs/analog/issues/2914)) ([42c8731](https://github.com/analogjs/analog/commit/42c8731d742e070dc23f120a0aca087795e34156))
+
 # [3.1.0-beta.8](https://github.com/analogjs/analog/compare/v3.1.0-beta.7...v3.1.0-beta.8) (2026-12-03)
 
 ### Bug Fixes
