@@ -1,3 +1,9 @@
+# [3.1.0-beta.8](https://github.com/analogjs/analog/compare/v3.1.0-beta.7...v3.1.0-beta.8) (2026-12-03)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** require @ prefix when detecting Angular decorators ([#2906](https://github.com/analogjs/analog/issues/2906)) ([292c297](https://github.com/analogjs/analog/commit/292c297865b3302349fc6534c0122f408cfdc907))
+
 # [3.1.0-beta.7](https://github.com/analogjs/analog/compare/v3.1.0-beta.6...v3.1.0-beta.7) (2026-12-03)
 
 ### Bug Fixes
