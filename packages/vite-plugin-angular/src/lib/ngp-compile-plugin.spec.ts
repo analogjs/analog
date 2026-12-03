@@ -1,10 +1,18 @@
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { createServer, normalizePath, type ViteDevServer } from 'vite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { TypeCheckerContext, TypeCheckerFactory } from '../index.js';
 import { angular, type PluginOptions } from './angular-vite-plugin';
 
 describe('compilation selection', () => {
@@ -106,6 +114,128 @@ describe('compilation selection', () => {
       );
     },
   );
+});
+
+describe('NGP type checker factories', () => {
+  let root: string;
+  let server: ViteDevServer;
+
+  afterEach(async () => {
+    await server?.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  async function serve(
+    typeChecker: TypeCheckerFactory,
+    disableTypeChecking = false,
+  ) {
+    root = realpathSync(mkdtempSync(resolve(tmpdir(), 'ngp-checker-')));
+    const tsconfig = resolve(root, 'tsconfig.json');
+    writeFileSync(tsconfig, JSON.stringify({ files: ['app.ts'] }));
+    writeFileSync(resolve(root, 'app.ts'), 'export const value = 1;\n');
+    server = await createServer({
+      configFile: false,
+      root,
+      logLevel: 'silent',
+      server: { middlewareMode: true, ws: false, watch: null },
+      optimizeDeps: { noDiscovery: true },
+      plugins: angular({
+        compilation: 'ngp',
+        jit: false,
+        tsconfig,
+        disableTypeChecking,
+        typeChecker,
+      }),
+    });
+    return tsconfig;
+  }
+
+  it('reports factory diagnostics and awaits cleanup in middleware mode', async () => {
+    const closeDocument = vi.fn();
+    const notifyFileChanged = vi.fn();
+    const close = vi.fn(async () => {
+      await new Promise<void>((done) => setImmediate(done));
+    });
+    const factory = vi.fn(async (_context: TypeCheckerContext) => ({
+      updateDocument: vi.fn(),
+      closeDocument,
+      notifyFileChanged,
+      async getDiagnostics() {
+        return new Map([
+          [
+            resolve(root, 'other.ts'),
+            [
+              {
+                line: 0,
+                character: 1,
+                code: 2322,
+                message: 'Custom diagnostic',
+              },
+            ],
+          ],
+        ]);
+      },
+      close,
+    }));
+
+    const tsconfig = await serve(factory);
+    await expect(server.transformRequest('/app.ts')).rejects.toThrow(
+      `${resolve(root, 'other.ts')}:1:2 - error TS2322: Custom diagnostic`,
+    );
+    expect(factory).toHaveBeenCalledExactlyOnceWith({ tsconfig });
+    const app = resolve(root, 'app.ts');
+    await server.environments.client.pluginContainer.watchChange(app, {
+      event: 'update',
+    });
+    expect(closeDocument).toHaveBeenCalledExactlyOnceWith(app);
+    expect(notifyFileChanged).toHaveBeenCalledExactlyOnceWith(app, 'update');
+    expect(close).not.toHaveBeenCalled();
+    await server.close();
+    expect(close).toHaveResolvedTimes(1);
+  });
+
+  it('does not start a factory when NGP type checking is disabled', async () => {
+    const factory = vi.fn(() => {
+      throw new Error('Unexpected factory call');
+    });
+    await serve(factory, true);
+    expect((await server.transformRequest('/app.ts'))?.code).toContain(
+      'export const value = 1',
+    );
+    expect(factory).not.toHaveBeenCalled();
+  });
+
+  it('reports a failed factory through the transform hook', async () => {
+    await serve(async () => {
+      throw new Error('Backend initialization failed');
+    });
+    await expect(server.transformRequest('/app.ts')).rejects.toThrow(
+      'Backend initialization failed',
+    );
+  });
+
+  it('cleans up checker and compiler state when backend close rejects', async () => {
+    const close = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('Backend close failed'));
+    const getDiagnostics = vi.fn(async () => new Map());
+    const factory = vi.fn(() => ({
+      updateDocument: vi.fn(),
+      closeDocument: vi.fn(),
+      getDiagnostics,
+      close,
+    }));
+    await serve(factory);
+    const log = vi.spyOn(server.config.logger, 'error');
+    await server.transformRequest('/app.ts');
+    const { inlineConfig } = server.config;
+    await server.close();
+    expect(log).toHaveBeenCalledWith('Error: Backend close failed');
+    server = await createServer(inlineConfig);
+    await server.transformRequest('/app.ts');
+    expect(factory).toHaveBeenCalledTimes(2);
+    expect(getDiagnostics).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('NGP component HMR', () => {

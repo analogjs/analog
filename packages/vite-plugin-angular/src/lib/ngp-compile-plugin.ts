@@ -40,10 +40,9 @@ import { releaseCssPreprocessorWorkers } from './utils/css-preprocessor-workers.
 import { angularFullVersion } from './utils/devkit.js';
 import { findHmrComponentUpdates } from './utils/hmr-component-updates.js';
 import {
-  LspTypeChecker,
-  type FileChangeType,
+  NgpTypeChecker,
   type SourceLocation,
-} from './utils/lsp-type-checker.js';
+} from './utils/ngp-type-checker.js';
 import {
   canonicalPath,
   createNgpHostFs,
@@ -274,7 +273,7 @@ export function ngpCompilePlugin(
   let activeBuilds = 0;
   let analyzer: NgpAnalyzer | undefined;
   let compiler: NgpCompiler | undefined;
-  let typeChecker: LspTypeChecker | undefined;
+  let typeChecker: NgpTypeChecker | undefined;
   let api: NgpApi;
   let toAnalyzerPath = (path: string) => path;
   let fromAnalyzerPath = vite.normalizePath;
@@ -743,7 +742,7 @@ export function ngpCompilePlugin(
     sourceCode: string,
     tcbCode?: string | null,
   ): Promise<void> {
-    typeChecker ??= new LspTypeChecker(
+    typeChecker ??= new NgpTypeChecker(
       resolveTsConfigPath(),
       options.typeChecker,
       {
@@ -967,26 +966,16 @@ export function ngpCompilePlugin(
       stylePreprocessor = integrations.stylePreprocessor;
     },
     configureServer(server) {
-      const changeTypes: Record<string, FileChangeType> = {
-        add: 1,
-        change: 2,
-        unlink: 3,
-      };
       devServer = server;
-      server.watcher.on('all', (event, path) => {
-        const type = changeTypes[event];
-        if (type) typeChecker?.notifyFileChanged(path, type);
-      });
-      server.httpServer?.on('close', () => {
-        typeChecker?.close();
-        typeChecker = undefined;
-        analyzer?.close();
-        analyzer = undefined;
-        compiler = undefined;
-      });
     },
     // Runs on the dev server with or without HMR, and in `vite build --watch`
     async watchChange(id, { event }) {
+      if (!watchMode || this.environment.name === 'client') {
+        await typeChecker?.notifyFileChanged(id, event).catch((error) => {
+          if (!watchMode) throw error;
+          resolvedConfig.logger.error(String(error));
+        });
+      }
       if (!analyzer || sourceFormats.length === 0) return;
       const file = canonicalPath(id);
       const resolve: FastCompileResolve = (spec, importer) =>
@@ -1021,7 +1010,7 @@ export function ngpCompilePlugin(
       }
     },
     async buildStart() {
-      activeBuilds++;
+      if (!watchMode) activeBuilds++;
       if (!analyzer) {
         const tsconfig = resolveTsConfigPath();
         const hasSourceFormats = sourceFormats.length > 0;
@@ -1240,23 +1229,33 @@ export function ngpCompilePlugin(
       }
     },
     async closeBundle() {
+      // The dev environments share one checker and analyzer.
+      if (watchMode && this.environment.name !== 'client') return;
       activeBuilds = Math.max(0, activeBuilds - 1);
-      if (watchMode || activeBuilds > 0) return;
+      if (activeBuilds > 0) return;
       await pending.catch(() => {});
-      typeChecker?.close();
+      if (watchMode) await Promise.allSettled(output.values());
+      const checker = typeChecker;
       typeChecker = undefined;
-      analyzer?.close();
-      analyzer = undefined;
-      compiler = undefined;
-      filesByPath.clear();
-      chunkContexts.clear();
-      output.clear();
-      emittedMaps.clear();
-      sources.clear();
-      dependents.clear();
-      sourceModules.clear();
-      analyzed.clear();
-      releaseCssPreprocessorWorkers();
+      try {
+        await checker?.close();
+      } catch (error) {
+        if (!watchMode) throw error;
+        resolvedConfig.logger.error(String(error));
+      } finally {
+        analyzer?.close();
+        analyzer = undefined;
+        compiler = undefined;
+        filesByPath.clear();
+        chunkContexts.clear();
+        output.clear();
+        emittedMaps.clear();
+        sources.clear();
+        dependents.clear();
+        sourceModules.clear();
+        analyzed.clear();
+        if (!watchMode) releaseCssPreprocessorWorkers();
+      }
     },
   };
 }

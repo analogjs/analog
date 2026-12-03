@@ -163,9 +163,9 @@ SCSS/Sass/Less; external styles use their file extension. An explicit
 `jit: true` and `fastCompileMode: 'partial'` are rejected.
 
 TypeScript and Angular template type checking run in memory by default, without
-emitting intermediate files, and report errors at their template location. They
-require TypeScript 7; while Angular requires TypeScript 6, install the preview
-alongside it, or set `disableTypeChecking: true` to skip type checking:
+emitting intermediate files, and report errors at their template location. For
+the default checker, install TypeScript 7 alongside Angular's TypeScript 6.
+Set `disableTypeChecking: true` to skip type checking.
 
 ```shell
 npm install -D @typescript/native-preview
@@ -173,7 +173,7 @@ npm install -D @typescript/native-preview
 
 ### Choosing a type checker
 
-The `typeChecker` option selects the TypeScript 7 language server NGP type-checks with:
+The `typeChecker` option selects the backend NGP type-checks with.
 
 - `'tsgo'` (default): `typescript@^7` or `@typescript/native-preview`. Set the
   `TSNATIVE_BINARY_PATH` environment variable to use a specific binary.
@@ -181,6 +181,7 @@ The `typeChecker` option selects the TypeScript 7 language server NGP type-check
   TypeScript 7 checker. Install the `tsrs` package.
 - `{ command, args }`: any executable that serves the TypeScript 7 language
   server over stdio. `args` defaults to `['--lsp', '--stdio']`.
+- A `TypeCheckerFactory` for a custom backend, such as an in-process checker.
 
 ```ts
 angular({
@@ -192,6 +193,32 @@ angular({
 
 Diagnostics follow the TypeScript version the checker implements, so switching
 checkers can surface errors your current version does not report.
+
+#### Writing a custom backend
+
+Export a `TypeCheckerFactory` from your integration and pass it as
+`typeChecker` in the NGP options. Import the factory and backend types from
+`@analogjs/vite-plugin-angular`. The factory receives the resolved project
+tsconfig path and can return the backend synchronously or asynchronously.
+
+```ts
+import { createTypeChecker } from './my-type-checker';
+
+angular({
+  compilation: 'ngp',
+  jit: false,
+  typeChecker: createTypeChecker,
+});
+```
+
+With each call to `getDiagnostics(filePaths)`, the backend can check all
+requested files against one program snapshot. Analog awaits document updates,
+closes, and disk notifications before the batch and serializes all calls to
+each backend instance. Return a map keyed by the supplied absolute paths and
+use zero-based lines and UTF-16 character offsets. A missing severity defaults
+to `'error'`. Whole-program backends can include additional absolute paths
+to report errors in files outside the batch. Set `relocateTcb: false` on the
+backend to keep template check blocks in their own files.
 
 ### Component HMR
 
