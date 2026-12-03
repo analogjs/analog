@@ -1233,17 +1233,19 @@ export function ngpCompilePlugin(
       if (watchMode && this.environment.name !== 'client') return;
       activeBuilds = Math.max(0, activeBuilds - 1);
       if (activeBuilds > 0) return;
-      await pending.catch(() => {});
+      await pending.catch(() => undefined);
       if (watchMode) await Promise.allSettled(output.values());
+      if (activeBuilds > 0) return;
       const checker = typeChecker;
+      if (watchMode) {
+        await checker?.close().catch((error) => {
+          resolvedConfig.logger.error(String(error));
+        });
+      }
       typeChecker = undefined;
       try {
-        await checker?.close();
-      } catch (error) {
-        if (!watchMode) throw error;
-        resolvedConfig.logger.error(String(error));
-      } finally {
         analyzer?.close();
+      } finally {
         analyzer = undefined;
         compiler = undefined;
         filesByPath.clear();
@@ -1254,7 +1256,11 @@ export function ngpCompilePlugin(
         dependents.clear();
         sourceModules.clear();
         analyzed.clear();
-        if (!watchMode) releaseCssPreprocessorWorkers();
+        if (!watchMode) {
+          releaseCssPreprocessorWorkers();
+          // Vite can begin the next watch build while the backend closes.
+          await checker?.close();
+        }
       }
     },
   };

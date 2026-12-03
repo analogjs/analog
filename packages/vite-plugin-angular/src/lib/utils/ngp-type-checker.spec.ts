@@ -48,7 +48,7 @@ it.each([undefined, false])(
             });
           }
         }
-        diagnostics.set(path, items);
+        diagnostics.set(path.replaceAll('\\', '/'), items);
       }
       diagnostics.set(extra, [
         { line: 3, character: 7, code: 2304, message: 'Unknown name' },
@@ -92,6 +92,59 @@ it.each([undefined, false])(
     );
   },
 );
+
+it('reports only source diagnostics from a template overlay retained from another batch', async () => {
+  const source = "export class Component {}\nconst value: number = 'text';";
+  const tcb = `${source}\n/*tcb1*/\nfunction _tcb1(this: Component) {\n  const unused = 0;\n}\n`;
+  const documents = new Map<string, string>();
+  const checker = new NgpTypeChecker(tsconfig, () => ({
+    updateDocument(path, text) {
+      documents.set(path, text);
+    },
+    closeDocument(path) {
+      documents.delete(path);
+    },
+    async getDiagnostics() {
+      const lines = documents.get(component)?.split('\n');
+      const generatedLine = lines?.findIndex((line) => line.includes('unused'));
+      const items: TypeCheckerDiagnostic[] = [
+        { line: 1, character: 6, code: 2322, message: 'Invalid assignment' },
+      ];
+      if (generatedLine !== undefined && generatedLine >= 0) {
+        items.push({
+          line: generatedLine,
+          character: 8,
+          code: 6133,
+          message: 'Unused name',
+        });
+      } else {
+        items.push({
+          line: 8,
+          character: 0,
+          code: 2304,
+          message: 'Error on disk',
+        });
+      }
+      return new Map([[component, items]]);
+    },
+    close: vi.fn(),
+  }));
+
+  const sourceError = `${component}:2:7 - error TS2322: Invalid assignment`;
+  checker.queueFile(component, source, tcb);
+  expect(await checker.flushQueue(true)).toEqual([sourceError]);
+
+  checker.queueFile(host, 'export class Host {}');
+  expect(await checker.flushQueue(true)).toEqual([sourceError]);
+
+  await checker.notifyFileChanged(component, 'update');
+  checker.queueFile(host, 'export class Host {}');
+  expect(await checker.flushQueue(true)).toEqual([
+    sourceError,
+    `${component}:9:1 - error TS2304: Error on disk`,
+  ]);
+  await checker.close();
+});
 
 it('serializes flushes, notifications and close while preserving each overlay snapshot', async () => {
   const factoryReady = Promise.withResolvers<TypeCheckerBackend>();

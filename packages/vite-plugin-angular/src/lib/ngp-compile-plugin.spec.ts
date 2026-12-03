@@ -10,7 +10,12 @@ import { createServer as createHttpServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
-import { createServer, normalizePath, type ViteDevServer } from 'vite';
+import {
+  createServer,
+  normalizePath,
+  resolveConfig,
+  type ViteDevServer,
+} from 'vite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TypeCheckerContext, TypeCheckerFactory } from '../index.js';
 import { angular, type PluginOptions } from './angular-vite-plugin';
@@ -117,6 +122,7 @@ describe('compilation selection', () => {
 });
 
 describe('NGP type checker factories', () => {
+  const source = 'export const value = 1;\n';
   let root: string;
   let server: ViteDevServer;
 
@@ -125,14 +131,19 @@ describe('NGP type checker factories', () => {
     rmSync(root, { recursive: true, force: true });
   });
 
+  function writeProject() {
+    root = realpathSync(mkdtempSync(resolve(tmpdir(), 'ngp-checker-')));
+    const tsconfig = resolve(root, 'tsconfig.json');
+    writeFileSync(tsconfig, JSON.stringify({ files: ['app.ts'] }));
+    writeFileSync(resolve(root, 'app.ts'), source);
+    return tsconfig;
+  }
+
   async function serve(
     typeChecker: TypeCheckerFactory,
     disableTypeChecking = false,
   ) {
-    root = realpathSync(mkdtempSync(resolve(tmpdir(), 'ngp-checker-')));
-    const tsconfig = resolve(root, 'tsconfig.json');
-    writeFileSync(tsconfig, JSON.stringify({ files: ['app.ts'] }));
-    writeFileSync(resolve(root, 'app.ts'), 'export const value = 1;\n');
+    const tsconfig = writeProject();
     server = await createServer({
       configFile: false,
       root,
@@ -235,6 +246,66 @@ describe('NGP type checker factories', () => {
     await server.transformRequest('/app.ts');
     expect(factory).toHaveBeenCalledTimes(2);
     expect(getDiagnostics).toHaveBeenCalledTimes(2);
+  });
+
+  it('preserves the next watch build while the previous backend closes', async () => {
+    const tsconfig = writeProject();
+    const app = normalizePath(resolve(root, 'app.ts'));
+    const closeStarted = Promise.withResolvers<void>();
+    const finishClose = Promise.withResolvers<void>();
+    const factory = vi.fn(() => ({
+      updateDocument: vi.fn(),
+      closeDocument: vi.fn(),
+      async getDiagnostics() {
+        return new Map();
+      },
+      async close() {
+        closeStarted.resolve();
+        await finishClose.promise;
+      },
+    }));
+    const config = await resolveConfig(
+      {
+        configFile: false,
+        root,
+        build: { watch: {} },
+        plugins: angular({
+          compilation: 'ngp',
+          jit: false,
+          tsconfig,
+          typeChecker: factory,
+        }),
+      },
+      'build',
+    );
+    const plugin = config.plugins.find(
+      ({ name }) => name === '@analogjs/vite-plugin-angular-ngp',
+    )!;
+    const context = { addWatchFile: vi.fn() };
+    const buildStart = (plugin.buildStart as any).bind(context);
+    const transform = (plugin.transform as any).bind(context);
+    const buildEnd = (plugin.buildEnd as any).bind(context);
+    const closeBundle = (plugin.closeBundle as any).bind(context);
+
+    await buildStart();
+    await transform(source, app);
+    await buildEnd();
+    const closing = closeBundle();
+    await closeStarted.promise;
+    try {
+      await buildStart();
+      await transform(source, app);
+      finishClose.resolve();
+      await closing;
+
+      expect(plugin.api.getSourceMap(app)).toBeDefined();
+      await buildEnd();
+      expect(factory).toHaveBeenCalledTimes(2);
+    } finally {
+      finishClose.resolve();
+      await closing;
+      await closeBundle();
+    }
   });
 });
 

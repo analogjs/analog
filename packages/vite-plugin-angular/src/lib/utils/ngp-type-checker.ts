@@ -45,6 +45,8 @@ interface FileMeta {
   toSource?: SourcePositionMap;
 }
 
+type OverlayLocation = Pick<FileMeta, 'sourceLineCount' | 'toSource'>;
+
 type SourcePositionMap = (
   line: number,
   character: number,
@@ -629,7 +631,10 @@ export class NgpTypeChecker {
     string,
     { filePath: string; sourceCode: string; tcbCode?: string | null }
   >();
-  private readonly openDocuments = new Set<string>();
+  private readonly openDocuments = new Map<
+    string,
+    OverlayLocation | undefined
+  >();
   /** Host text last synced for each in-memory file. */
   private readonly inMemoryText = new Map<string, string>();
 
@@ -694,9 +699,19 @@ export class NgpTypeChecker {
 
     return this.serialize(async () => {
       const backend = await this.backend;
-      const update = async (filePath: string, text: string) => {
+      const update = async (
+        filePath: string,
+        text: string,
+        meta?: FileMeta,
+      ) => {
         await backend.updateDocument(filePath, text);
-        this.openDocuments.add(filePath);
+        this.openDocuments.set(
+          filePath,
+          meta?.tcbRanges && {
+            sourceLineCount: meta.sourceLineCount,
+            toSource: meta.toSource,
+          },
+        );
       };
 
       for (const filePath of this.inMemoryText.keys()) {
@@ -760,7 +775,7 @@ export class NgpTypeChecker {
             this.openDocuments.has(path) ||
             inMemoryFiles.has(path)
           ) {
-            await update(path, text);
+            await update(path, text, meta);
           }
           metas.set(path, meta);
         }
@@ -796,19 +811,20 @@ export class NgpTypeChecker {
         }
 
         const hasHostTcb = hostTcbRanges.length > 0;
+        const meta: FileMeta = {
+          sourceLineCount: hostMeta.sourceLineCount,
+          lines: hasHostTcb ? hostLines : undefined,
+          tcbRanges: hasHostTcb ? hostTcbRanges : undefined,
+          toSource: hostMeta.toSource,
+        };
         if (
           hasHostTcb ||
           this.openDocuments.has(hostPath) ||
           inMemoryFiles.has(hostPath)
         ) {
-          await update(hostPath, hostLines.join('\n'));
+          await update(hostPath, hostLines.join('\n'), meta);
         }
-        metas.set(hostPath, {
-          sourceLineCount: hostMeta.sourceLineCount,
-          lines: hasHostTcb ? hostLines : undefined,
-          tcbRanges: hasHostTcb ? hostTcbRanges : undefined,
-          toSource: hostMeta.toSource,
-        });
+        metas.set(hostPath, meta);
       } else {
         for (const [path, { filePath, sourceCode, tcbCode }] of entries) {
           const { text, meta } = inPlaceDocument(filePath, sourceCode, tcbCode);
@@ -818,14 +834,17 @@ export class NgpTypeChecker {
             this.openDocuments.has(path) ||
             inMemoryFiles.has(path)
           ) {
-            await update(path, text);
+            await update(path, text, meta);
           }
           metas.set(path, meta);
         }
       }
 
       const filePaths = entries.map(([path]) => path);
-      const diagnostics = await backend.getDiagnostics(filePaths);
+      const diagnostics = new Map<string, readonly TypeCheckerDiagnostic[]>();
+      for (const [filePath, items] of await backend.getDiagnostics(filePaths)) {
+        if (items.length) diagnostics.set(resolve(filePath), items);
+      }
       const errors: string[] = [];
       for (const [path, { filePath }] of entries) {
         this.reportDiagnostics(
@@ -843,6 +862,8 @@ export class NgpTypeChecker {
             filePath,
             items,
             inMemoryFiles.has(filePath),
+            this.openDocuments.get(filePath),
+            true,
           );
         }
       }
@@ -856,6 +877,7 @@ export class NgpTypeChecker {
     diagnostics: readonly TypeCheckerDiagnostic[],
     inMemory: boolean,
     { sourceLineCount, lines, tcbRanges, toSource }: Partial<FileMeta> = {},
+    sourceOnly = false,
   ) {
     for (const item of diagnostics) {
       if (item.severity !== undefined && item.severity !== 'error') continue;
@@ -870,6 +892,7 @@ export class NgpTypeChecker {
         mapped === null ||
         (sourceLineCount !== undefined && line >= sourceLineCount)
       ) {
+        if (sourceOnly) continue;
         if (
           !IGNORED_TCB_CODES.has(Number(item.code)) &&
           !lines?.[line]?.includes('/*D:ignore*/') &&
