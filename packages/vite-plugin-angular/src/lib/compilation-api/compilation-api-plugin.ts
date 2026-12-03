@@ -18,6 +18,7 @@ import {
   type AngularBuildContextOptions,
 } from '../angular-build-context.js';
 import { composeWithCompanions } from '../companion-plugins.js';
+import { ANGULAR_DECORATOR_CALL_RE } from '../compiler/constants.js';
 import { markModuleSelfAccepting } from '../component-styles-plugin.js';
 import { createHotUpdateBatcher } from '../hot-update-batch.js';
 import type { EmitFileResult } from '../models.js';
@@ -645,8 +646,7 @@ export function compilationApiPlugin(
         // Angular decorators, and `@analogjs/platform` excludes `.ts` from
         // Vite's own transform. So serve Angular's output for any emitted
         // file; only the "not emitted" warning below is decorator-specific.
-        const isAngular =
-          /(Component|Directive|Pipe|Injectable|NgModule)\(/.test(code);
+        const isAngular = ANGULAR_DECORATOR_CALL_RE.test(code);
 
         if (id.includes('.ts?')) {
           id = id.replace(/\?(.*)/, '');

@@ -32,6 +32,7 @@ import {
   StyleUrlsResolver,
   TemplateUrlsResolver,
 } from './component-resolvers.js';
+import { ANGULAR_DECORATOR_CALL_RE } from './compiler/constants.js';
 import {
   findTemplateOwnerModules,
   getModulesForChangedFile,
@@ -1244,7 +1245,7 @@ export function ngtscCompilePlugin(
           // an Angular file that should have been compiled.
           const isAngular =
             !id.includes('@ng/component') &&
-            /(Component|Directive|Pipe|Injectable|NgModule)\(/.test(code);
+            ANGULAR_DECORATOR_CALL_RE.test(code);
           debugEmit('transform emit miss', {
             id,
             normalizedId: normalizeEmitterLookupId(id),

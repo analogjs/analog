@@ -2543,4 +2543,41 @@ export class AppComponent {}
 
     expect(result?.code).toContain('ɵcmp');
   }, 60_000);
+
+  it('does not warn for non-Angular files calling encodeURIComponent outside tsconfig', async () => {
+    const mainPlugin = createAppBuildPlugin();
+    const strayFile = normalizePath(path.join(fixtureDir, 'stray-helper.ts'));
+    realFs.writeFileSync(
+      strayFile,
+      'export const buildUrl = (v: string) => encodeURIComponent(v);\n',
+      'utf-8',
+    );
+
+    await mainPlugin.config(
+      { root: fixtureDir, build: {} },
+      { command: 'build' },
+    );
+    const resolvedConfig = await resolveConfig(
+      { configFile: false, root: fixtureDir, mode: 'production' },
+      'build',
+    );
+    mainPlugin.configResolved(resolvedConfig);
+
+    const ctx = {
+      environment: { config: resolvedConfig.environments['client'] },
+      warn: vi.fn(),
+      error: vi.fn(),
+      addWatchFile: vi.fn(),
+    };
+
+    await mainPlugin.buildStart.call(ctx);
+    const result = await mainPlugin.transform.handler.call(
+      ctx,
+      realFs.readFileSync(strayFile, 'utf-8'),
+      strayFile,
+    );
+
+    expect(result).toBeUndefined();
+    expect(ctx.warn).not.toHaveBeenCalled();
+  }, 60_000);
 });

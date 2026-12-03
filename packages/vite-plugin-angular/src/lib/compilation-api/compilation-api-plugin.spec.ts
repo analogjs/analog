@@ -757,4 +757,65 @@ describe('angularCompilationPlugin', () => {
     await closing;
     expect(closed).toBe(true);
   });
+
+  it('skips non-program files calling encodeURIComponent without false decorator warnings', async () => {
+    const strayFile = join(tempRoot, 'stray-url.ts');
+    createAngularCompilationMock.mockResolvedValue({
+      initialize: vi.fn().mockResolvedValue({}),
+      diagnoseFiles: vi.fn().mockResolvedValue({ errors: [], warnings: [] }),
+      emitAffectedFiles: vi.fn().mockResolvedValue([]),
+    });
+
+    const plugin = getCompilerPlugin({
+      tsconfig: () => join(tempRoot, 'tsconfig.json'),
+      workspaceRoot: tempRoot,
+      inlineStylesExtension: 'css',
+      jit: false,
+      liveReload: true,
+      disableTypeChecking: true,
+      supportedBrowsers: ['safari 15'],
+      fileReplacements: [],
+      include: [],
+    });
+
+    await (plugin.config as any)(
+      { root: tempRoot, mode: 'development' },
+      { command: 'serve', mode: 'development' },
+    );
+    await (plugin.configResolved as any)({
+      cacheDir: join(tempRoot, '.vite'),
+      root: tempRoot,
+      mode: 'development',
+      build: {},
+      server: { hmr: true },
+      plugins: [],
+    });
+    await (plugin.buildStart as any).call({
+      addWatchFile: vi.fn(),
+      error: vi.fn(),
+      warn: vi.fn(),
+    });
+
+    const warn = vi.fn();
+    await expect(
+      (plugin.transform as any).handler.call(
+        { warn, error: vi.fn() },
+        'export const q = encodeURIComponent("a");',
+        strayFile,
+      ),
+    ).resolves.toBeUndefined();
+    expect(warn).not.toHaveBeenCalled();
+
+    const strayComponent = join(tempRoot, 'stray.component.ts');
+    await expect(
+      (plugin.transform as any).handler.call(
+        { warn, error: vi.fn() },
+        '@Component({ template: "" }) export class StrayComponent {}',
+        strayComponent,
+      ),
+    ).resolves.toBeUndefined();
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('contains Angular decorators'),
+    );
+  });
 });
