@@ -88,12 +88,14 @@ export function getPageHandlers({
   // Transform each discovered file into a Nitro event handler
   const handlers: NitroEventHandler[] = endpointFiles.map((endpointFile) => {
     // Convert file path to route pattern using Angular-style route syntax
-    const route = endpointFile
+    const route = normalizePath(endpointFile)
       .replace(/^(.*?)\/pages/, '/pages') // Remove everything before /pages
       .replace(/\.server\.ts$/, '') // Remove .server.ts extension
       .replace(/\[\.{3}(.+)\]/g, '**:$1') // Convert [...param] to **:param (catch-all routes)
       .replace(/\[\.{3}(\w+)\]/g, '**:$1') // Alternative catch-all pattern
-      .replace(/\/\((.*?)\)$/, '/-$1-') // Convert (group) to -group- (route groups)
+      // Convert every (group) segment to -group- (not only trailing ones) so
+      // pages nested under route groups match the client router's endpoint path.
+      .replace(/\/\(([^/)]+)\)/g, '/-$1-')
       .replace(/\[(\w+)\]/g, ':$1') // Convert [param] to :param (dynamic routes)
       .replace(/\./g, '/'); // Convert dots to forward slashes
 

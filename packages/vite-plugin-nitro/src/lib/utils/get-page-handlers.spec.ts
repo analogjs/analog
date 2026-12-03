@@ -41,4 +41,40 @@ describe('getPageHandlers', () => {
 
     expect(handler.route).toBe('/services/_analog/pages/users/:id');
   });
+
+  it('rewrites route group segments anywhere in page endpoint paths', () => {
+    mkdirSync(join(workspaceRoot, 'src/app/pages/(marketing)/(legal)'), {
+      recursive: true,
+    });
+    writeFileSync(
+      join(workspaceRoot, 'src/app/pages/(marketing).server.ts'),
+      'export const load = async () => ({});',
+    );
+    writeFileSync(
+      join(workspaceRoot, 'src/app/pages/(marketing)/about.server.ts'),
+      'export const load = async () => ({});',
+    );
+    writeFileSync(
+      join(
+        workspaceRoot,
+        'src/app/pages/(marketing)/(legal)/legal-notice.server.ts',
+      ),
+      'export const load = async () => ({});',
+    );
+
+    const routes = getPageHandlers({
+      workspaceRoot,
+      sourceRoot: 'src',
+      rootDir: '.',
+    })
+      .map((handler) => handler.route)
+      .sort();
+
+    expect(routes).toEqual([
+      '/api/_analog/pages/-marketing-',
+      '/api/_analog/pages/-marketing-/-legal-/legal-notice',
+      '/api/_analog/pages/-marketing-/about',
+      '/api/_analog/pages/users/:id',
+    ]);
+  });
 });
