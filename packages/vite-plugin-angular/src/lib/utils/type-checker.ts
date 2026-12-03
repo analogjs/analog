@@ -25,6 +25,7 @@ export interface TypeCheckerBackend {
   /** Set to `false` to keep each template check block in its own file. Defaults to `true`. */
   relocateTcb?: boolean;
   updateDocument(filePath: string, text: string): void | Promise<void>;
+  /** Discard an overlay if present, including after a failed update. */
   closeDocument(filePath: string): void | Promise<void>;
   notifyFileChanged?(
     filePath: string,

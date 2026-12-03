@@ -95,7 +95,7 @@ it.each([undefined, false])(
 
 it('reports only source diagnostics from a template overlay retained from another batch', async () => {
   const source = "export class Component {}\nconst value: number = 'text';";
-  const tcb = `${source}\n/*tcb1*/\nfunction _tcb1(this: Component) {\n  const unused = 0;\n}\n`;
+  const tcb = `${source}\n/*tcb1*/\nfunction _tcb1(this: Component) {\n  this.missing;\n}\n`;
   const documents = new Map<string, string>();
   const checker = new NgpTypeChecker(tsconfig, () => ({
     updateDocument(path, text) {
@@ -106,16 +106,18 @@ it('reports only source diagnostics from a template overlay retained from anothe
     },
     async getDiagnostics() {
       const lines = documents.get(component)?.split('\n');
-      const generatedLine = lines?.findIndex((line) => line.includes('unused'));
+      const generatedLine = lines?.findIndex((line) =>
+        line.includes('missing'),
+      );
       const items: TypeCheckerDiagnostic[] = [
         { line: 1, character: 6, code: 2322, message: 'Invalid assignment' },
       ];
       if (generatedLine !== undefined && generatedLine >= 0) {
         items.push({
           line: generatedLine,
-          character: 8,
-          code: 6133,
-          message: 'Unused name',
+          character: 7,
+          code: 2339,
+          message: 'Missing property',
         });
       } else {
         items.push({
@@ -132,7 +134,10 @@ it('reports only source diagnostics from a template overlay retained from anothe
 
   const sourceError = `${component}:2:7 - error TS2322: Invalid assignment`;
   checker.queueFile(component, source, tcb);
-  expect(await checker.flushQueue(true)).toEqual([sourceError]);
+  expect(await checker.flushQueue(true)).toEqual([
+    sourceError,
+    `${component} (template): error TS2339: Missing property`,
+  ]);
 
   checker.queueFile(host, 'export class Host {}');
   expect(await checker.flushQueue(true)).toEqual([sourceError]);
@@ -236,4 +241,35 @@ it('closes a changed overlay even without a disk notification hook', async () =>
   await checker.close();
 
   expect(closeDocument).toHaveBeenCalledExactlyOnceWith(host);
+});
+
+it('discards an overlay installed by a rejected update before checking again', async () => {
+  const documents = new Map<string, string>();
+  const checker = new NgpTypeChecker(tsconfig, () => ({
+    async updateDocument(path, text) {
+      documents.set(path, text);
+      if (path === dependency) throw new Error('Overlay update failed');
+    },
+    async closeDocument(path) {
+      documents.delete(path);
+    },
+    notifyFileChanged(path) {
+      expect(documents.has(path)).toBe(false);
+    },
+    async getDiagnostics() {
+      expect(documents.has(dependency)).toBe(false);
+      return new Map();
+    },
+    close: vi.fn(),
+  }));
+
+  checker.queueFile(dependency, 'stale overlay');
+  await expect(checker.flushQueue(true)).rejects.toThrow(
+    'Overlay update failed',
+  );
+  expect(documents.has(dependency)).toBe(false);
+  await checker.notifyFileChanged(dependency, 'update');
+  checker.queueFile(host, 'import "./dependency";');
+  await expect(checker.flushQueue(true)).resolves.toEqual([]);
+  await checker.close();
 });

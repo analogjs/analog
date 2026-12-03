@@ -114,6 +114,85 @@ function isTcbImport(stmt: any): boolean {
   );
 }
 
+function namespaceImportText(statements: any[], text: string): Set<string> {
+  return new Set(
+    statements
+      .filter(isTcbImport)
+      .map(({ start, end }) => text.slice(start, end)),
+  );
+}
+
+function tcbSuffix(
+  filePath: string,
+  sourceCode: string,
+  tcbCode: string,
+  imports: any[],
+  blocks: TcbSpan[],
+): string {
+  const render = (statements: TcbSpan[]) =>
+    statements.map(({ start, end }) => tcbCode.slice(start, end)).join('\n');
+  if (!imports.length) return render(blocks);
+  // Only parse the source when a generated alias could also appear there.
+  // Escaped identifiers can hide an alias from the text check.
+  if (
+    !sourceCode.includes('\\') &&
+    !imports.some((stmt) => sourceCode.includes(stmt.specifiers[0].local.name))
+  ) {
+    return render([...imports, ...blocks]);
+  }
+
+  const source = parseSync(filePath, sourceCode).program.body;
+  const sourceImports = namespaceImportText(source, sourceCode);
+  const appendedImports = imports.filter(
+    ({ start, end }) => !sourceImports.has(tcbCode.slice(start, end)),
+  );
+  const suffix = render([...appendedImports, ...blocks]);
+  const sourceNames = new Set<string>();
+  walk(source, (node) => {
+    if (node.type === 'Identifier') sourceNames.add(node.name);
+  });
+  if (
+    !appendedImports.some((stmt) =>
+      sourceNames.has(stmt.specifiers[0].local.name),
+    )
+  ) {
+    return suffix;
+  }
+
+  // Standalone TCBs allocate aliases independently of the source bindings.
+  const { program } = parseSync('tcb.ts', suffix);
+  const usedNames = new Set(sourceNames);
+  walk(program.body, (node) => {
+    if (node.type === 'Identifier') usedNames.add(node.name);
+  });
+  const aliases = new Map<string, string>();
+  const text = new MagicString(suffix);
+  for (const stmt of program.body.filter(isTcbImport)) {
+    if (stmt.type !== 'ImportDeclaration') continue;
+    const binding = stmt.specifiers[0].local;
+    if (!sourceNames.has(binding.name)) continue;
+    let alias = `_${binding.name}`;
+    while (usedNames.has(alias)) alias = `_${alias}`;
+    usedNames.add(alias);
+    aliases.set(binding.name, alias);
+    text.overwrite(binding.start, binding.end, alias);
+  }
+  // References to generated namespace imports are qualified. Property names
+  // can coincide with an alias and must keep their spelling.
+  walk(program.body, (node) => {
+    const ref =
+      node.type === 'MemberExpression'
+        ? node.object
+        : node.type === 'TSQualifiedName'
+          ? node.left
+          : undefined;
+    if (ref?.type !== 'Identifier') return;
+    const alias = aliases.get(ref.name);
+    if (alias) text.overwrite(ref.start, ref.end, alias);
+  });
+  return text.toString();
+}
+
 interface TcbParts {
   source: any[];
   imports: any[];
@@ -262,10 +341,19 @@ function inlineTcbDocument(
   const header = comments.find(
     (c) => c.start === tcbCode.search(/\S/) && /@generated/.test(c.value),
   );
+  const imports = program.body.filter(isTcbImport);
+  const sourceImports = imports.length
+    ? namespaceImportText(
+        parseSync(filePath, sourceCode).program.body,
+        sourceCode,
+      )
+    : new Set<string>();
   const generated: TcbSpan[] = [
     ...blocks,
     ...hoistedDeclarations(program, blocks, tcbCode, sourceCode),
-    ...program.body.filter(isTcbImport),
+    ...imports.filter(
+      (stmt) => !sourceImports.has(tcbCode.slice(stmt.start, stmt.end)),
+    ),
     ...(header ? [header] : []),
     ...(footer ? [footer] : []),
   ].sort((a, b) => a.start - b.start);
@@ -325,19 +413,12 @@ function blocksOnly(
 ): string | null {
   const { program, comments, errors } = parseSync('tcb.ts', tcbCode);
   if (errors.length > 0) return null;
-  const imports = [
-    ...program.body.filter(isTcbImport),
-    ...hoistedDeclarations(
-      program,
-      tcbBlockSpans(program, comments),
-      tcbCode,
-      sourceCode,
-    ),
-  ];
+  const spans = tcbBlockSpans(program, comments);
+  const hoisted = hoistedDeclarations(program, spans, tcbCode, sourceCode);
   // Only a top-level block keeps its scope after the module: a block nested in a function types
   // `this` as a class declared in that function, which is unresolvable at module scope and would
   // report a false error. Its template is left unchecked, and the debug log says so.
-  const blocks = tcbBlockSpans(program, comments).filter((span) => {
+  const blocks = spans.filter((span) => {
     const nested = program.body.some(
       (stmt: any) => stmt.start < span.start && span.end <= stmt.end,
     );
@@ -349,9 +430,13 @@ function blocksOnly(
     }
     return !nested;
   });
-  return [...imports, ...blocks]
-    .map(({ start, end }) => tcbCode.slice(start, end))
-    .join('\n');
+  return tcbSuffix(
+    filePath,
+    sourceCode,
+    tcbCode,
+    program.body.filter(isTcbImport),
+    [...hoisted, ...blocks],
+  );
 }
 
 function inPlaceDocument(
@@ -365,9 +450,13 @@ function inPlaceDocument(
   const parts = splitTcb(tcbCode, sourceCode);
   let suffix: string;
   if (parts) {
-    suffix = [...parts.imports, ...parts.blocks]
-      .map((stmt) => tcbCode.slice(stmt.start, stmt.end))
-      .join('\n');
+    suffix = tcbSuffix(
+      filePath,
+      sourceCode,
+      tcbCode,
+      parts.imports,
+      parts.blocks,
+    );
   } else if (tcbCode.includes('/*tcb')) {
     const inline = inlineTcbDocument(filePath, sourceCode, tcbCode);
     if (inline) return inline;
@@ -704,7 +793,15 @@ export class NgpTypeChecker {
         text: string,
         meta?: FileMeta,
       ) => {
-        await backend.updateDocument(filePath, text);
+        try {
+          await backend.updateDocument(filePath, text);
+        } catch (error) {
+          // An update can fail after the backend installs the overlay.
+          this.openDocuments.set(filePath, undefined);
+          this.inMemoryText.delete(filePath);
+          await this.closeDocument(backend, filePath).catch(() => undefined);
+          throw error;
+        }
         this.openDocuments.set(
           filePath,
           meta?.tcbRanges && {

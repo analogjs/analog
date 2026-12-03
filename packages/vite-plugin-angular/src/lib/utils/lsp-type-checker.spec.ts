@@ -8,7 +8,10 @@ import {
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { resolveTypeChecker } from './lsp-type-checker.js';
+import {
+  createLspTypeChecker,
+  resolveTypeChecker,
+} from './lsp-type-checker.js';
 import { NgpTypeChecker } from './ngp-type-checker.js';
 import type { TypeCheckerOption } from './type-checker.js';
 
@@ -80,6 +83,45 @@ describe.each<TypeCheckerOption>(['tsgo', 'tsrs'])(
       expect(errors).toHaveLength(1);
       expect(errors[0]).toContain("'missing'");
     });
+
+    it.each(['copied', 'generated'] as const)(
+      'preserves a source namespace binding with a %s TCB import',
+      async (kind) => {
+        const dir = realpathSync(
+          mkdtempSync(resolve(tmpdir(), 'lsp-checker-')),
+        );
+        try {
+          const config = resolve(dir, 'tsconfig.json');
+          const app = resolve(dir, 'app.ts');
+          writeFileSync(
+            config,
+            JSON.stringify({ compilerOptions: { strict: true } }),
+          );
+          writeFileSync(
+            resolve(dir, 'source.ts'),
+            'export type Value = number; export const read = (value: Value) => value;',
+          );
+          writeFileSync(
+            resolve(dir, 'generated.ts'),
+            'export type Value = string; export const read = (value: Value) => value;',
+          );
+          const source =
+            "import * as i0 from './source';\nconst _i0 = 1;\nclass App { i0: i0.Value = _i0; }\n";
+          writeFileSync(app, source);
+          const header =
+            kind === 'copied' ? source : "import * as i0 from './generated';\n";
+          const value =
+            kind === 'copied' ? '(this).i0' : '(this).i0.toString()';
+          const tcb = `${header}/*tcb1*/\nfunction _tcb1(this: App) { const value: i0.Value = i0.read(${value}); }\n`;
+
+          checker = new NgpTypeChecker(config, option);
+          checker.queueFile(app, source, tcb);
+          expect(await checker.flushQueue(true)).toEqual([]);
+        } finally {
+          rmSync(dir, { recursive: true, force: true });
+        }
+      },
+    );
 
     it('follows the text and removal of in-memory files', async () => {
       const dir = realpathSync(mkdtempSync(resolve(tmpdir(), 'lsp-checker-')));
@@ -199,11 +241,11 @@ describe.each<TypeCheckerOption>(['tsgo', 'tsrs'])(
     function nestedComponentFile(dir: string, body: string) {
       const file = resolve(dir, 'nested.spec.ts');
       const source = [
-        "import { helper } from './helper';",
+        "import * as i0 from './helper';",
         '',
         'export function suite() {',
         '  class Nested {',
-        '    label = helper();',
+        '    label = i0.helper();',
         '  }',
         '  return Nested;',
         '}',
@@ -216,11 +258,11 @@ describe.each<TypeCheckerOption>(['tsgo', 'tsrs'])(
         ' * @generated',
         ' */',
         '',
-        "import { helper } from './helper';",
+        "import * as i0 from './helper';",
         '',
         'export function suite() {',
         '  class Nested {',
-        '    label = helper();',
+        '    label = i0.helper();',
         '  }',
         '',
         '/*tcb1*/',
@@ -512,4 +554,68 @@ describe('LspTypeChecker startup', () => {
     expect(errors).toHaveLength(1);
     expect(errors[0]).toContain("'missing'");
   });
+});
+
+it
+  .skipIf(process.platform === 'win32')
+  .each([
+    'normal shutdown',
+    'failed initialization',
+    'ignored SIGTERM',
+  ] as const)('waits for process exit after %s', async (mode) => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'lsp-shutdown-'));
+  const pidFile = resolve(dir, 'pid');
+  const options = {
+    command: process.execPath,
+    args: [
+      '-e',
+      `
+        const fs = require('node:fs');
+        fs.writeFileSync(process.argv[1], String(process.pid));
+        process.on('SIGTERM', () => {
+          if (process.argv[2] !== 'ignored SIGTERM') {
+            setTimeout(() => process.exit(0), 50);
+          }
+        });
+        process.stdin.once('data', () => {
+          const response = JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            ...(process.argv[2] === 'failed initialization'
+              ? { error: { code: -32603, message: 'Initialization failed' } }
+              : { result: {} }),
+          });
+          process.stdout.write('Content-Length: ' + Buffer.byteLength(response) + '\\r\\n\\r\\n' + response);
+        });
+        process.stdin.resume();
+      `,
+      pidFile,
+      mode,
+    ],
+  };
+
+  try {
+    const backend = createLspTypeChecker(tsconfig, options);
+    if (mode === 'failed initialization') {
+      await expect(backend).rejects.toThrow('Initialization failed');
+    } else {
+      await (await backend).close();
+    }
+    const pid = Number(readFileSync(pidFile, 'utf8'));
+    expect(() => process.kill(pid, 0)).toThrow('ESRCH');
+  } finally {
+    try {
+      process.kill(Number(readFileSync(pidFile, 'utf8')), 'SIGKILL');
+    } catch (error) {
+      if (
+        !['ESRCH', 'ENOENT'].includes(
+          (error as NodeJS.ErrnoException).code ?? '',
+        )
+      ) {
+        throw error;
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
 });

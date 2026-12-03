@@ -28,6 +28,7 @@ interface TypeCheckerCommand {
 const LSP_ARGS = ['--lsp', '--stdio'];
 
 const BATCH_SIZE = 32;
+const SHUTDOWN_TIMEOUT_MS = 1_000;
 const FILE_CHANGE_TYPES = { create: 1, update: 2, delete: 3 } as const;
 const SEVERITIES = ['error', 'warning', 'info', 'hint'] as const;
 
@@ -102,13 +103,14 @@ export async function createLspTypeChecker(
     await checker.ready;
     return checker;
   } catch (error) {
-    checker.close();
+    await checker.close();
     throw error;
   }
 }
 
 class LspTypeChecker implements TypeCheckerBackend {
   private readonly proc: ChildProcessByStdio<Writable, Readable, null>;
+  private readonly exited: Promise<void>;
   private seq = 1;
   private pending = new Map<
     number,
@@ -126,6 +128,12 @@ class LspTypeChecker implements TypeCheckerBackend {
     this.proc = spawn(command, args, {
       cwd,
       stdio: ['pipe', 'pipe', 'ignore'],
+    });
+    this.exited = new Promise((done) => {
+      const finish = () => done();
+      this.proc.once('exit', finish);
+      // A failed spawn emits close without exit.
+      this.proc.once('close', finish);
     });
     this.proc.stdout.on('data', (chunk: Buffer) => this.onData(chunk));
     const fail = (error: Error) => {
@@ -265,7 +273,16 @@ class LspTypeChecker implements TypeCheckerBackend {
     return diagnostics;
   }
 
-  close() {
+  async close(): Promise<void> {
     this.proc.kill();
+    const timeout = setTimeout(
+      () => this.proc.kill('SIGKILL'),
+      SHUTDOWN_TIMEOUT_MS,
+    );
+    try {
+      await this.exited;
+    } finally {
+      clearTimeout(timeout);
+    }
   }
 }
