@@ -9,10 +9,11 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  LspTypeChecker,
+  createLspTypeChecker,
   resolveTypeChecker,
-  type TypeCheckerOption,
 } from './lsp-type-checker.js';
+import { NgpTypeChecker } from './ngp-type-checker.js';
+import type { TypeCheckerOption } from './type-checker.js';
 
 const root = resolve(import.meta.dirname, '../../../../..');
 const tsconfig = resolve(root, 'apps/analog-app/tsconfig.app.json');
@@ -29,9 +30,10 @@ function inlineTcb(filePath: string, className: string, body: string) {
   };
 }
 
-let checker: LspTypeChecker | undefined;
-afterEach(() => {
-  checker?.close();
+let checker: NgpTypeChecker | undefined;
+afterEach(async () => {
+  await checker?.close();
+  checker = undefined;
   vi.unstubAllEnvs();
 });
 
@@ -39,7 +41,7 @@ describe.each<TypeCheckerOption>(['tsgo', 'tsrs'])(
   'LspTypeChecker (%s)',
   (option) => {
     it('relocates inline TCBs without trailing source in build mode', async () => {
-      checker = new LspTypeChecker(tsconfig, option);
+      checker = new NgpTypeChecker(tsconfig, option);
       const search = inlineTcb(searchPath, 'NewsletterComponent', '');
       const cart = inlineTcb(cartPath, 'CartComponent', '(this).missing;');
       checker.queueFile(searchPath, search.source, search.tcb);
@@ -52,7 +54,7 @@ describe.each<TypeCheckerOption>(['tsgo', 'tsrs'])(
     });
 
     it('maps template errors to external template files', async () => {
-      checker = new LspTypeChecker(tsconfig, option);
+      checker = new NgpTypeChecker(tsconfig, option);
       const templateFile = resolve(pagesDir, 'shipping/shipping.html');
       const footer = `/*ngp-tcb-template-sources:${JSON.stringify({ tcb1: { templateFile } })}*/`;
       const search = inlineTcb(searchPath, 'NewsletterComponent', '');
@@ -70,7 +72,7 @@ describe.each<TypeCheckerOption>(['tsgo', 'tsrs'])(
     });
 
     it('checks the in-memory TCB of a document opened after another', async () => {
-      checker = new LspTypeChecker(tsconfig, option);
+      checker = new NgpTypeChecker(tsconfig, option);
       const search = inlineTcb(searchPath, 'NewsletterComponent', '');
       checker.queueFile(searchPath, search.source, search.tcb);
       await checker.flushQueue(true);
@@ -81,6 +83,45 @@ describe.each<TypeCheckerOption>(['tsgo', 'tsrs'])(
       expect(errors).toHaveLength(1);
       expect(errors[0]).toContain("'missing'");
     });
+
+    it.each(['copied', 'generated'] as const)(
+      'preserves a source namespace binding with a %s TCB import',
+      async (kind) => {
+        const dir = realpathSync(
+          mkdtempSync(resolve(tmpdir(), 'lsp-checker-')),
+        );
+        try {
+          const config = resolve(dir, 'tsconfig.json');
+          const app = resolve(dir, 'app.ts');
+          writeFileSync(
+            config,
+            JSON.stringify({ compilerOptions: { strict: true } }),
+          );
+          writeFileSync(
+            resolve(dir, 'source.ts'),
+            'export type Value = number; export const read = (value: Value) => value;',
+          );
+          writeFileSync(
+            resolve(dir, 'generated.ts'),
+            'export type Value = string; export const read = (value: Value) => value;',
+          );
+          const source =
+            "import * as i0 from './source';\nconst _i0 = 1;\nclass App { i0: i0.Value = _i0; }\n";
+          writeFileSync(app, source);
+          const header =
+            kind === 'copied' ? source : "import * as i0 from './generated';\n";
+          const value =
+            kind === 'copied' ? '(this).i0' : '(this).i0.toString()';
+          const tcb = `${header}/*tcb1*/\nfunction _tcb1(this: App) { const value: i0.Value = i0.read(${value}); }\n`;
+
+          checker = new NgpTypeChecker(config, option);
+          checker.queueFile(app, source, tcb);
+          expect(await checker.flushQueue(true)).toEqual([]);
+        } finally {
+          rmSync(dir, { recursive: true, force: true });
+        }
+      },
+    );
 
     it('follows the text and removal of in-memory files', async () => {
       const dir = realpathSync(mkdtempSync(resolve(tmpdir(), 'lsp-checker-')));
@@ -95,7 +136,7 @@ describe.each<TypeCheckerOption>(['tsgo', 'tsrs'])(
           "import { value } from './dep';\nconst n: number = value;\n";
         writeFileSync(main, mainSource);
         const inMemory = new Map([[dep, 'export const value = 1;\n']]);
-        checker = new LspTypeChecker(resolve(dir, 'tsconfig.json'), option, {
+        checker = new NgpTypeChecker(resolve(dir, 'tsconfig.json'), option, {
           inMemoryFiles: () => inMemory,
           mapLocation: (location) => location,
         });
@@ -138,13 +179,13 @@ describe.each<TypeCheckerOption>(['tsgo', 'tsrs'])(
             "import { value } from './dep';\nconst n: number = value;\n";
           writeFileSync(dep, 'export const value = 1;\n');
           writeFileSync(main, mainSource);
-          checker = new LspTypeChecker(resolve(dir, 'tsconfig.json'), option);
+          checker = new NgpTypeChecker(resolve(dir, 'tsconfig.json'), option);
           if (depOpen) checker.queueFile(dep, 'export const value = 1;\n');
           checker.queueFile(main, mainSource);
           expect(await checker.flushQueue(true)).toEqual([]);
 
           writeFileSync(dep, "export const value = 'one';\n");
-          checker.notifyFileChanged(dep, 2);
+          await checker.notifyFileChanged(dep, 'update');
           checker.queueFile(main, mainSource);
           expect(await checker.flushQueue(true)).toEqual([
             expect.stringContaining('TS2322'),
@@ -177,7 +218,7 @@ describe.each<TypeCheckerOption>(['tsgo', 'tsrs'])(
         // its annotation are renamed when the block is relocated into the host document. The
         // block's `this: App` type (an exported class) is rewritten to the host's import too.
         const tcb = `${appSource}import * as i1 from './panel';\n/*tcb1*/\nconst _ctor1: <T = void>(init: Pick<i1.Panel<T>, 'value'>) => i1.Panel<T> = null!;\nfunction _tcb1(this: App) {\n  const _t1 = _ctor1({ value: 1 });\n  (this).missing;\n}\n`;
-        checker = new LspTypeChecker(resolve(dir, 'tsconfig.json'), option);
+        checker = new NgpTypeChecker(resolve(dir, 'tsconfig.json'), option);
         checker.queueFile(
           host,
           hostSource,
@@ -200,11 +241,11 @@ describe.each<TypeCheckerOption>(['tsgo', 'tsrs'])(
     function nestedComponentFile(dir: string, body: string) {
       const file = resolve(dir, 'nested.spec.ts');
       const source = [
-        "import { helper } from './helper';",
+        "import * as i0 from './helper';",
         '',
         'export function suite() {',
         '  class Nested {',
-        '    label = helper();',
+        '    label = i0.helper();',
         '  }',
         '  return Nested;',
         '}',
@@ -217,11 +258,11 @@ describe.each<TypeCheckerOption>(['tsgo', 'tsrs'])(
         ' * @generated',
         ' */',
         '',
-        "import { helper } from './helper';",
+        "import * as i0 from './helper';",
         '',
         'export function suite() {',
         '  class Nested {',
-        '    label = helper();',
+        '    label = i0.helper();',
         '  }',
         '',
         '/*tcb1*/',
@@ -265,7 +306,7 @@ describe.each<TypeCheckerOption>(['tsgo', 'tsrs'])(
             dir,
             '  "" + (this).label;\n  (this).missing;',
           );
-          checker = new LspTypeChecker(resolve(dir, 'tsconfig.json'), option);
+          checker = new NgpTypeChecker(resolve(dir, 'tsconfig.json'), option);
           const queueHost = () =>
             checker!.queueFile(
               host,
@@ -303,7 +344,7 @@ describe.each<TypeCheckerOption>(['tsgo', 'tsrs'])(
         writeFileSync(file, source);
         const tcb =
           'export class Top {}\n/*tcb1*/\nfunction _tcb1(this: Top) {}\n\nexport function make() {\n  class Inner {}\n/*tcb2*/\nfunction _tcb2(this: Inner) {\n  (this).absent;\n}\n  return Inner;\n}\n';
-        checker = new LspTypeChecker(resolve(dir, 'tsconfig.json'), option);
+        checker = new NgpTypeChecker(resolve(dir, 'tsconfig.json'), option);
         checker.queueFile(file, source, tcb);
 
         const errors = await checker.flushQueue();
@@ -327,7 +368,7 @@ describe.each<TypeCheckerOption>(['tsgo', 'tsrs'])(
         writeFileSync(file, source);
         const tcb =
           'export class App {}\n\n/*tcb1*/\nfunction _tcb1(this: App) {\n  (this).missing;\n}\nexport function helper() {\n  const _ctor1 = 1;\n  return _ctor1;\n}\n';
-        checker = new LspTypeChecker(resolve(dir, 'tsconfig.json'), option);
+        checker = new NgpTypeChecker(resolve(dir, 'tsconfig.json'), option);
         checker.queueFile(file, source, tcb);
 
         const errors = await checker.flushQueue();
@@ -351,7 +392,7 @@ describe.each<TypeCheckerOption>(['tsgo', 'tsrs'])(
         writeFileSync(file, source);
         const tcb =
           "export function make() {\n  class Inner { label = 'x'; }\n\n/*tcb1*/\nfunction _tcb1(this: Inner) {\n  \"\" + (this).label;\n  (this).missing;\n} return Inner;\n}\nexport const late: number = 'not a number';\n";
-        checker = new LspTypeChecker(resolve(dir, 'tsconfig.json'), option);
+        checker = new NgpTypeChecker(resolve(dir, 'tsconfig.json'), option);
         checker.queueFile(file, source, tcb);
 
         const errors = await checker.flushQueue();
@@ -378,7 +419,7 @@ describe.each<TypeCheckerOption>(['tsgo', 'tsrs'])(
         // module a second time, so no declaration is reported twice.
         const tcb =
           "export function make() {\n  class Inner { extra = 1; }\n\n/*tcb1*/\nfunction _tcb1(this: Inner) {\n}\n  return Inner;\n}\nexport const late: number = 'not a number';\n";
-        checker = new LspTypeChecker(resolve(dir, 'tsconfig.json'), option);
+        checker = new NgpTypeChecker(resolve(dir, 'tsconfig.json'), option);
         checker.queueFile(file, source, tcb);
 
         const errors = await checker.flushQueue();
@@ -432,7 +473,7 @@ describe.each<TypeCheckerOption>(['tsgo', 'tsrs'])(
             '}',
             '',
           ].join('\n');
-          checker = new LspTypeChecker(resolve(dir, 'tsconfig.json'), option);
+          checker = new NgpTypeChecker(resolve(dir, 'tsconfig.json'), option);
           const queueHost = () =>
             checker!.queueFile(
               host,
@@ -468,7 +509,7 @@ describe.each<TypeCheckerOption>(['tsgo', 'tsrs'])(
         // `this.secret` and `(this).secret` are the template reading its own component; a
         // template reference to another instance (`other`) still may not reach a private member.
         const tcb = `${source}/*tcb1*/\nfunction _tcb1(this: App) {\n  this.secret;\n  (this).secret;\n  const other = null! as App;\n  other.secret;\n}\n`;
-        checker = new LspTypeChecker(resolve(dir, 'tsconfig.json'), option);
+        checker = new NgpTypeChecker(resolve(dir, 'tsconfig.json'), option);
         checker.queueFile(app, source, tcb);
 
         expect(await checker.flushQueue(true)).toEqual([
@@ -495,7 +536,7 @@ describe('LspTypeChecker startup', () => {
 
   it('rejects requests when the type checker cannot start', async () => {
     vi.stubEnv('TSNATIVE_BINARY_PATH', resolve(root, 'missing-checker'));
-    checker = new LspTypeChecker(tsconfig);
+    checker = new NgpTypeChecker(tsconfig);
     checker.queueFile(cartPath, readFileSync(cartPath, 'utf-8'));
     await expect(checker.flushQueue()).rejects.toThrow('ENOENT');
     checker.queueFile(searchPath, readFileSync(searchPath, 'utf-8'));
@@ -503,7 +544,7 @@ describe('LspTypeChecker startup', () => {
   });
 
   it('spawns a custom type checker command', async () => {
-    checker = new LspTypeChecker(tsconfig, {
+    checker = new NgpTypeChecker(tsconfig, {
       command: process.execPath,
       args: [resolve(root, 'node_modules/tsrs/bin/tsrs'), '--lsp', '--stdio'],
     });
@@ -513,4 +554,63 @@ describe('LspTypeChecker startup', () => {
     expect(errors).toHaveLength(1);
     expect(errors[0]).toContain("'missing'");
   });
+});
+
+it
+  .skipIf(process.platform === 'win32')
+  .each([
+    'normal shutdown',
+    'failed initialization',
+    'ignored SIGTERM',
+  ] as const)('waits for process exit after %s', async (mode) => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'lsp-shutdown-'));
+  const pidFile = resolve(dir, 'pid');
+  const options = {
+    command: process.execPath,
+    args: [
+      '-e',
+      `
+        const fs = require('node:fs');
+        fs.writeFileSync(process.argv[1], String(process.pid));
+        process.on('SIGTERM', () => {
+          if (process.argv[2] !== 'ignored SIGTERM') {
+            setTimeout(() => process.exit(0), 50);
+          }
+        });
+        process.stdin.once('data', () => {
+          const response = JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            ...(process.argv[2] === 'failed initialization'
+              ? { error: { code: -32603, message: 'Initialization failed' } }
+              : { result: {} }),
+          });
+          process.stdout.write('Content-Length: ' + Buffer.byteLength(response) + '\\r\\n\\r\\n' + response);
+        });
+        process.stdin.resume();
+      `,
+      pidFile,
+      mode,
+    ],
+  };
+
+  try {
+    const backend = createLspTypeChecker(tsconfig, options);
+    if (mode === 'failed initialization') {
+      await expect(backend).rejects.toThrow('Initialization failed');
+    } else {
+      await (await backend).close();
+    }
+    const pid = Number(readFileSync(pidFile, 'utf8'));
+    expect(() => process.kill(pid, 0)).toThrow('ESRCH');
+  } finally {
+    try {
+      const pid = Number(readFileSync(pidFile, 'utf8'));
+      if (Number.isInteger(pid) && pid > 0) process.kill(pid, 'SIGKILL');
+    } catch {
+      // The process may already have exited. Preserve the test result.
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
 });

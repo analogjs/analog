@@ -1,10 +1,28 @@
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
-import { createServer, normalizePath, type ViteDevServer } from 'vite';
+import {
+  createServer,
+  normalizePath,
+  resolveConfig,
+  type ViteDevServer,
+} from 'vite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type {
+  TypeCheckerContext,
+  TypeCheckerDiagnostic,
+  TypeCheckerFactory,
+} from '../index.js';
 import { angular, type PluginOptions } from './angular-vite-plugin';
 
 describe('compilation selection', () => {
@@ -106,6 +124,265 @@ describe('compilation selection', () => {
       );
     },
   );
+});
+
+describe('NGP type checker factories', () => {
+  const source = 'export const value = 1;\n';
+  let root: string;
+  let server: ViteDevServer;
+
+  afterEach(async () => {
+    await server?.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  function writeProject(files: Record<string, string> = { 'app.ts': source }) {
+    root = realpathSync(mkdtempSync(resolve(tmpdir(), 'ngp-checker-')));
+    const tsconfig = resolve(root, 'tsconfig.json');
+    writeFileSync(tsconfig, JSON.stringify({ files: Object.keys(files) }));
+    for (const [file, text] of Object.entries(files)) {
+      writeFileSync(resolve(root, file), text);
+    }
+    return tsconfig;
+  }
+
+  async function serve(
+    typeChecker: TypeCheckerFactory,
+    options: {
+      files?: Record<string, string>;
+      disableTypeChecking?: boolean;
+    } = {},
+  ) {
+    const tsconfig = writeProject(options.files);
+    server = await createServer({
+      configFile: false,
+      root,
+      logLevel: 'silent',
+      server: { middlewareMode: true, ws: false, watch: null },
+      optimizeDeps: { noDiscovery: true },
+      plugins: angular({
+        compilation: 'ngp',
+        jit: false,
+        tsconfig,
+        disableTypeChecking: options.disableTypeChecking,
+        typeChecker,
+      }),
+    });
+    return tsconfig;
+  }
+
+  it('reports factory diagnostics and awaits cleanup in middleware mode', async () => {
+    const closeDocument = vi.fn();
+    const notifyFileChanged = vi.fn();
+    const close = vi.fn(async () => {
+      await new Promise<void>((done) => setImmediate(done));
+    });
+    const factory = vi.fn(async (_context: TypeCheckerContext) => ({
+      updateDocument: vi.fn(),
+      closeDocument,
+      notifyFileChanged,
+      async getDiagnostics() {
+        return new Map([
+          [
+            resolve(root, 'app.ts'),
+            [
+              {
+                line: 0,
+                character: 1,
+                code: 2322,
+                message: 'Custom diagnostic',
+              },
+            ],
+          ],
+        ]);
+      },
+      close,
+    }));
+
+    const tsconfig = await serve(factory);
+    await expect(server.transformRequest('/app.ts')).rejects.toThrow(
+      `${normalizePath(resolve(root, 'app.ts'))}:1:2 - error TS2322: Custom diagnostic`,
+    );
+    expect(factory).toHaveBeenCalledExactlyOnceWith({ tsconfig });
+    const app = resolve(root, 'app.ts');
+    await server.environments.client.pluginContainer.watchChange(app, {
+      event: 'update',
+    });
+    expect(closeDocument).toHaveBeenCalledExactlyOnceWith(app);
+    expect(notifyFileChanged).toHaveBeenCalledExactlyOnceWith(app, 'update');
+    expect(close).not.toHaveBeenCalled();
+    await server.close();
+    expect(close).toHaveResolvedTimes(1);
+  });
+
+  it('keeps unrelated dev transforms working while a whole-program error is fixed', async () => {
+    const files = {
+      'a.ts': 'export const a: number = "bad";\n',
+      'b.ts': 'export const b = 2;\n',
+    };
+    await serve(
+      () => ({
+        updateDocument: vi.fn(),
+        closeDocument: vi.fn(),
+        async getDiagnostics() {
+          const diagnostics = new Map<string, TypeCheckerDiagnostic[]>();
+          for (const file of Object.keys(files)) {
+            const path = resolve(root, file);
+            if (readFileSync(path, 'utf8').includes('"bad"')) {
+              diagnostics.set(path, [
+                { line: 0, character: 13, code: 2322, message: 'bad' },
+              ]);
+            }
+          }
+          return diagnostics;
+        },
+        close: vi.fn(),
+      }),
+      { files },
+    );
+
+    const a = resolve(root, 'a.ts');
+    const requestB = () =>
+      server.transformRequest('/b.ts').catch((error) => error);
+    const before = await requestB();
+    await expect(server.transformRequest('/a.ts')).rejects.toThrow(
+      `${normalizePath(a)}:1:14 - error TS2322: bad`,
+    );
+
+    writeFileSync(a, 'export const a: number = 1;\n');
+    await server.environments.client.pluginContainer.watchChange(a, {
+      event: 'update',
+    });
+    server.moduleGraph.invalidateAll();
+    const after = await requestB();
+
+    expect([before, after]).toEqual([
+      expect.objectContaining({
+        code: expect.stringContaining('export const b = 2'),
+      }),
+      expect.objectContaining({
+        code: expect.stringContaining('export const b = 2'),
+      }),
+    ]);
+    expect((await server.transformRequest('/a.ts'))?.code).toContain(
+      'export const a = 1',
+    );
+  });
+
+  it('does not start a factory when NGP type checking is disabled', async () => {
+    const factory = vi.fn(() => {
+      throw new Error('Unexpected factory call');
+    });
+    await serve(factory, { disableTypeChecking: true });
+    expect((await server.transformRequest('/app.ts'))?.code).toContain(
+      'export const value = 1',
+    );
+    expect(factory).not.toHaveBeenCalled();
+  });
+
+  it('reports failed startup through the transform hook without logging it on edits', async () => {
+    const factory = vi.fn(async () => {
+      throw new Error('Backend initialization failed');
+    });
+    await serve(factory);
+    await expect(server.transformRequest('/app.ts')).rejects.toThrow(
+      'Backend initialization failed',
+    );
+
+    const log = vi.spyOn(server.config.logger, 'error');
+    const { pluginContainer } = server.environments.client;
+    await pluginContainer.watchChange(resolve(root, 'app.ts'), {
+      event: 'update',
+    });
+    await pluginContainer.watchChange(resolve(root, 'other.ts'), {
+      event: 'create',
+    });
+    expect(log).not.toHaveBeenCalled();
+    expect(factory).toHaveBeenCalledOnce();
+  });
+
+  it('cleans up checker and compiler state when backend close rejects', async () => {
+    const close = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('Backend close failed'));
+    const getDiagnostics = vi.fn(async () => new Map());
+    const factory = vi.fn(() => ({
+      updateDocument: vi.fn(),
+      closeDocument: vi.fn(),
+      getDiagnostics,
+      close,
+    }));
+    await serve(factory);
+    const log = vi.spyOn(server.config.logger, 'error');
+    await server.transformRequest('/app.ts');
+    const { inlineConfig } = server.config;
+    await server.close();
+    expect(log).toHaveBeenCalledWith('Error: Backend close failed');
+    server = await createServer(inlineConfig);
+    await server.transformRequest('/app.ts');
+    expect(factory).toHaveBeenCalledTimes(2);
+    expect(getDiagnostics).toHaveBeenCalledTimes(2);
+  });
+
+  it('preserves the next watch build while the previous backend closes', async () => {
+    const tsconfig = writeProject();
+    const app = normalizePath(resolve(root, 'app.ts'));
+    const closeStarted = Promise.withResolvers<void>();
+    const finishClose = Promise.withResolvers<void>();
+    const factory = vi.fn(() => ({
+      updateDocument: vi.fn(),
+      closeDocument: vi.fn(),
+      async getDiagnostics() {
+        return new Map();
+      },
+      async close() {
+        closeStarted.resolve();
+        await finishClose.promise;
+      },
+    }));
+    const config = await resolveConfig(
+      {
+        configFile: false,
+        root,
+        build: { watch: {} },
+        plugins: angular({
+          compilation: 'ngp',
+          jit: false,
+          tsconfig,
+          typeChecker: factory,
+        }),
+      },
+      'build',
+    );
+    const plugin = config.plugins.find(
+      ({ name }) => name === '@analogjs/vite-plugin-angular-ngp',
+    )!;
+    const context = { addWatchFile: vi.fn() };
+    const buildStart = (plugin.buildStart as any).bind(context);
+    const transform = (plugin.transform as any).bind(context);
+    const buildEnd = (plugin.buildEnd as any).bind(context);
+    const closeBundle = (plugin.closeBundle as any).bind(context);
+
+    await buildStart();
+    await transform(source, app);
+    await buildEnd();
+    const closing = closeBundle();
+    await closeStarted.promise;
+    try {
+      await buildStart();
+      await transform(source, app);
+      finishClose.resolve();
+      await closing;
+
+      expect(plugin.api.getSourceMap(app)).toBeDefined();
+      await buildEnd();
+      expect(factory).toHaveBeenCalledTimes(2);
+    } finally {
+      finishClose.resolve();
+      await closing;
+      await closeBundle();
+    }
+  });
 });
 
 describe('NGP component HMR', () => {

@@ -62,7 +62,8 @@ All options are optional.
 | `jit`                   | `true` in tests, `false` otherwise        | Compile components in JIT mode instead of AOT.                                                                                                                                                                                 |
 | `include`               | `[]`                                      | Additional globs, relative to the workspace root, to add to compilation, such as components from a library outside the tsconfig `include`.                                                                                     |
 | `liveReload`            | `true`                                    | Enables Angular component HMR during development. This is separate from Vite's `server.hmr` transport option.                                                                                                                  |
-| `disableTypeChecking`   | `true`                                    | Skips semantic and template diagnostics during compilation. Set to `false` to report type errors from the Vite build.                                                                                                          |
+| `disableTypeChecking`   | `false` with `'ngp'`, `true` otherwise    | Skips semantic and template diagnostics during compilation.                                                                                                                                                                    |
+| `typeChecker`           | `'tsgo'`                                  | Selects the NGP type checker. Accepts `'tsgo'`, `'tsrs'`, a language server command, or a `TypeCheckerFactory`.                                                                                                                |
 | `fileReplacements`      | `[]`                                      | Replaces source files at build time, like `fileReplacements` in `angular.json`. Use `{ replace, with }`, or `{ replace, ssr }` for the SSR build. Relative `replace`, `with`, and `ssr` paths resolve against `workspaceRoot`. |
 | `fastCompile`           | `false`                                   | Opts into the [fast compile path](#fast-compile-mode).                                                                                                                                                                         |
 | `fastCompileMode`       | `'full'`                                  | Output mode for `fastCompile`: `'full'` for apps, `'partial'` for publishing libraries.                                                                                                                                        |
@@ -111,6 +112,16 @@ When `fastCompile` is enabled, template and input type errors will not surface d
 ```
 
 The fast compile path currently passes ~91% of Angular's conformance suite. Behavior and output may change between minor releases.
+
+## NGP Type Checking
+
+With `compilation: 'ngp'`, pass a custom `TypeCheckerFactory` to integrate
+a programmatic checker. Analog supplies the resolved tsconfig, synchronizes
+document overlays, and requests diagnostics in batches. Builds can report
+additional source errors from the whole program. Dev transforms report
+diagnostics for their requested files. See the
+[custom backend guide](https://analogjs.org/docs/guides/angular-compilation#writing-a-custom-backend)
+for the diagnostic and lifecycle contract.
 
 ## Vendor Sourcemaps
 
