@@ -142,9 +142,7 @@ export class Link {
   private preload = computed(() => {
     const userReloadDocument = this.userReloadDocument();
     if (userReloadDocument) return false;
-    const userPreload = this.userPreload();
-    if (userPreload) return userPreload;
-    return this.router.options.defaultPreload;
+    return this.userPreload() ?? this.router.options.defaultPreload;
   });
 
   private preloadDelay = computed(() => {

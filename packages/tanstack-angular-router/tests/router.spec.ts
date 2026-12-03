@@ -19,6 +19,7 @@ import type { StandardSchemaValidator } from '@tanstack/router-core';
 import type {
   AnyRoute,
   AnyRouter,
+  LinkDirectiveObjectInput,
   RouterOptions,
   ValidatorObj,
   ValidatorFn,
@@ -330,6 +331,29 @@ function createTestRouter(options?: RouterOptions<AnyRoute, 'never'>) {
     },
   };
 }
+
+it('allows a link to opt out of the default intent preload', async () => {
+  const { router } = createTestRouter({ defaultPreload: 'intent' });
+  await router.load();
+  const preloadRoute = vi.spyOn(router, 'preloadRoute');
+  const usersLink: LinkDirectiveObjectInput = { to: '/users', preload: false };
+
+  await render(
+    `<a [link]="usersLink">Opt out</a>
+     <a link="/users">Use default</a>`,
+    {
+      imports: [Link],
+      providers: [provideRouter(router)],
+      componentProperties: { usersLink },
+    },
+  );
+
+  fireEvent.focus(screen.getByRole('link', { name: 'Opt out' }));
+  expect(preloadRoute).not.toHaveBeenCalled();
+
+  fireEvent.focus(screen.getByRole('link', { name: 'Use default' }));
+  expect(preloadRoute).toHaveBeenCalledTimes(1);
+});
 
 describe('encoding: URL param segment for /posts/$slug', () => {
   it('state.location.pathname, should have the params.slug value of "tanner"', async () => {

@@ -21,6 +21,7 @@ export type LinkDirectiveObjectInput = {
   hash?: unknown;
   state?: unknown;
   from?: string;
+  preload?: LinkOptions['preload'];
   activeOptions?: LinkOptions['activeOptions'] & { class?: string };
 };
 
