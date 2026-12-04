@@ -1,3 +1,9 @@
+# [3.1.0-beta.12](https://github.com/analogjs/analog/compare/v3.1.0-beta.11...v3.1.0-beta.12) (2026-12-04)
+
+### Performance Improvements
+
+- **router:** improve tree-shaking, APF output, and SSR subpath bundling ([#2919](https://github.com/analogjs/analog/issues/2919)) ([0ecdc5d](https://github.com/analogjs/analog/commit/0ecdc5d4dfc62fa17da3e91d27a94aeed34fc273))
+
 # [3.1.0-beta.11](https://github.com/analogjs/analog/compare/v3.1.0-beta.10...v3.1.0-beta.11) (2026-12-04)
 
 ### Bug Fixes
