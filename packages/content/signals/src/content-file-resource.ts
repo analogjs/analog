@@ -1,0 +1,229 @@
+import type { StandardSchemaV1 } from '@standard-schema/spec';
+import {
+  computed,
+  inject,
+  resource,
+  type ResourceRef,
+  Signal,
+} from '@angular/core';
+
+import type { ContentFile } from '../../src/lib/content-file';
+import { injectContentFileLoader } from '../../src/lib/content-file-loader';
+import { injectContentLocale } from '../../src/lib/content-locale';
+import { ContentRenderer } from '../../src/lib/content-renderer';
+import { FrontmatterValidationError } from '../../src/lib/frontmatter-validation-error';
+import type {
+  ContentFileLoader,
+  ContentFileModule,
+} from '../../src/lib/parse-content-file';
+import { CONTENT_ROUTER_ADAPTER } from './router-adapter';
+
+export interface ContentFileResourceResult<
+  Attributes extends Record<string, any> = Record<string, any>,
+> extends ContentFile<Attributes | Record<string, never>> {
+  toc: Array<{ id: string; level: number; text: string }>;
+}
+
+type ContentFileParams =
+  | Signal<string | { customFilename: string }>
+  | Signal<string>
+  | Signal<{ customFilename: string }>;
+
+async function validateAttributes<TSchema extends StandardSchemaV1>(
+  schema: TSchema,
+  attributes: unknown,
+  filename?: string,
+) {
+  const result = await schema['~standard'].validate(attributes);
+  if (result.issues) {
+    throw new FrontmatterValidationError(result.issues, filename);
+  }
+
+  return result.value;
+}
+
+function getValidationFilename(filename: string): string {
+  return filename.replace(/^\/src\/content\//, '');
+}
+
+async function getContentFile<
+  Attributes extends Record<string, any> = Record<string, any>,
+>(
+  contentFiles: Record<string, ContentFileLoader>,
+  slug: string,
+  fallback: string,
+  locale?: string | null,
+  schema?: StandardSchemaV1,
+): Promise<ContentFile<Attributes | Record<string, never>>> {
+  const normalizedFiles: Record<string, ContentFileLoader> = {};
+  const stemToKey: Record<string, string> = {};
+  for (const [key, resolver] of Object.entries(contentFiles)) {
+    const normalizedKey = key
+      .replace(/^(?:.*?)\/content(?=\/)/, '/src/content')
+      .replace(/\/{2,}/g, '/');
+    normalizedFiles[normalizedKey] = resolver;
+    const stem = normalizedKey
+      .split('/')
+      .pop()
+      ?.replace(/\.[^.]+$/, '');
+    if (stem && !stemToKey[stem]) {
+      stemToKey[stem] = normalizedKey;
+    }
+  }
+
+  const base = `/src/content/${slug}`.replace(/\/{2,}/g, '/');
+  const candidates = [`${base}.md`, `${base}/index.md`];
+  const localeCandidates = locale
+    ? candidates.map((c) =>
+        c.replace('/src/content/', `/src/content/${locale}/`),
+      )
+    : [];
+  const allCandidates = [...localeCandidates, ...candidates];
+  const matchKey =
+    allCandidates.find((k) => k in normalizedFiles) ?? stemToKey[slug];
+  const contentFile = matchKey ? normalizedFiles[matchKey] : undefined;
+
+  if (!contentFile) {
+    return {
+      filename: base,
+      attributes: {},
+      slug: '',
+      content: fallback,
+    } as ContentFile<Attributes | Record<string, never>>;
+  }
+
+  const resolvedBase = matchKey!.replace(/\.md$/, '');
+  const validationFilename = getValidationFilename(matchKey!);
+
+  return contentFile().then(async (loaded: string | ContentFileModule) => {
+    if (typeof loaded === 'string') {
+      const { parseRawContentFile, parseRawContentFileAsync } =
+        await import('../../src/lib/parse-raw-content-file');
+      const { content, attributes } = schema
+        ? await parseRawContentFileAsync(loaded, schema, validationFilename)
+        : parseRawContentFile<Attributes>(loaded);
+
+      return {
+        filename: resolvedBase,
+        slug,
+        attributes,
+        content,
+      } as ContentFile<Attributes | Record<string, never>>;
+    }
+
+    const attributes = schema
+      ? await validateAttributes(schema, loaded.metadata, validationFilename)
+      : loaded.metadata;
+
+    return {
+      filename: resolvedBase,
+      slug,
+      attributes,
+      content: loaded.default,
+    } as ContentFile<Attributes | Record<string, never>>;
+  });
+}
+
+/**
+ * Signal-native resource for requesting an individual content file without
+ * `@angular/router` or RxJS. Reads the active route's `slug` parameter from
+ * `CONTENT_ROUTER_ADAPTER` when `params` is omitted.
+ */
+export function contentFileResource<
+  Attributes extends Record<string, any> = Record<string, any>,
+>(
+  params?: ContentFileParams,
+  fallback?: string,
+): ResourceRef<ContentFileResourceResult<Attributes> | undefined>;
+
+export function contentFileResource<TSchema extends StandardSchemaV1>(options: {
+  params?: ContentFileParams;
+  fallback?: string;
+  schema: TSchema;
+}): ResourceRef<
+  | ContentFileResourceResult<
+      StandardSchemaV1.InferOutput<TSchema> & Record<string, any>
+    >
+  | undefined
+>;
+
+export function contentFileResource(
+  paramsOrOptions?:
+    | ContentFileParams
+    | {
+        params?: ContentFileParams;
+        fallback?: string;
+        schema?: StandardSchemaV1;
+      },
+  fallbackArg = 'No Content Found',
+): ResourceRef<ContentFileResourceResult | undefined> {
+  const isOptionsObject =
+    paramsOrOptions &&
+    typeof paramsOrOptions === 'object' &&
+    !('set' in paramsOrOptions) &&
+    ('schema' in paramsOrOptions ||
+      'params' in paramsOrOptions ||
+      'fallback' in paramsOrOptions);
+
+  const params: ContentFileParams | undefined = isOptionsObject
+    ? (paramsOrOptions as { params?: ContentFileParams }).params
+    : (paramsOrOptions as ContentFileParams | undefined);
+  const fallback: string = isOptionsObject
+    ? ((paramsOrOptions as { fallback?: string }).fallback ??
+      'No Content Found')
+    : fallbackArg;
+  const schema: StandardSchemaV1 | undefined = isOptionsObject
+    ? (paramsOrOptions as { schema?: StandardSchemaV1 }).schema
+    : undefined;
+
+  const loaderPromise = injectContentFileLoader();
+  const contentRenderer = inject(ContentRenderer);
+  const locale = injectContentLocale();
+  const router = inject(CONTENT_ROUTER_ADAPTER, { optional: true });
+  const input: ContentFileParams =
+    params ??
+    computed(() => {
+      const slug = router?.params()['slug'];
+      return slug == null ? '' : String(slug);
+    });
+
+  return resource({
+    params: computed(() => ({ input: input() })),
+    loader: async ({ params: { input: param } }) => {
+      const files = await loaderPromise();
+      const targetSlug =
+        typeof param === 'string' ? param : param.customFilename;
+
+      if (!targetSlug) {
+        return {
+          filename: '',
+          slug: '',
+          attributes: {},
+          content: fallback,
+          toc: [],
+        };
+      }
+
+      const file = await getContentFile(
+        files,
+        targetSlug,
+        fallback,
+        locale,
+        schema,
+      );
+      if (typeof file.content === 'string') {
+        const rendered = (await contentRenderer.render(file.content)) as {
+          toc?: Array<{ id: string; level: number; text: string }>;
+        };
+        return {
+          ...file,
+          toc: rendered.toc ?? [],
+        };
+      }
+      return {
+        ...file,
+        toc: [],
+      };
+    },
+  });
+}

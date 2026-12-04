@@ -1,5 +1,10 @@
 export { AnchorNavigationDirective } from './anchor-navigation.directive';
 export { injectContent } from './content';
+export {
+  contentFileResource,
+  type ContentFileResourceResult,
+} from './content-file-resource';
+export { contentFilesResource } from '../../resources/src/content-files-resource';
 export { default as MarkdownComponent } from './markdown.component';
 export { default as MarkdownRouteComponent } from './markdown-route.component';
 export {
