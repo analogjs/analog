@@ -756,9 +756,15 @@ export function ngpCompilePlugin(
         mapLocation: toSourceLocation,
       },
     );
-    typeChecker.queueFile(filePath, sourceCode, tcbCode);
-    if (!watchMode) return;
-    const typeErrors = await typeChecker.flushQueue(true);
+    if (!watchMode) {
+      typeChecker.queueFile(filePath, sourceCode, tcbCode);
+      return;
+    }
+    const typeErrors = await typeChecker.checkFile(
+      filePath,
+      sourceCode,
+      tcbCode,
+    );
     if (typeErrors.length) {
       throw new Error(typeErrors.join('\n'));
     }

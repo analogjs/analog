@@ -224,6 +224,46 @@ it('serializes flushes, notifications and close while preserving each overlay sn
   ]);
 });
 
+it('batches files checked during an earlier check and reports each its own errors', async () => {
+  const firstCheck = Promise.withResolvers<void>();
+  const firstCheckStarted = Promise.withResolvers<void>();
+  const checked: string[][] = [];
+  const checker = new NgpTypeChecker(tsconfig, () => ({
+    updateDocument: vi.fn(),
+    closeDocument: vi.fn(),
+    async getDiagnostics(paths) {
+      checked.push([...paths]);
+      if (paths.includes(host)) {
+        firstCheckStarted.resolve();
+        await firstCheck.promise;
+      }
+      return new Map(
+        paths
+          .filter((path) => path === component)
+          .map((path) => [
+            path,
+            [{ line: 0, character: 0, code: 2322, message: 'Invalid' }],
+          ]),
+      );
+    },
+    close: vi.fn(),
+  }));
+
+  const hostErrors = checker.checkFile(host, 'host source');
+  await firstCheckStarted.promise;
+  const componentErrors = checker.checkFile(component, 'component source');
+  const dependencyErrors = checker.checkFile(dependency, 'dependency source');
+  firstCheck.resolve();
+
+  await expect(hostErrors).resolves.toEqual([]);
+  await expect(componentErrors).resolves.toEqual([
+    `${component}:1:1 - error TS2322: Invalid`,
+  ]);
+  await expect(dependencyErrors).resolves.toEqual([]);
+  expect(checked).toEqual([[host], [component, dependency]]);
+  await checker.close();
+});
+
 it('closes a changed overlay even without a disk notification hook', async () => {
   const closeDocument = vi.fn();
   const checker = new NgpTypeChecker(tsconfig, () => ({
