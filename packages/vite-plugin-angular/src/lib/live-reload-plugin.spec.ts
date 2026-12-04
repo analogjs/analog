@@ -360,6 +360,25 @@ describe('liveReloadPlugin middleware', () => {
     expect(ssrCode).toBe(
       'export default function AppButton_UpdateMetadata() {}',
     );
+
+    const outsideFile = normalizePath(
+      resolve('/workspace/external-lib/badge.ts'),
+    );
+    hmr.addClassName(outsideFile, 'BadgeComponent');
+    hmr.setFileEmitter((file, className) =>
+      file === outsideFile && className === 'BadgeComponent'
+        ? {
+            hmrUpdateCode:
+              'export default function BadgeComponent_UpdateMetadata() {}',
+          }
+        : undefined,
+    );
+    expect(hmr.toComponentUpdateIds(outsideFile)).toEqual([
+      `${outsideFile}@BadgeComponent`,
+    ]);
+    expect(hmr.resolveComponentFileId(outsideFile, 'BadgeComponent')).toBe(
+      outsideFile,
+    );
   });
 });
 

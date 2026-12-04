@@ -412,9 +412,7 @@ function getHmrRelativePath(
       return rel;
     }
   }
-  return normalizePath(
-    relative(rootDirs[0] ?? process.cwd(), normalizedFileId),
-  );
+  return normalizedFileId;
 }
 
 export function resolveComponentFileCandidate(
