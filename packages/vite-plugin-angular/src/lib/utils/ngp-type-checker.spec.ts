@@ -315,8 +315,10 @@ it('checks a file joined after a disk change behind that change, still batched',
 it('fails only the batched file whose update fails', async () => {
   const firstCheck = Promise.withResolvers<void>();
   const firstCheckStarted = Promise.withResolvers<void>();
+  const updated: string[] = [];
   const checker = new NgpTypeChecker(tsconfig, () => ({
     async updateDocument(path) {
+      updated.push(path);
       if (path === dependency) throw new Error('update failed');
     },
     closeDocument: vi.fn(),
@@ -339,6 +341,46 @@ it('fails only the batched file whose update fails', async () => {
   await expect(hostErrors).resolves.toEqual([]);
   await expect(componentErrors).resolves.toEqual([]);
   await expect(dependencyErrors).rejects.toThrow('update failed');
+  // One round: the failure is the dependency's alone, so no file is synced twice.
+  expect(updated).toEqual([host, component, dependency]);
+  await checker.close();
+});
+
+it('checks each file alone after a batch failure no one file caused', async () => {
+  const firstCheck = Promise.withResolvers<void>();
+  const firstCheckStarted = Promise.withResolvers<void>();
+  const checker = new NgpTypeChecker(tsconfig, () => ({
+    updateDocument: vi.fn(),
+    closeDocument: vi.fn(),
+    async getDiagnostics(paths) {
+      if (paths.length > 1) throw new Error('batch failed');
+      if (paths.includes(host)) {
+        firstCheckStarted.resolve();
+        await firstCheck.promise;
+      }
+      return new Map(
+        paths
+          .filter((path) => path === component)
+          .map((path) => [
+            path,
+            [{ line: 0, character: 0, code: 2322, message: 'Invalid' }],
+          ]),
+      );
+    },
+    close: vi.fn(),
+  }));
+
+  const hostErrors = checker.checkFile(host, 'host source');
+  await firstCheckStarted.promise;
+  const componentErrors = checker.checkFile(component, 'component source');
+  const dependencyErrors = checker.checkFile(dependency, 'dependency source');
+  firstCheck.resolve();
+
+  await expect(hostErrors).resolves.toEqual([]);
+  await expect(componentErrors).resolves.toEqual([
+    `${component}:1:1 - error TS2322: Invalid`,
+  ]);
+  await expect(dependencyErrors).resolves.toEqual([]);
   await checker.close();
 });
 
@@ -349,13 +391,13 @@ it('does not retry a failed batch with text a disk change superseded', async () 
   const checker = new NgpTypeChecker(tsconfig, () => ({
     async updateDocument(path, content) {
       events.push(`update ${path} ${content}`);
-      if (path === dependency) throw new Error('update failed');
     },
     closeDocument: vi.fn(),
     notifyFileChanged(path, event) {
       events.push(`${event} ${path}`);
     },
     async getDiagnostics(paths) {
+      if (paths.includes(dependency)) throw new Error('diagnostics failed');
       if (paths.includes(host)) {
         firstCheckStarted.resolve();
         await firstCheck.promise;
@@ -373,12 +415,44 @@ it('does not retry a failed batch with text a disk change superseded', async () 
   firstCheck.resolve();
 
   await expect(hostErrors).resolves.toEqual([]);
-  await expect(componentErrors).rejects.toThrow('update failed');
-  await expect(dependencyErrors).rejects.toThrow('update failed');
+  await expect(componentErrors).rejects.toThrow('diagnostics failed');
+  await expect(dependencyErrors).rejects.toThrow('diagnostics failed');
   await fileChange;
   const deleted = events.indexOf(`delete ${component}`);
   expect(deleted).toBeGreaterThan(-1);
   expect(events.slice(deleted)).not.toContain(`update ${component} old source`);
+  await checker.close();
+});
+
+it('keeps a file update failure from a batch-mate whose text was superseded', async () => {
+  const firstCheck = Promise.withResolvers<void>();
+  const firstCheckStarted = Promise.withResolvers<void>();
+  const checker = new NgpTypeChecker(tsconfig, () => ({
+    async updateDocument(path) {
+      if (path === dependency) throw new Error('update failed');
+    },
+    closeDocument: vi.fn(),
+    async getDiagnostics(paths) {
+      if (paths.includes(host)) {
+        firstCheckStarted.resolve();
+        await firstCheck.promise;
+      }
+      return new Map();
+    },
+    close: vi.fn(),
+  }));
+
+  const hostErrors = checker.checkFile(host, 'host source');
+  await firstCheckStarted.promise;
+  const firstComponentErrors = checker.checkFile(component, 'first source');
+  const dependencyErrors = checker.checkFile(dependency, 'dependency source');
+  const laterComponentErrors = checker.checkFile(component, 'later source');
+  firstCheck.resolve();
+
+  await expect(hostErrors).resolves.toEqual([]);
+  await expect(firstComponentErrors).resolves.toEqual([]);
+  await expect(dependencyErrors).rejects.toThrow('update failed');
+  await expect(laterComponentErrors).resolves.toEqual([]);
   await checker.close();
 });
 
