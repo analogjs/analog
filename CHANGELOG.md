@@ -1,3 +1,9 @@
+# [3.1.0-beta.11](https://github.com/analogjs/analog/compare/v3.1.0-beta.10...v3.1.0-beta.11) (2026-12-04)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** don't skip compiled output for paths containing '.d.' ([#2783](https://github.com/analogjs/analog/issues/2783)) ([75b24e0](https://github.com/analogjs/analog/commit/75b24e09f3468b158ebd59fb46b5de1ec2172d8b))
+
 # [3.1.0-beta.10](https://github.com/analogjs/analog/compare/v3.1.0-beta.9...v3.1.0-beta.10) (2026-12-04)
 
 ### Bug Fixes
