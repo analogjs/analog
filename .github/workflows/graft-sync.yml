@@ -39,10 +39,15 @@ jobs:
           cache-dependency-path: '**/pnpm-lock.yaml'
       - name: Install
         run: pnpm install --frozen-lockfile --prefer-offline
-      # nx migrate --agentic=claude-code (.grafts/config.json) hands prompt-based migrations to
-      # Claude Code, and commits per migration.
-      - run: npm install --global @anthropic-ai/claude-code@2.1.328
-      - name: Git identity for nx's migration commits (Graft's commit uses it too)
+      - name: Install Antigravity CLI
+        run: |
+          curl -fsSL https://antigravity.google/cli/install.sh | bash
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Configure Antigravity CLI
+        run: |
+          mkdir -p ~/.gemini/antigravity-cli
+          echo '{"modelProvider":"gemini"}' > ~/.gemini/antigravity-cli/settings.json
+      - name: Git identity for Graft commits
         env:
           GIT_USER_NAME: ${{ secrets.GIT_USER_NAME }}
           GIT_USER_EMAIL: ${{ secrets.GIT_USER_EMAIL }}
@@ -52,9 +57,13 @@ jobs:
           git config user.email "$GIT_USER_EMAIL"
       - uses: brandonroberts/graft/packages/action@9516217f839ef0ac677398dc753aee2fb76b00d4 # 20261204T222823Z
         env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         with:
           commit-author: ${{ secrets.GIT_USER_NAME }} <${{ secrets.GIT_USER_EMAIL }}>
           install-command: pnpm install --frozen-lockfile
           base-branch: beta
           tags: latest
+          agent-command: >-
+            agy -p "$(cat "$GRAFT_PROMPT_FILE")"
+            --dangerously-skip-permissions
+            --print-timeout 30m
