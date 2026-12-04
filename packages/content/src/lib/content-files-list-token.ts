@@ -12,20 +12,23 @@ function getSlug(filename: string) {
 }
 
 export const CONTENT_FILES_LIST_TOKEN: InjectionToken<ContentFile[]> =
-  new InjectionToken<ContentFile[]>('@analogjs/content Content Files List', {
-    providedIn: 'root',
-    factory() {
-      const contentFiles = getContentFilesList();
+  /* @__PURE__ */ new InjectionToken<ContentFile[]>(
+    '@analogjs/content Content Files List',
+    {
+      providedIn: 'root',
+      factory() {
+        const contentFiles = getContentFilesList();
 
-      return Object.keys(contentFiles).map((filename) => {
-        const attributes = contentFiles[filename];
-        const slug = attributes['slug'];
+        return Object.keys(contentFiles).map((filename) => {
+          const attributes = contentFiles[filename];
+          const slug = attributes['slug'];
 
-        return {
-          filename,
-          attributes,
-          slug: slug ? encodeURI(slug) : encodeURI(getSlug(filename)),
-        };
-      });
+          return {
+            filename,
+            attributes,
+            slug: slug ? encodeURI(slug) : encodeURI(getSlug(filename)),
+          };
+        });
+      },
     },
-  });
+  );

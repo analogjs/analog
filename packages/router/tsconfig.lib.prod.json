@@ -2,8 +2,7 @@
   "extends": "./tsconfig.lib.json",
   "compilerOptions": {
     "declarationMap": false,
-    "target": "ES2022",
-    "useDefineForClassFields": false
+    "target": "ES2022"
   },
   "angularCompilerOptions": {
     "compilationMode": "partial"

@@ -42,4 +42,6 @@ export function provideContent(...features: Provider[]): Provider[] {
 
 export const MERMAID_IMPORT_TOKEN: InjectionToken<
   Promise<typeof import('mermaid')>
-> = new InjectionToken<Promise<typeof import('mermaid')>>('mermaid_import');
+> = /* @__PURE__ */ new InjectionToken<Promise<typeof import('mermaid')>>(
+  'mermaid_import',
+);
