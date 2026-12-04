@@ -50,11 +50,10 @@ jobs:
           test -n "$GIT_USER_NAME" && test -n "$GIT_USER_EMAIL" || { echo "::error::Set the GIT_USER_NAME and GIT_USER_EMAIL secrets"; exit 1; }
           git config user.name "$GIT_USER_NAME"
           git config user.email "$GIT_USER_EMAIL"
-      - uses: brandonroberts/graft/packages/action@7da50797b60246804c030e1652275d785e8f5882 # v0.3.1
+      - uses: brandonroberts/graft/packages/action@9516217f839ef0ac677398dc753aee2fb76b00d4 # 20261204T222823Z
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         with:
-          graft-command: npx -y @graftsync/cli@0.3.1
           commit-author: ${{ secrets.GIT_USER_NAME }} <${{ secrets.GIT_USER_EMAIL }}>
           install-command: pnpm install --frozen-lockfile
           base-branch: beta
