@@ -9,7 +9,7 @@ type ContentFileLoaderFunction = () => Promise<
 >;
 
 export const CONTENT_FILE_LOADER: InjectionToken<ContentFileLoaderFunction> =
-  new InjectionToken<ContentFileLoaderFunction>(
+  /* @__PURE__ */ new InjectionToken<ContentFileLoaderFunction>(
     '@analogjs/content/resource File Loader',
   );
 

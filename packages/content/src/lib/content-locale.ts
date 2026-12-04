@@ -10,7 +10,7 @@ import { ContentFile } from './content-file';
  * and `injectContent()` resolves locale-prefixed content paths first.
  */
 export const CONTENT_LOCALE: InjectionToken<string> =
-  new InjectionToken<string>('@analogjs/content Locale');
+  /* @__PURE__ */ new InjectionToken<string>('@analogjs/content Locale');
 
 /**
  * Injects the content locale, returning null if not configured.
