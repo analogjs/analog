@@ -596,6 +596,32 @@ npx prisma deploy
 
 The command prints the public URL of your app when the deployment finishes. If you are not signed in yet, run `npx prisma auth login` first. The deploy writes its build artifacts to a `.prisma-composer` directory, which you can add to your `.gitignore` file.
 
+## Modelence
+
+Analog supports deploying server-side rendered apps on [Modelence](https://modelence.com/) using the default build preset.
+
+1. Add a `modelence.config.json` file at the root of your project:
+
+```json [modelence.config.json]
+{
+  "$schema": "https://cloud.modelence.com/schema/modelence.config.json?version=1",
+  "resources": {
+    "web": {
+      "type": "service",
+      "image": "node-22-slim",
+      "build": { "commands": ["npm ci", "npm run build"] },
+      "start": { "commands": ["node dist/analog/server/index.mjs"] }
+    }
+  }
+}
+```
+
+2. From the root of your project, run the deploy command. It opens the browser, where you sign in and pick or create the application, then it uploads your project and follows the build until the app is live.
+
+```bash
+npx modelence@latest deploy
+```
+
 ## GitHub Pages (Static Site Deployment)
 
 Analog supports deploying a static site on [GitHub Pages](https://pages.github.com/).
