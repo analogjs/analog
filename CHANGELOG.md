@@ -1,3 +1,9 @@
+# [3.1.0-beta.10](https://github.com/analogjs/analog/compare/v3.1.0-beta.9...v3.1.0-beta.10) (2026-12-04)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** detect Rolldown from Vite plugin context meta ([#2918](https://github.com/analogjs/analog/issues/2918)) ([b16a6cc](https://github.com/analogjs/analog/commit/b16a6cc24099fa07d4aab777483320de6e3c52d1))
+
 # [3.1.0-beta.9](https://github.com/analogjs/analog/compare/v3.1.0-beta.8...v3.1.0-beta.9) (2026-12-03)
 
 ### Features
