@@ -770,6 +770,8 @@ export class NgpTypeChecker {
   ): Promise<void> {
     if (this.closing) return this.closing;
     const path = resolve(filePath);
+    // A file checked after this change must not join a check queued before it.
+    this.nextBatch = undefined;
     return this.serialize(async () => {
       // Flushes report startup failures. Disk changes need a working backend.
       const backend = await this.backend.catch(() => undefined);

@@ -264,6 +264,49 @@ it('batches files checked during an earlier check and reports each its own error
   await checker.close();
 });
 
+it('checks a file joined after a disk change behind that change', async () => {
+  const firstCheck = Promise.withResolvers<void>();
+  const firstCheckStarted = Promise.withResolvers<void>();
+  const events: string[] = [];
+  const checker = new NgpTypeChecker(tsconfig, () => ({
+    updateDocument: vi.fn(),
+    closeDocument: vi.fn(),
+    notifyFileChanged(path, event) {
+      events.push(`${event} ${path}`);
+    },
+    async getDiagnostics(paths) {
+      events.push(`check ${paths.join(' ')}`);
+      if (paths.includes(host)) {
+        firstCheckStarted.resolve();
+        await firstCheck.promise;
+      }
+      return new Map();
+    },
+    close: vi.fn(),
+  }));
+
+  const hostErrors = checker.checkFile(host, 'host source');
+  await firstCheckStarted.promise;
+  const componentErrors = checker.checkFile(component, 'component source');
+  const fileChange = checker.notifyFileChanged(dependency, 'create');
+  const dependencyErrors = checker.checkFile(dependency, 'dependency source');
+  firstCheck.resolve();
+  await Promise.all([
+    hostErrors,
+    componentErrors,
+    fileChange,
+    dependencyErrors,
+  ]);
+
+  expect(events).toEqual([
+    `check ${host}`,
+    `check ${component}`,
+    `create ${dependency}`,
+    `check ${dependency}`,
+  ]);
+  await checker.close();
+});
+
 it('closes a changed overlay even without a disk notification hook', async () => {
   const closeDocument = vi.fn();
   const checker = new NgpTypeChecker(tsconfig, () => ({
