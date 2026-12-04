@@ -898,7 +898,7 @@ describe('JIT resolveId', () => {
     expect(result).not.toContain('.html');
   });
 
-  it('should resolve bare virtual raw ids to rollup virtual modules', () => {
+  it('should resolve emitted bare virtual raw ids to rollup virtual modules and refuse un-emitted ids', () => {
     const plugins = angular({ jit: true });
     const mainPlugin = plugins.find(
       (p) => p.name === '@analogjs/vite-plugin-angular:virtual-modules',
@@ -906,9 +906,15 @@ describe('JIT resolveId', () => {
     expect(mainPlugin).toBeDefined();
 
     const resolveId = (mainPlugin as any).resolveId;
-    const virtualId = 'virtual:@analogjs/vite-plugin-angular:raw:test-raw-id';
+    const emittedId = resolveId(
+      'angular:jit:template:file;./my-component.html',
+      '/project/src/app/my-component.ts',
+    );
+    expect(resolveId(emittedId)).toBe(`\0${emittedId}`);
 
-    expect(resolveId(virtualId)).toBe(`\0${virtualId}`);
+    const fabricatedId =
+      'virtual:@analogjs/vite-plugin-angular:raw:test-raw-id';
+    expect(resolveId(fabricatedId)).toBeUndefined();
   });
 
   it('should intercept .html?raw imports and remap to virtual raw ids', () => {
@@ -1206,20 +1212,20 @@ describe('load virtual raw template imports', () => {
   // fetchModule path, since resolveId is bypassed for the module-runner.
   const tmpDir = tmpdir();
 
-  function getMainPlugin() {
+  function getPlugins() {
     const plugins = angular({ jit: true });
-    return plugins.find((p) => p.name === '@analogjs/vite-plugin-angular');
-  }
-
-  function getVirtualModulesPlugin() {
-    const plugins = angular({ jit: true });
-    return plugins.find(
-      (p) => p.name === '@analogjs/vite-plugin-angular:virtual-modules',
-    );
+    return {
+      mainPlugin: plugins.find(
+        (p) => p.name === '@analogjs/vite-plugin-angular',
+      ),
+      vmPlugin: plugins.find(
+        (p) => p.name === '@analogjs/vite-plugin-angular:virtual-modules',
+      ),
+    };
   }
 
   function loadHook() {
-    const mainPlugin = getMainPlugin();
+    const { mainPlugin } = getPlugins();
     (mainPlugin as any).configResolved({
       server: { watch: {} },
       safeModulePaths: new Set(),
@@ -1238,7 +1244,7 @@ describe('load virtual raw template imports', () => {
     );
 
     try {
-      const vmPlugin = getVirtualModulesPlugin();
+      const { vmPlugin, mainPlugin } = getPlugins();
       const resolveId = (vmPlugin as any).resolveId;
       const virtualId = resolveId(
         `angular:jit:template:file;./${path.basename(svgPath)}`,
@@ -1248,7 +1254,6 @@ describe('load virtual raw template imports', () => {
       expect(virtualId).toContain('virtual:@analogjs/vite-plugin-angular:raw:');
       expect(virtualId).not.toContain('.svg');
 
-      const mainPlugin = getMainPlugin();
       (mainPlugin as any).configResolved({
         server: { watch: {} },
         safeModulePaths: new Set(),
@@ -1277,13 +1282,12 @@ describe('load virtual raw template imports', () => {
     realFs.writeFileSync(htmlPath, '<h1>hello</h1>', 'utf-8');
 
     try {
-      const vmPlugin = getVirtualModulesPlugin();
+      const { vmPlugin, mainPlugin } = getPlugins();
       const resolveId = (vmPlugin as any).resolveId;
       const virtualId = resolveId(
         `angular:jit:template:file;./${path.basename(htmlPath)}`,
         path.join(tmpDir, 'host.component.ts'),
       );
-      const mainPlugin = getMainPlugin();
       (mainPlugin as any).configResolved({
         server: { watch: {} },
         safeModulePaths: new Set(),

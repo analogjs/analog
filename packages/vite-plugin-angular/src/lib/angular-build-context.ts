@@ -249,6 +249,7 @@ export interface AngularBuildContext {
   readonly tsconfigResolver: TsconfigResolver;
   readonly hmr: AngularHmrStore;
   readonly styles: AngularStylesheetService;
+  readonly virtualRawPaths: Set<string>;
   compiler: AngularCompilerCapabilities | undefined;
   watchMode: boolean;
   testWatchMode: boolean;
@@ -683,6 +684,7 @@ export function createAngularBuildContext(
     tsconfigResolver,
     hmr,
     styles,
+    virtualRawPaths: new Set<string>(),
     compiler: undefined,
     watchMode: false,
     testWatchMode: isTestWatchMode(),

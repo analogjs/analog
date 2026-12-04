@@ -135,6 +135,8 @@ export function fastCompilePlugin(
   let watchMode = false;
 
   // fast-compile plugin state
+  const allowedVirtualRawPaths =
+    sharedCtx?.virtualRawPaths ?? new Set<string>();
   const resourceToSource = new Map<string, string>();
   const emittedMaps = new Map<string, string>();
   let useDefineForClassFields = true;
@@ -876,6 +878,7 @@ export function fastCompilePlugin(
       return resolveAngularVirtualId(id, importer, {
         jit: pluginOptions.jit,
         resolvedConfig: sharedCtx?.resolvedConfig ?? resolvedConfig,
+        allowedVirtualRawPaths,
       });
     },
     async load(id) {
@@ -883,6 +886,7 @@ export function fastCompilePlugin(
         this,
         id,
         sharedCtx?.resolvedConfig ?? resolvedConfig,
+        allowedVirtualRawPaths,
       );
     },
     transform: {

@@ -606,6 +606,7 @@ export function compilationApiPlugin(
       const virtualId = resolveAngularVirtualId(id, importer, {
         jit: ctx.options.jit,
         resolvedConfig: ctx.resolvedConfig,
+        allowedVirtualRawPaths: ctx.virtualRawPaths,
       });
       if (virtualId !== undefined) {
         return virtualId;
@@ -618,6 +619,7 @@ export function compilationApiPlugin(
         this,
         id,
         ctx.resolvedConfig,
+        ctx.virtualRawPaths,
       );
       if (virtualModule !== undefined) {
         return virtualModule;

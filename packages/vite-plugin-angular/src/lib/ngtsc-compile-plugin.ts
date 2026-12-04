@@ -82,7 +82,7 @@ import {
 import { getJsTransformConfigKey } from './utils/rolldown.js';
 import { markStylePathSafe } from './utils/safe-module-paths.js';
 import type { SourceFileCache as SourceFileCacheType } from './utils/source-file-cache.js';
-import { toVirtualRawId } from './utils/virtual-ids.js';
+import { registerVirtualRawPath } from './utils/virtual-resources.js';
 import {
   loadAngularVirtualModule,
   resolveAngularVirtualId,
@@ -1123,6 +1123,7 @@ export function ngtscCompilePlugin(
       const virtualId = resolveAngularVirtualId(id, importer, {
         jit,
         resolvedConfig: ctx.resolvedConfig,
+        allowedVirtualRawPaths: ctx.virtualRawPaths,
       });
       if (virtualId !== undefined) {
         return virtualId;
@@ -1135,6 +1136,7 @@ export function ngtscCompilePlugin(
         this,
         id,
         ctx.resolvedConfig,
+        ctx.virtualRawPaths,
       );
       if (virtualModule !== undefined) {
         return virtualModule;
@@ -1311,10 +1313,17 @@ export function ngtscCompilePlugin(
           templateUrls.forEach((templateUrlSet) => {
             const [templateFile, resolvedTemplateUrl] =
               templateUrlSet.split('|');
-            data = data.replace(
-              `angular:jit:template:file;${templateFile}`,
-              toVirtualRawId(resolvedTemplateUrl),
+            const virtualRawId = registerVirtualRawPath(
+              ctx.virtualRawPaths,
+              resolvedTemplateUrl,
+              ctx.resolvedConfig,
             );
+            if (virtualRawId) {
+              data = data.replace(
+                `angular:jit:template:file;${templateFile}`,
+                virtualRawId,
+              );
+            }
           });
 
           // External styles use native ?inline imports. We mark each
