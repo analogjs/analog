@@ -1,3 +1,9 @@
+# [3.1.0-beta.14](https://github.com/analogjs/analog/compare/v3.1.0-beta.13...v3.1.0-beta.14) (2026-12-04)
+
+### Features
+
+- **router:** add @analogjs/router/signals secondary entry point ([#2920](https://github.com/analogjs/analog/issues/2920)) ([40f677f](https://github.com/analogjs/analog/commit/40f677ff3ff8384be14f65b7c8e4b884698c4a95))
+
 # [3.1.0-beta.13](https://github.com/analogjs/analog/compare/v3.1.0-beta.12...v3.1.0-beta.13) (2026-12-04)
 
 ### Bug Fixes
