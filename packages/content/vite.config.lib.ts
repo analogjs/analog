@@ -36,6 +36,10 @@ export default defineConfig({
           import.meta.dirname,
           'resources/src/index.ts',
         ),
+        'analogjs-content-signals': resolve(
+          import.meta.dirname,
+          'signals/src/index.ts',
+        ),
       },
       formats: ['es'],
     },
