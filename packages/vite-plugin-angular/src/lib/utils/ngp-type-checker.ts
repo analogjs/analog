@@ -814,14 +814,18 @@ export class NgpTypeChecker {
     if (this.closing) return Promise.resolve([]);
     if (!this.nextBatch) {
       const entries = new Map<string, QueuedFile>();
-      const errors = this.check(() => {
-        this.nextBatch = undefined;
-        return {
-          entries: [...entries],
-          inMemoryFiles: this.readInMemoryFiles(),
-        };
-      }, true);
-      this.nextBatch = { entries, errors };
+      const batch = {
+        entries,
+        errors: this.check(() => {
+          // A disk change may already have opened a later batch.
+          if (this.nextBatch === batch) this.nextBatch = undefined;
+          return {
+            entries: [...entries],
+            inMemoryFiles: this.readInMemoryFiles(),
+          };
+        }, true),
+      };
+      this.nextBatch = batch;
     }
     const path = resolve(filePath);
     this.nextBatch.entries.set(path, { filePath, sourceCode, tcbCode });

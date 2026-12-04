@@ -264,9 +264,17 @@ it('batches files checked during an earlier check and reports each its own error
   await checker.close();
 });
 
-it('checks a file joined after a disk change behind that change', async () => {
-  const firstCheck = Promise.withResolvers<void>();
-  const firstCheckStarted = Promise.withResolvers<void>();
+it('checks a file joined after a disk change behind that change, still batched', async () => {
+  const extra = resolve('extra.ts');
+  const gates = new Map(
+    [host, component].map((path) => [
+      path,
+      {
+        started: Promise.withResolvers<void>(),
+        release: Promise.withResolvers<void>(),
+      },
+    ]),
+  );
   const events: string[] = [];
   const checker = new NgpTypeChecker(tsconfig, () => ({
     updateDocument: vi.fn(),
@@ -276,33 +284,30 @@ it('checks a file joined after a disk change behind that change', async () => {
     },
     async getDiagnostics(paths) {
       events.push(`check ${paths.join(' ')}`);
-      if (paths.includes(host)) {
-        firstCheckStarted.resolve();
-        await firstCheck.promise;
-      }
+      const gate = gates.get(paths[0]);
+      gate?.started.resolve();
+      await gate?.release.promise;
       return new Map();
     },
     close: vi.fn(),
   }));
 
-  const hostErrors = checker.checkFile(host, 'host source');
-  await firstCheckStarted.promise;
-  const componentErrors = checker.checkFile(component, 'component source');
-  const fileChange = checker.notifyFileChanged(dependency, 'create');
-  const dependencyErrors = checker.checkFile(dependency, 'dependency source');
-  firstCheck.resolve();
-  await Promise.all([
-    hostErrors,
-    componentErrors,
-    fileChange,
-    dependencyErrors,
-  ]);
+  const results = [checker.checkFile(host, 'host source')];
+  await gates.get(host)?.started.promise;
+  results.push(checker.checkFile(component, 'component source'));
+  results.push(checker.notifyFileChanged(dependency, 'create').then(() => []));
+  results.push(checker.checkFile(dependency, 'dependency source'));
+  gates.get(host)?.release.resolve();
+  await gates.get(component)?.started.promise;
+  results.push(checker.checkFile(extra, 'extra source'));
+  gates.get(component)?.release.resolve();
+  await Promise.all(results);
 
   expect(events).toEqual([
     `check ${host}`,
     `check ${component}`,
     `create ${dependency}`,
-    `check ${dependency}`,
+    `check ${dependency} ${extra}`,
   ]);
   await checker.close();
 });
