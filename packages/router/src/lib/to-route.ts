@@ -14,6 +14,24 @@ import {
   UrlTree,
 } from '@angular/router';
 
+import {
+  type AnalogRoutePath,
+  type AnalogRouteTable,
+  type AnalogRouteWithLoad,
+  type RouteLoadOutput,
+  type RouteParamsOutput,
+  type RouteQueryOutput,
+} from './route-table';
+
+export type {
+  AnalogRoutePath,
+  AnalogRouteTable,
+  AnalogRouteWithLoad,
+  RouteLoadOutput,
+  RouteParamsOutput,
+  RouteQueryOutput,
+} from './route-table';
+
 /**
  * Typed route path utilities for Analog.
  *
@@ -24,23 +42,6 @@ import {
  *
  * Link construction does not require an injection context.
  */
-
-/**
- * Base interface for the typed route table.
- *
- * This interface is augmented by generated code in `src/routeTree.gen.d.ts`.
- * Without the generated declaration, typed helpers reject route paths.
- */
-// eslint-disable-next-line @typescript-eslint/no-empty-interface, @typescript-eslint/no-empty-object-type
-export interface AnalogRouteTable {}
-
-/**
- * Union of all valid route paths.
- *
- * When routes are generated, this is a string literal union.
- * Without the generated declaration, this is `never`.
- */
-export type AnalogRoutePath = Extract<keyof AnalogRouteTable, string>;
 
 type QueryValue = string | number | boolean;
 
@@ -61,24 +62,6 @@ export interface RoutePathOptionsBase {
   query?: RouteQueryInput;
   hash?: string;
 }
-
-/** Raw parameter types from the generated route table. */
-export type RouteParamsOutput<P extends string> =
-  P extends keyof AnalogRouteTable
-    ? AnalogRouteTable[P] extends { params: infer Params }
-      ? Params
-      : Record<string, unknown>
-    : Record<string, unknown>;
-
-/**
- * Extracts the raw output type for route query params.
- */
-export type RouteQueryOutput<P extends string> =
-  P extends keyof AnalogRouteTable
-    ? AnalogRouteTable[P] extends { query: infer O }
-      ? O
-      : Record<string, string | string[] | undefined>
-    : Record<string, string | string[] | undefined>;
 
 type RequiredRouteParamKeys<Params> =
   Params extends Record<string, never>
@@ -233,20 +216,6 @@ type PageLoadData<P extends keyof AnalogRouteTable> =
   AnalogRouteTable[P] extends { load: unknown }
     ? { load: RouteLoadOutput<P> }
     : EmptyObject;
-
-/** Route paths whose page has a server `load` function. */
-export type AnalogRouteWithLoad = {
-  [P in AnalogRoutePath]: AnalogRouteTable[P] extends { load: unknown }
-    ? P
-    : never;
-}[AnalogRoutePath];
-
-/** Resolved result of a page's server `load` function. */
-export type RouteLoadOutput<P extends string> = P extends keyof AnalogRouteTable
-  ? AnalogRouteTable[P] extends { load: (...args: never[]) => infer R }
-    ? Awaited<R>
-    : never
-  : never;
 
 /**
  * Data for a page route: static `routeMeta.data` and `routeMeta.resolve`

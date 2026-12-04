@@ -96,6 +96,9 @@
     "@angular/platform-server": {
       "optional": true
     },
+    "@angular/router": {
+      "optional": true
+    },
     "@standard-schema/spec": {
       "optional": true
     },

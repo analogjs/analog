@@ -3,7 +3,7 @@ import { computed, inject, Injector, Signal } from '@angular/core';
 import type {
   AnalogRouteWithLoad,
   RouteLoadOutput,
-} from '../../../src/lib/to-route';
+} from '../../../src/lib/route-table';
 import { ActivatedRoute } from '../models';
 import type { LoadResult } from './models';
 
