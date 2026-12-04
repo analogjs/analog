@@ -616,6 +616,8 @@ Analog supports deploying server-side rendered apps on [Modelence](https://model
 }
 ```
 
+If you use pnpm or Yarn, replace `npm ci` with `corepack enable && pnpm install --frozen-lockfile` or `corepack enable && yarn install --frozen-lockfile`, and `npm run build` with `pnpm build` or `yarn build`.
+
 2. From the root of your project, run the deploy command. It opens the browser, where you sign in and pick or create the application, then it uploads your project and follows the build until the app is live.
 
 ```bash
