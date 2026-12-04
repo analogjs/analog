@@ -8,7 +8,6 @@
     "inlineSources": true,
     "types": ["node", "vite/client"],
     "target": "ES2022",
-    "useDefineForClassFields": false,
     "moduleResolution": "bundler",
     "rootDir": ".",
     "composite": false

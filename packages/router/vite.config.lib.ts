@@ -14,6 +14,16 @@ export default defineConfig({
     angular({
       tsconfig,
     }),
+    {
+      name: 'preserve-ng-dev-mode',
+      // Keep `ngDevMode` guards intact in the published FESM library so
+      // consumer apps get dev-mode warnings in dev/tests and strip them in prod.
+      configResolved(config) {
+        if (config.define && 'ngDevMode' in config.define) {
+          delete config.define['ngDevMode'];
+        }
+      },
+    },
   ],
   build: {
     target: 'es2022',
@@ -87,6 +97,22 @@ export default defineConfig({
           chunk.name.startsWith('migrations/')
             ? '[name].js'
             : 'fesm2022/[name].mjs',
+        codeSplitting: {
+          groups: [
+            {
+              name: 'tokens',
+              test: /tokens\/src\//,
+            },
+            {
+              name: 'server-fn-client',
+              test: /src\/lib\/server-fn\/inject-server-fn/,
+            },
+            {
+              name: 'request-context',
+              test: /src\/lib\/(?:request-context|cookie-interceptor|cache-key)/,
+            },
+          ],
+        },
       },
     },
   },
