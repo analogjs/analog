@@ -1,3 +1,9 @@
+# [3.1.0-beta.13](https://github.com/analogjs/analog/compare/v3.1.0-beta.12...v3.1.0-beta.13) (2026-12-04)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** restrict virtual raw module loading to registered paths ([#2922](https://github.com/analogjs/analog/issues/2922)) ([b4d5e8e](https://github.com/analogjs/analog/commit/b4d5e8ee95d5c492484cb1c144d56371ab087a2e))
+
 # [3.1.0-beta.12](https://github.com/analogjs/analog/compare/v3.1.0-beta.11...v3.1.0-beta.12) (2026-12-04)
 
 ### Performance Improvements
