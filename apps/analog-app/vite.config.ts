@@ -118,6 +118,14 @@ export default defineConfig(async ({ mode, command }) => {
               __dirname,
               '../../dist/libs/top-bar/fesm2022/top-bar.js',
             ),
+            '@analogjs/router/content/signals': resolve(
+              __dirname,
+              '../../packages/router/dist/fesm2022/analogjs-router-content-signals.mjs',
+            ),
+            '@analogjs/router/signals': resolve(
+              __dirname,
+              '../../packages/router/dist/fesm2022/analogjs-router-signals.mjs',
+            ),
           },
         }
       : undefined,

@@ -33,7 +33,7 @@ export default defineConfig(({ command, mode }) => {
         formats: ['es'],
       },
       rollupOptions: {
-        external: [/^@angular\/.*/, 'rxjs', 'rxjs/operators'],
+        external: [/^@angular\/.*/, /^@analogjs\/.*/, 'rxjs', 'rxjs/operators'],
         output: {
           preserveModules: false,
         },

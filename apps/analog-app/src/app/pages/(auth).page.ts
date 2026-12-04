@@ -1,5 +1,5 @@
 import { Component } from '@angular/core';
-import { RouterOutlet } from '@angular/router';
+import { RouterOutlet } from '@analogjs/router/signals';
 
 @Component({
   imports: [RouterOutlet],

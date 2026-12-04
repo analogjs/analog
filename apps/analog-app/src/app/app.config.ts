@@ -1,5 +1,8 @@
 import { provideHttpClient, withFetch } from '@angular/common/http';
-import { provideContent, withMarkdownRenderer } from '@analogjs/content';
+import {
+  provideContent,
+  withMarkdownRenderer,
+} from '@analogjs/content/signals';
 import type { ApplicationConfig } from '@angular/core';
 import {
   provideClientHydration,
@@ -8,10 +11,12 @@ import {
 import {
   provideFileRouter,
   withExtraRoutes,
-  withDebugRoutes,
-} from '@analogjs/router';
-import { withContentRoutes } from '@analogjs/router/content';
-import { withNavigationErrorHandler } from '@angular/router';
+  withJsonLd,
+  withMetaTags,
+  withNavigationErrorHandler,
+  withTitleStrategy,
+} from '@analogjs/router/signals';
+import { withContentRoutes } from '@analogjs/router/content/signals';
 
 const fallbackRoutes = [
   { path: 'about', loadComponent: () => import('./about') },
@@ -20,8 +25,10 @@ const fallbackRoutes = [
 export const appConfig: ApplicationConfig = {
   providers: [
     provideFileRouter(
+      withTitleStrategy(),
+      withMetaTags(),
+      withJsonLd(),
       withNavigationErrorHandler(console.error),
-      withDebugRoutes(),
       withContentRoutes(),
       withExtraRoutes(fallbackRoutes),
     ),

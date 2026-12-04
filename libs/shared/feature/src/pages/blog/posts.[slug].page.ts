@@ -3,7 +3,7 @@ import {
   injectContent,
   MarkdownComponent,
   type ContentFile,
-} from '@analogjs/content';
+} from '@analogjs/content/signals';
 import { AsyncPipe } from '@angular/common';
 import { Component } from '@angular/core';
 import type { Observable } from 'rxjs';

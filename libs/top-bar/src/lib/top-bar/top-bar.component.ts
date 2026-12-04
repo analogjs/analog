@@ -3,12 +3,12 @@ import {
   Component,
   ViewEncapsulation,
 } from '@angular/core';
-import { RouterLinkWithHref } from '@angular/router';
+import { RouterLink } from '@analogjs/router/signals';
 
 @Component({
   selector: 'analogjs-top-bar',
   standalone: true,
-  imports: [RouterLinkWithHref],
+  imports: [RouterLink],
   template: `
     <style>
       h1 {

@@ -1,5 +1,5 @@
 import { Component, signal } from '@angular/core';
-import { FormAction } from '@analogjs/router';
+import { FormAction } from '@analogjs/router/signals';
 
 import {
   type LegacyActionError,

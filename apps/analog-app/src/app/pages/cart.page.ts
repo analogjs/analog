@@ -1,4 +1,4 @@
-import { LinkTo } from '@analogjs/router';
+import { RouterLink } from '@analogjs/router/signals';
 import { CurrencyPipe } from '@angular/common';
 import { Component, inject } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule } from '@angular/forms';
@@ -7,7 +7,7 @@ import { CartService } from '../cart.service';
 
 @Component({
   selector: 'analogjs-cart',
-  imports: [LinkTo, CurrencyPipe, ReactiveFormsModule],
+  imports: [RouterLink, CurrencyPipe, ReactiveFormsModule],
   template: `
     <section class="cart-shell">
       <div class="cart-header">
