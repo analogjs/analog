@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, signal } from '@angular/core';
-import { type RouteMeta } from '@analogjs/router';
+import { type RouteMeta } from '@analogjs/router/signals';
 
 export const routeMeta: RouteMeta = {
   title: 'Client Component',

@@ -1,7 +1,10 @@
 import { JsonPipe } from '@angular/common';
 import { Component, signal } from '@angular/core';
 
-import { injectServerFn, injectServerFnMutation } from '@analogjs/router';
+import {
+  injectServerFn,
+  injectServerFnMutation,
+} from '@analogjs/router/signals';
 import { getProduct, getProducts } from '../server-fns/products.server';
 
 /**

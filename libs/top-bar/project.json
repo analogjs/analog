@@ -14,7 +14,7 @@
       }
     },
     "build": {
-      "dependsOn": ["assert-deps", "vite-plugin-angular:build"],
+      "dependsOn": ["assert-deps", "vite-plugin-angular:build", "router:build"],
       "outputs": ["{projectRoot}/{options.outDir}", "{projectRoot}/dist"],
       "defaultConfiguration": "production",
       "options": {
@@ -30,6 +30,9 @@
           "mode": "production"
         }
       }
+    },
+    "test": {
+      "dependsOn": ["router:build"]
     }
   }
 }

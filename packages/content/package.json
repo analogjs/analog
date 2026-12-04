@@ -38,6 +38,9 @@
     "md4x": "catalog:peerContentOptional"
   },
   "peerDependenciesMeta": {
+    "@angular/router": {
+      "optional": true
+    },
     "@nx/devkit": {
       "optional": true
     },
@@ -82,6 +85,11 @@
       "types": "./dist/types/resources/src/index.d.ts",
       "import": "./dist/fesm2022/analogjs-content-resources.mjs",
       "default": "./dist/fesm2022/analogjs-content-resources.mjs"
+    },
+    "./signals": {
+      "types": "./dist/types/signals/src/index.d.ts",
+      "import": "./dist/fesm2022/analogjs-content-signals.mjs",
+      "default": "./dist/fesm2022/analogjs-content-signals.mjs"
     },
     "./package.json": {
       "default": "./package.json"

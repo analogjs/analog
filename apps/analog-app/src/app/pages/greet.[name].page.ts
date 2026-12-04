@@ -1,6 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed } from '@angular/core';
-import { toSignal } from '@angular/core/rxjs-interop';
-import { injectLoadData } from '@analogjs/router';
+import { injectLoadData } from '@analogjs/router/signals';
 
 import type { load } from './greet.[name].server';
 
@@ -15,9 +14,7 @@ import type { load } from './greet.[name].server';
   `,
 })
 export default class GreetComponent {
-  private readonly data = toSignal(injectLoadData<typeof load>(), {
-    requireSync: true,
-  });
+  private readonly data = injectLoadData<typeof load>();
 
   readonly greeting = computed(() => this.data().greeting);
   readonly name = computed(() => this.data().name);

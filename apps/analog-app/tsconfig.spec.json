@@ -4,7 +4,12 @@
     "outDir": "../../dist/out-tsc",
     "types": ["node", "vitest/globals"],
     "isolatedModules": true,
-    "composite": false
+    "composite": false,
+    "paths": {
+      "@analogjs/router/signals": [
+        "../../packages/router/dist/types/signals/src/index.d.ts"
+      ]
+    }
   },
   "files": ["src/test-setup.ts"],
   "include": ["src/**/*.spec.ts", "**/*.d.ts"]

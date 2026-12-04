@@ -1,9 +1,10 @@
-import type { RouteMeta } from '@analogjs/router';
-import { injectLoad, toRoute } from '@analogjs/router';
+import {
+  injectLoad,
+  RouterLink,
+  type RouteMeta,
+} from '@analogjs/router/signals';
 import { CurrencyPipe } from '@angular/common';
 import { Component, computed, inject, signal } from '@angular/core';
-import { toSignal } from '@angular/core/rxjs-interop';
-import { RouterLink } from '@angular/router';
 
 import { LiveServicesService } from '../live-services.service';
 import { LiveProductsService } from '../live-products.service';
@@ -158,17 +159,13 @@ export const routeMeta: RouteMeta = {
     <div class="product-grid">
       @for (product of products(); track product.id) {
         <article class="product-card">
-          @let productLink =
-            toRoute('/products/[productId]', {
-              params: { productId: '' + product.id },
-            });
           <div class="product-card-header">
             <div>
               <p class="product-label">Product #{{ product.id }}</p>
               <h3>
                 <a
                   [title]="product.name + ' details'"
-                  [routerLink]="productLink.path"
+                  [routerLink]="['/products', product.id]"
                 >
                   {{ product.name }}
                 </a>
@@ -368,10 +365,7 @@ export const routeMeta: RouteMeta = {
   ],
 })
 export default class ProductListComponent {
-  readonly toRoute = toRoute;
-  private readonly initialData = toSignal(injectLoad<typeof load>(), {
-    requireSync: true,
-  });
+  private readonly initialData = injectLoad<typeof load>();
   readonly liveProducts = inject(LiveProductsService);
   readonly liveServices = inject(LiveServicesService);
   readonly productsSse = inject(ProductsSseService);
