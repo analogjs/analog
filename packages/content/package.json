@@ -38,6 +38,9 @@
     "md4x": "catalog:peerContentOptional"
   },
   "peerDependenciesMeta": {
+    "@angular/router": {
+      "optional": true
+    },
     "@nx/devkit": {
       "optional": true
     },
