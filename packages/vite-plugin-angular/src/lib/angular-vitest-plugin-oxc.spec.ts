@@ -183,6 +183,44 @@ describe('OXC conditional paths', () => {
       expect(result).toBeUndefined();
       expect(mockTransformWithEsbuild).not.toHaveBeenCalled();
     });
+
+    it('uses esbuild config key but avoids Vite 8 transformWithEsbuild under a Vite 7 host', async () => {
+      mockRolldownVersion = '1.3.4';
+      const vite7Context = { meta: { viteVersion: '7.3.6' } };
+
+      const configResult = (angularVitestEsbuildPlugin().config as any).call(
+        vite7Context,
+        {},
+      );
+      expect(configResult).toHaveProperty('esbuild', false);
+      expect(configResult).not.toHaveProperty('oxc');
+
+      const fesmPlugin = angularVitestPlugin();
+      const fesmHandler =
+        (fesmPlugin.transform as any).handler ?? fesmPlugin.transform;
+      const fesmResult = await fesmHandler.call(
+        vite7Context,
+        'async function foo() {}',
+        '/node_modules/@angular/core/fesm2022/core.mjs',
+      );
+      expect(fesmResult).toBeUndefined();
+      expect(mockTransformWithEsbuild).not.toHaveBeenCalled();
+
+      const sourcemapPlugin = angularVitestSourcemapPlugin();
+      const sourcemapHandler =
+        (sourcemapPlugin.transform as any).handler ?? sourcemapPlugin.transform;
+      await sourcemapHandler.call(
+        vite7Context,
+        'const x = 1;',
+        '/src/app/app.ts',
+      );
+      expect(mockTransformWithOxc).toHaveBeenCalledWith(
+        'const x = 1;',
+        '/src/app/app.ts',
+        expect.objectContaining({ lang: 'ts' }),
+      );
+      expect(mockTransformWithEsbuild).not.toHaveBeenCalled();
+    });
   });
 
   describe('angularVitestSourcemapPlugin transform', () => {
