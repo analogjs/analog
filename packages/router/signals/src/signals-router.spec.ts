@@ -1,4 +1,9 @@
 import {
+  HashLocationStrategy,
+  LocationStrategy,
+  ViewportScroller,
+} from '@angular/common';
+import {
   ChangeDetectionStrategy,
   Component,
   inject,
@@ -23,6 +28,7 @@ const {
   ActivatedRoute,
   createRoutes,
   EventType,
+  FormAction,
   injectLoad,
   injectLoadData,
   injectNavigate,
@@ -46,8 +52,11 @@ const {
   toRoute,
   withComponentInputBinding,
   withDisabledInitialNavigation,
+  withEnabledBlockingInitialNavigation,
   withExtraRoutes,
   withGuards,
+  withHashLocation,
+  withInMemoryScrolling,
   withJsonLd,
   withMetaTags,
   withNavigationErrorHandler,
@@ -220,6 +229,32 @@ class CatchAllPage {
   readonly params = (
     injectParams as (path: string) => () => Record<string, unknown>
   )('/docs/[[...slug]]');
+}
+
+@Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [FormAction],
+  template: `
+    <form
+      id="contact-form"
+      method="post"
+      (onSuccess)="onSuccess($event)"
+      (onError)="onError($event)"
+    >
+      <input name="email" value="test@analogjs.org" />
+      <button type="submit">Send</button>
+    </form>
+  `,
+})
+class FormPage {
+  success: unknown;
+  error: unknown;
+  onSuccess(res: unknown) {
+    this.success = res;
+  }
+  onError(err: unknown) {
+    this.error = err;
+  }
 }
 
 describe('@analogjs/router/signals', () => {
@@ -843,5 +878,95 @@ describe('@analogjs/router/signals', () => {
     expect(
       fixture.nativeElement.querySelector('#catchall')?.textContent?.trim(),
     ).toBe('["guides","routing","signals"]');
+  });
+
+  it('provides HashLocationStrategy with withHashLocation()', () => {
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter(
+          [{ path: 'home', component: HomePage }],
+          withDisabledInitialNavigation(),
+          withHashLocation(),
+        ),
+      ],
+    });
+    expect(TestBed.inject(LocationStrategy)).toBeInstanceOf(
+      HashLocationStrategy,
+    );
+  });
+
+  it('scrolls to top on navigation with withInMemoryScrolling()', async () => {
+    const { fixture, router } = await setup(
+      [
+        { path: 'home', component: HomePage },
+        { path: 'users/:id', component: UserPage },
+      ],
+      [withInMemoryScrolling({ scrollPositionRestoration: 'top' })],
+    );
+
+    const scroller = TestBed.inject(ViewportScroller);
+    const scrollSpy = vi
+      .spyOn(scroller, 'scrollToPosition')
+      .mockImplementation(() => undefined);
+
+    try {
+      expect(await router.navigateByUrl('/home')).toBe(true);
+      await fixture.whenStable();
+      await vi.waitFor(() => {
+        expect(scrollSpy).toHaveBeenCalledWith([0, 0]);
+      });
+    } finally {
+      scrollSpy.mockRestore();
+    }
+  });
+
+  it('registers blocking initial navigation with withEnabledBlockingInitialNavigation()', () => {
+    const feature = withEnabledBlockingInitialNavigation();
+    expect(feature.ɵkind).toBe(10);
+    expect(feature.ɵproviders.length).toBe(3);
+  });
+
+  it('submits FormAction forms and emits onSuccess', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+
+    try {
+      TestBed.configureTestingModule({
+        providers: [
+          provideFileRouter(
+            withDisabledInitialNavigation(),
+            withExtraRoutes([{ path: 'contact', component: FormPage }]),
+          ),
+        ],
+      });
+      const fixture = TestBed.createComponent(AppShell);
+      const router = TestBed.inject(Router);
+      await fixture.whenStable();
+
+      expect(await router.navigateByUrl('/contact')).toBe(true);
+      await fixture.whenStable();
+
+      const form = fixture.nativeElement.querySelector(
+        '#contact-form',
+      ) as HTMLFormElement;
+      form.dispatchEvent(
+        new Event('submit', { bubbles: true, cancelable: true }),
+      );
+
+      const formCmp = fixture.debugElement.children.find(
+        (c) => c.componentInstance instanceof FormPage,
+      )?.componentInstance as FormPage;
+
+      await vi.waitFor(() => {
+        expect(formCmp.success).toEqual({ ok: true });
+      });
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });

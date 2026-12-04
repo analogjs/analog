@@ -37,10 +37,37 @@ export {
 } from './analog/json-ld';
 export { ROUTE_META_TAGS_KEY, type MetaTag } from './analog/meta-tags';
 export type { PageServerLoad } from '../../src/lib/route-types';
+export { requestContextInterceptor } from '../../src/lib/request-context';
+export {
+  issuesToFieldErrors,
+  issuesToFormErrors,
+  issuePathToFieldName,
+  type ValidationFieldErrors,
+} from '../../src/lib/validation-errors';
 export {
   injectServerFn,
   injectServerFnMutation,
+  provideServerFnClient,
+  ServerFnClient,
 } from '../../src/lib/server-fn/inject-server-fn';
+export {
+  createServerFnRef,
+  type ServerFnRefConfig,
+} from '../../src/lib/server-fn/server-fn-ref';
+export {
+  SERVER_FN_DISPATCHER,
+  type ServerFnDispatcher,
+} from '../../src/lib/server-fn/dispatcher';
+export type {
+  ServerFn,
+  ServerFnConfig,
+  ServerFnContext,
+  ServerFnDef,
+  ServerFnHandler,
+  ServerFnMethod,
+  ServerFnResult,
+  StandardSchemaV1,
+} from '../../src/lib/server-fn/types';
 export type {
   DefaultRouteMeta,
   LoadResult,
