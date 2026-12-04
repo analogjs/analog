@@ -37,6 +37,10 @@ export default defineConfig({
           import.meta.dirname,
           'content/src/index.ts',
         ),
+        'analogjs-router-content-signals': resolve(
+          import.meta.dirname,
+          'content/signals/src/index.ts',
+        ),
         'analogjs-router-i18n': resolve(
           import.meta.dirname,
           'i18n/src/index.ts',
@@ -56,6 +60,10 @@ export default defineConfig({
         'analogjs-router-server-actions': resolve(
           import.meta.dirname,
           'server/actions/src/index.ts',
+        ),
+        'analogjs-router-signals': resolve(
+          import.meta.dirname,
+          'signals/src/index.ts',
         ),
         'analogjs-router-tokens': resolve(
           import.meta.dirname,

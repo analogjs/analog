@@ -134,6 +134,7 @@ const packageConfigs: Record<string, PackageValidationConfig> = {
     packageJsonPath: 'packages/router/dist/package.json',
     requiredPaths: [
       'packages/router/dist/fesm2022/analogjs-router.mjs',
+      'packages/router/dist/fesm2022/analogjs-router-signals.mjs',
       'packages/router/dist/migrations/migration.json',
       'packages/router/dist/migrations/remove-request-context-interceptor/remove-request-context-interceptor.js',
     ],

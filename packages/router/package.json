@@ -16,6 +16,11 @@
       "import": "./dist/fesm2022/analogjs-router-content.mjs",
       "default": "./dist/fesm2022/analogjs-router-content.mjs"
     },
+    "./content/signals": {
+      "types": "./dist/types/content/signals/src/index.d.ts",
+      "import": "./dist/fesm2022/analogjs-router-content-signals.mjs",
+      "default": "./dist/fesm2022/analogjs-router-content-signals.mjs"
+    },
     "./i18n": {
       "types": "./dist/types/i18n/src/index.d.ts",
       "import": "./dist/fesm2022/analogjs-router-i18n.mjs",
@@ -40,6 +45,11 @@
       "types": "./dist/types/server/actions/src/index.d.ts",
       "import": "./dist/fesm2022/analogjs-router-server-actions.mjs",
       "default": "./dist/fesm2022/analogjs-router-server-actions.mjs"
+    },
+    "./signals": {
+      "types": "./dist/types/signals/src/index.d.ts",
+      "import": "./dist/fesm2022/analogjs-router-signals.mjs",
+      "default": "./dist/fesm2022/analogjs-router-signals.mjs"
     },
     "./tokens": {
       "types": "./dist/types/tokens/src/index.d.ts",
