@@ -30,4 +30,20 @@ describe('rolldown utils', () => {
     expect(isRolldown()).toBe(false);
     expect(getJsTransformConfigKey()).toBe('esbuild');
   });
+
+  it('prefers plugin context meta when running under Vite 8 with a Vite 7 static import', () => {
+    mockRolldownVersion = undefined;
+    const vite8Meta = { viteVersion: '8.4.1', rolldownVersion: '1.3.4' };
+
+    expect(isRolldown(vite8Meta)).toBe(true);
+    expect(getJsTransformConfigKey(vite8Meta)).toBe('oxc');
+  });
+
+  it('prefers plugin context meta when running under Vite 7 with a Vite 8 static import', () => {
+    mockRolldownVersion = '1.3.4';
+    const vite7Meta = { viteVersion: '7.3.6' };
+
+    expect(isRolldown(vite7Meta)).toBe(false);
+    expect(getJsTransformConfigKey(vite7Meta)).toBe('esbuild');
+  });
 });

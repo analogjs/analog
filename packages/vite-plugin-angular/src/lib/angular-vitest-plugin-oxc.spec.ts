@@ -157,6 +157,32 @@ describe('OXC conditional paths', () => {
 
       expect(result).toHaveProperty('esbuild', { target: 'es2020' });
     });
+
+    it('uses oxc config when plugin context meta reports rolldownVersion despite Vite 7 static import', () => {
+      mockRolldownVersion = undefined;
+      const plugin = angularVitestEsbuildPlugin();
+      const result = (plugin.config as any).call(
+        { meta: { viteVersion: '8.4.1', rolldownVersion: '1.3.4' } },
+        {},
+      );
+
+      expect(result).toHaveProperty('oxc', false);
+      expect(result).not.toHaveProperty('esbuild');
+    });
+
+    it('skips downleveling when transform context meta reports rolldownVersion despite Vite 7 static import', async () => {
+      mockRolldownVersion = undefined;
+      const plugin = angularVitestPlugin();
+      const handler = (plugin.transform as any).handler ?? plugin.transform;
+      const result = await handler.call(
+        { meta: { viteVersion: '8.4.1', rolldownVersion: '1.3.4' } },
+        'async function foo() {}',
+        '/node_modules/@angular/core/fesm2022/core.mjs',
+      );
+
+      expect(result).toBeUndefined();
+      expect(mockTransformWithEsbuild).not.toHaveBeenCalled();
+    });
   });
 
   describe('angularVitestSourcemapPlugin transform', () => {
