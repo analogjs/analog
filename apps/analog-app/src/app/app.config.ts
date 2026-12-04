@@ -14,6 +14,7 @@ import {
   withJsonLd,
   withMetaTags,
   withNavigationErrorHandler,
+  withRequestContext,
   withTitleStrategy,
 } from '@analogjs/router/signals';
 import { withContentRoutes } from '@analogjs/router/content/signals';
@@ -25,6 +26,7 @@ const fallbackRoutes = [
 export const appConfig: ApplicationConfig = {
   providers: [
     provideFileRouter(
+      withRequestContext(),
       withTitleStrategy(),
       withMetaTags(),
       withJsonLd(),
