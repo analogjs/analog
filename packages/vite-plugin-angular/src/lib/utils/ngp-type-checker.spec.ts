@@ -312,6 +312,121 @@ it('checks a file joined after a disk change behind that change, still batched',
   await checker.close();
 });
 
+it('fails only the batched file whose update fails', async () => {
+  const firstCheck = Promise.withResolvers<void>();
+  const firstCheckStarted = Promise.withResolvers<void>();
+  const checker = new NgpTypeChecker(tsconfig, () => ({
+    async updateDocument(path) {
+      if (path === dependency) throw new Error('update failed');
+    },
+    closeDocument: vi.fn(),
+    async getDiagnostics(paths) {
+      if (paths.includes(host)) {
+        firstCheckStarted.resolve();
+        await firstCheck.promise;
+      }
+      return new Map();
+    },
+    close: vi.fn(),
+  }));
+
+  const hostErrors = checker.checkFile(host, 'host source');
+  await firstCheckStarted.promise;
+  const componentErrors = checker.checkFile(component, 'component source');
+  const dependencyErrors = checker.checkFile(dependency, 'dependency source');
+  firstCheck.resolve();
+
+  await expect(hostErrors).resolves.toEqual([]);
+  await expect(componentErrors).resolves.toEqual([]);
+  await expect(dependencyErrors).rejects.toThrow('update failed');
+  await checker.close();
+});
+
+it('does not retry a failed batch with text a disk change superseded', async () => {
+  const firstCheck = Promise.withResolvers<void>();
+  const firstCheckStarted = Promise.withResolvers<void>();
+  const events: string[] = [];
+  const checker = new NgpTypeChecker(tsconfig, () => ({
+    async updateDocument(path, content) {
+      events.push(`update ${path} ${content}`);
+      if (path === dependency) throw new Error('update failed');
+    },
+    closeDocument: vi.fn(),
+    notifyFileChanged(path, event) {
+      events.push(`${event} ${path}`);
+    },
+    async getDiagnostics(paths) {
+      if (paths.includes(host)) {
+        firstCheckStarted.resolve();
+        await firstCheck.promise;
+      }
+      return new Map();
+    },
+    close: vi.fn(),
+  }));
+
+  const hostErrors = checker.checkFile(host, 'host source');
+  await firstCheckStarted.promise;
+  const componentErrors = checker.checkFile(component, 'old source');
+  const dependencyErrors = checker.checkFile(dependency, 'dependency source');
+  const fileChange = checker.notifyFileChanged(component, 'delete');
+  firstCheck.resolve();
+
+  await expect(hostErrors).resolves.toEqual([]);
+  await expect(componentErrors).rejects.toThrow('update failed');
+  await expect(dependencyErrors).rejects.toThrow('update failed');
+  await fileChange;
+  const deleted = events.indexOf(`delete ${component}`);
+  expect(deleted).toBeGreaterThan(-1);
+  expect(events.slice(deleted)).not.toContain(`update ${component} old source`);
+  await checker.close();
+});
+
+it('checks each call for a waiting file against the text it submitted', async () => {
+  const firstCheck = Promise.withResolvers<void>();
+  const firstCheckStarted = Promise.withResolvers<void>();
+  const text = new Map<string, string>();
+  const checked: string[] = [];
+  const checker = new NgpTypeChecker(tsconfig, () => ({
+    async updateDocument(path, content) {
+      text.set(path, content);
+    },
+    closeDocument: vi.fn(),
+    async getDiagnostics(paths) {
+      checked.push(...paths.map((path) => text.get(path) ?? ''));
+      if (paths.includes(host)) {
+        firstCheckStarted.resolve();
+        await firstCheck.promise;
+      }
+      return new Map(
+        paths
+          .filter((path) => text.get(path) === 'invalid source')
+          .map((path) => [
+            path,
+            [{ line: 0, character: 0, code: 2322, message: 'Invalid' }],
+          ]),
+      );
+    },
+    close: vi.fn(),
+  }));
+
+  const hostErrors = checker.checkFile(host, 'host source');
+  await firstCheckStarted.promise;
+  const validErrors = checker.checkFile(component, 'valid source');
+  const sameErrors = checker.checkFile(component, 'valid source');
+  const invalidErrors = checker.checkFile(component, 'invalid source');
+  firstCheck.resolve();
+
+  await expect(hostErrors).resolves.toEqual([]);
+  await expect(validErrors).resolves.toEqual([]);
+  await expect(sameErrors).resolves.toEqual([]);
+  await expect(invalidErrors).resolves.toEqual([
+    `${component}:1:1 - error TS2322: Invalid`,
+  ]);
+  expect(checked).toEqual(['host source', 'valid source', 'invalid source']);
+  await checker.close();
+});
+
 it('closes a changed overlay even without a disk notification hook', async () => {
   const closeDocument = vi.fn();
   const checker = new NgpTypeChecker(tsconfig, () => ({

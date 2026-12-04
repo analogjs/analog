@@ -723,6 +723,8 @@ export class NgpTypeChecker {
   private pending: Promise<unknown> = Promise.resolve();
   private closing?: Promise<void>;
   private readonly queued = new Map<string, QueuedFile>();
+  /** The text last submitted for each path by `checkFile`, until a disk change. */
+  private readonly latest = new Map<string, QueuedFile>();
   /** The watch-mode batch that has not started yet, which a checked file joins. */
   private nextBatch?: {
     entries: Map<string, QueuedFile>;
@@ -772,6 +774,7 @@ export class NgpTypeChecker {
     const path = resolve(filePath);
     // A file checked after this change must not join a check queued before it.
     this.nextBatch = undefined;
+    this.latest.delete(path);
     return this.serialize(async () => {
       // Flushes report startup failures. Disk changes need a working backend.
       const backend = await this.backend.catch(() => undefined);
@@ -812,6 +815,19 @@ export class NgpTypeChecker {
     tcbCode?: string | null,
   ): Promise<string[]> {
     if (this.closing) return Promise.resolve([]);
+    const path = resolve(filePath);
+    const previous = this.latest.get(path);
+    const entry: QueuedFile =
+      previous?.sourceCode === sourceCode &&
+      (previous.tcbCode ?? null) === (tcbCode ?? null)
+        ? previous
+        : { filePath, sourceCode, tcbCode };
+    this.latest.set(path, entry);
+    const waiting = this.nextBatch?.entries.get(path);
+    if (waiting && waiting !== entry) {
+      // Each call is checked against the text it submitted, so different text waits its turn.
+      this.nextBatch = undefined;
+    }
     if (!this.nextBatch) {
       const entries = new Map<string, QueuedFile>();
       const batch = {
@@ -827,9 +843,29 @@ export class NgpTypeChecker {
       };
       this.nextBatch = batch;
     }
-    const path = resolve(filePath);
-    this.nextBatch.entries.set(path, { filePath, sourceCode, tcbCode });
-    return this.nextBatch.errors.then((errors) => errors.get(path) ?? []);
+    const batch = this.nextBatch;
+    batch.entries.set(path, entry);
+    return batch.errors.then(
+      (errors) => errors.get(path) ?? [],
+      (error: unknown) => {
+        // A batch fails as a whole; check this file alone so it reports only its own failure,
+        // unless a disk change or a later check has superseded this text.
+        if (
+          batch.entries.size === 1 ||
+          this.closing ||
+          this.latest.get(path) !== entry
+        ) {
+          throw error;
+        }
+        return this.check(
+          () => ({
+            entries: [[path, entry]],
+            inMemoryFiles: this.readInMemoryFiles(),
+          }),
+          true,
+        ).then((errors) => errors.get(path) ?? []);
+      },
+    );
   }
 
   private readInMemoryFiles(): Map<string, string> {
