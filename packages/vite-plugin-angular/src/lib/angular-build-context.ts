@@ -200,7 +200,7 @@ export interface AngularHmrStore {
   addClassName(fileId: string, className: string): void;
   toComponentUpdateId(fileId: string, className?: string): string;
   toComponentUpdateIds(fileId: string): string[];
-  resolveComponentFileId(fileId: string): string;
+  resolveComponentFileId(fileId: string, className?: string): string;
   sendComponentUpdate(server: ViteDevServer, id: string): void;
   addIgnoreFilter(predicate: HmrIgnorePredicate): void;
   isIgnoredFile(file: string): boolean;
@@ -417,6 +417,34 @@ function getHmrRelativePath(
   );
 }
 
+export function resolveComponentFileCandidate(
+  fileId: string,
+  rootDirs: readonly string[],
+  classNames: ReadonlyMap<string, ReadonlySet<string>>,
+  className?: string,
+  isKnownCandidate?: (candidate: string) => boolean,
+): string {
+  const candidates = rootDirs.map((dir) => normalizePath(resolve(dir, fileId)));
+  if (candidates.length > 1) {
+    if (className) {
+      const classMatch = candidates.find((candidate) =>
+        classNames.get(candidate)?.has(className),
+      );
+      if (classMatch) {
+        return classMatch;
+      }
+    }
+    const knownMatch = candidates.find(
+      (candidate) =>
+        classNames.has(candidate) || isKnownCandidate?.(candidate) === true,
+    );
+    if (knownMatch) {
+      return knownMatch;
+    }
+  }
+  return candidates[0] ?? normalizePath(resolve(process.cwd(), fileId));
+}
+
 export function createAngularHmrStore(
   rootDir: string = process.cwd(),
 ): AngularHmrStore {
@@ -474,14 +502,13 @@ export function createAngularHmrStore(
       const relativeFile = getHmrRelativePath(fileId, activeRootDirs);
       return [...names].map((name) => `${relativeFile}@${name}`);
     },
-    resolveComponentFileId(fileId: string): string {
-      for (const dir of activeRootDirs) {
-        const candidate = normalizePath(resolve(dir, fileId));
-        if (classNames.has(candidate)) {
-          return candidate;
-        }
-      }
-      return normalizePath(resolve(activeRootDirs[0], fileId));
+    resolveComponentFileId(fileId: string, className?: string): string {
+      return resolveComponentFileCandidate(
+        fileId,
+        activeRootDirs,
+        classNames,
+        className,
+      );
     },
     sendComponentUpdate(server: ViteDevServer, id: string): void {
       debugHmrV('ws send: angular component update', {

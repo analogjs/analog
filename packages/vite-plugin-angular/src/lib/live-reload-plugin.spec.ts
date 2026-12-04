@@ -289,6 +289,78 @@ describe('liveReloadPlugin middleware', () => {
       'export default function BtnComponent_UpdateMetadata() {}',
     );
   });
+
+  it('prefers the rootDirs candidate owning the requested class across HTTP and SSR', async () => {
+    const sharedRoot = '/workspace/libs/shared';
+    const appRoot = '/workspace/apps/my-app';
+    const sharedButton = normalizePath(resolve(sharedRoot, 'src/button.ts'));
+    const appButton = normalizePath(resolve(appRoot, 'src/button.ts'));
+
+    const hmr = createAngularHmrStore(appRoot);
+    hmr.setRootDirs([sharedRoot, appRoot]);
+    hmr.addClassName(sharedButton, 'SharedButton');
+    hmr.addClassName(appButton, 'AppButton');
+    hmr.setFileEmitter((file, className) => {
+      if (file === sharedButton && className === 'SharedButton') {
+        return {
+          hmrUpdateCode:
+            'export default function SharedButton_UpdateMetadata() {}',
+        };
+      }
+      if (file === appButton && className === 'AppButton') {
+        return {
+          hmrUpdateCode:
+            'export default function AppButton_UpdateMetadata() {}',
+        };
+      }
+      return undefined;
+    });
+
+    expect(hmr.resolveComponentFileId('src/button.ts', 'AppButton')).toBe(
+      appButton,
+    );
+
+    const plugin = liveReloadPlugin(hmr);
+    let middleware: Connect.HandleFunction | undefined;
+    (plugin.configureServer as any)({
+      config: { server: {} },
+      moduleGraph: {
+        getModuleById: (id: string) =>
+          id === sharedButton || id === appButton
+            ? { lastInvalidationTimestamp: 789 }
+            : undefined,
+      },
+      middlewares: {
+        use(fn: Connect.HandleFunction) {
+          middleware = fn;
+        },
+      },
+    });
+
+    const { res, getBody } = createMockResponse();
+    const next = vi.fn();
+    await middleware!(
+      {
+        url: `/@ng/component?c=${encodeURIComponent('src/button.ts@AppButton')}&t=1`,
+      } as Connect.IncomingMessage,
+      res as any,
+      next,
+    );
+
+    expect(next).not.toHaveBeenCalled();
+    expect(res.statusCode).toBe(200);
+    expect(getBody()).toBe(
+      'export default function AppButton_UpdateMetadata() {}',
+    );
+
+    const ssrCode = await (plugin.load as any)(
+      `\0file:///@ng/component?c=${encodeURIComponent('src/button.ts@AppButton')}&t=1`,
+      { ssr: true },
+    );
+    expect(ssrCode).toBe(
+      'export default function AppButton_UpdateMetadata() {}',
+    );
+  });
 });
 
 describe('liveReload ngtsc integration', () => {

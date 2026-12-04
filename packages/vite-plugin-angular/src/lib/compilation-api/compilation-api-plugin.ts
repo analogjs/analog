@@ -3,7 +3,7 @@ import { union } from 'es-toolkit';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, isAbsolute, join, resolve } from 'node:path';
 import {
   normalizePath,
   type Plugin,
@@ -112,6 +112,7 @@ export function compilationApiPlugin(
 
   const ts = require('typescript') as typeof import('typescript');
   const { isTest } = ctx.options;
+  const hostCurrentDirectory = process.cwd();
 
   // Persistent compilation instance — kept alive across rebuilds so Angular
   // can diff prior state and emit `templateUpdates` for HMR.
@@ -259,7 +260,7 @@ export function compilationApiPlugin(
       config,
     );
     ctx.hmr.setRootDirs(
-      resolveHmrRootDirs(cached.options, dirname(resolvedTsConfigPath)),
+      resolveHmrRootDirs(cached.options, hostCurrentDirectory),
     );
     const compilationApiTsConfigPath = resolveCompilationApiTsConfigPath(
       resolvedTsConfigPath,

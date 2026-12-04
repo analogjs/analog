@@ -175,6 +175,7 @@ export function ngtscCompilePlugin(
   }
 
   const { jit, isTest } = ctx.options;
+  const hostCurrentDirectory = process.cwd();
   let viteServer: ViteDevServer | undefined;
 
   const styleUrlsResolver = new StyleUrlsResolver();
@@ -378,7 +379,7 @@ export function ngtscCompilePlugin(
       config,
     );
     ctx.hmr.setRootDirs(
-      resolveHmrRootDirs(cached.options, dirname(resolvedTsConfigPath)),
+      resolveHmrRootDirs(cached.options, hostCurrentDirectory),
     );
 
     // Clone options before mutation (preserve cache purity)

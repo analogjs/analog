@@ -4,6 +4,7 @@ import { Connect, normalizePath, Plugin, ViteDevServer } from 'vite';
 
 import {
   isAngularBuildContext,
+  resolveComponentFileCandidate,
   type AngularBuildContext,
 } from './angular-build-context.js';
 import { HmrUpdateResult } from './models.js';
@@ -56,22 +57,23 @@ export function liveReloadPlugin(
         fileEmitter: () => undefined,
       });
 
-  const resolveFileId = (fileId: string, server?: ViteDevServer): string => {
+  const resolveFileId = (
+    fileId: string,
+    className?: string,
+    server?: ViteDevServer,
+  ): string => {
     const candidateRoots = updates.rootDirs?.length
       ? updates.rootDirs
       : [updates.rootDir ?? process.cwd()];
-    if (candidateRoots.length > 1) {
-      for (const rootDir of candidateRoots) {
-        const candidate = normalizePath(resolve(rootDir, fileId));
-        if (
-          updates.classNames.has(candidate) ||
-          !!server?.moduleGraph.getModuleById(candidate)
-        ) {
-          return candidate;
-        }
-      }
-    }
-    return normalizePath(resolve(candidateRoots[0], fileId));
+    return resolveComponentFileCandidate(
+      fileId,
+      candidateRoots,
+      updates.classNames,
+      className,
+      server
+        ? (candidate) => !!server.moduleGraph.getModuleById(candidate)
+        : undefined,
+    );
   };
 
   return {
@@ -114,7 +116,7 @@ export function liveReloadPlugin(
         }
 
         const [fileId, className] = decodeURIComponent(componentId).split('@');
-        const resolvedId = resolveFileId(fileId, server);
+        const resolvedId = resolveFileId(fileId, className, server);
         const moduleNode = server.moduleGraph.getModuleById(resolvedId);
         const knownClasses = updates.classNames.get(resolvedId);
 
@@ -179,7 +181,10 @@ export function liveReloadPlugin(
         }
 
         const [fileId, className] = decodeURIComponent(componentId).split('@');
-        const result = updates.fileEmitter(resolveFileId(fileId), className);
+        const result = updates.fileEmitter(
+          resolveFileId(fileId, className),
+          className,
+        );
 
         return result?.hmrUpdateCode || '';
       }
