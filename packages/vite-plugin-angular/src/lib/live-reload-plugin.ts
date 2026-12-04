@@ -16,6 +16,7 @@ export interface ComponentUpdates {
   classNames: Map<string, Set<string>>;
   fileEmitter: (file: string, className: string) => HmrUpdateResult | undefined;
   rootDir?: string;
+  rootDirs?: readonly string[];
 }
 
 function createProxyMatchers(
@@ -55,8 +56,23 @@ export function liveReloadPlugin(
         fileEmitter: () => undefined,
       });
 
-  const resolveFileId = (fileId: string): string =>
-    normalizePath(resolve(updates.rootDir ?? process.cwd(), fileId));
+  const resolveFileId = (fileId: string, server?: ViteDevServer): string => {
+    const candidateRoots = updates.rootDirs?.length
+      ? updates.rootDirs
+      : [updates.rootDir ?? process.cwd()];
+    if (candidateRoots.length > 1) {
+      for (const rootDir of candidateRoots) {
+        const candidate = normalizePath(resolve(rootDir, fileId));
+        if (
+          updates.classNames.has(candidate) ||
+          !!server?.moduleGraph.getModuleById(candidate)
+        ) {
+          return candidate;
+        }
+      }
+    }
+    return normalizePath(resolve(candidateRoots[0], fileId));
+  };
 
   return {
     name: 'analogjs-live-reload-plugin',
@@ -98,7 +114,7 @@ export function liveReloadPlugin(
         }
 
         const [fileId, className] = decodeURIComponent(componentId).split('@');
-        const resolvedId = resolveFileId(fileId);
+        const resolvedId = resolveFileId(fileId, server);
         const moduleNode = server.moduleGraph.getModuleById(resolvedId);
         const knownClasses = updates.classNames.get(resolvedId);
 

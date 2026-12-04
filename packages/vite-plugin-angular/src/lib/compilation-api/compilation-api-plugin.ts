@@ -3,7 +3,7 @@ import { union } from 'es-toolkit';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { basename, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import {
   normalizePath,
   type Plugin,
@@ -14,6 +14,7 @@ import {
 import {
   createAngularBuildContext,
   isAngularBuildContext,
+  resolveHmrRootDirs,
   type AngularBuildContext,
   type AngularBuildContextOptions,
 } from '../angular-build-context.js';
@@ -253,6 +254,13 @@ export function compilationApiPlugin(
     }
 
     const resolvedTsConfigPath = ctx.resolveTsConfigPath();
+    const cached = ctx.tsconfigResolver.getCachedTsconfigOptions(
+      resolvedTsConfigPath,
+      config,
+    );
+    ctx.hmr.setRootDirs(
+      resolveHmrRootDirs(cached.options, dirname(resolvedTsConfigPath)),
+    );
     const compilationApiTsConfigPath = resolveCompilationApiTsConfigPath(
       resolvedTsConfigPath,
       config,

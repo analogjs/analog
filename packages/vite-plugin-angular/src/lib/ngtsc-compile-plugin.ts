@@ -25,6 +25,7 @@ import {
 import {
   createAngularBuildContext,
   isAngularBuildContext,
+  resolveHmrRootDirs,
   type AngularBuildContext,
   type AngularBuildContextOptions,
 } from './angular-build-context.js';
@@ -375,6 +376,9 @@ export function ngtscCompilePlugin(
     const cached = ctx.tsconfigResolver.getCachedTsconfigOptions(
       resolvedTsConfigPath,
       config,
+    );
+    ctx.hmr.setRootDirs(
+      resolveHmrRootDirs(cached.options, dirname(resolvedTsConfigPath)),
     );
 
     // Clone options before mutation (preserve cache purity)
