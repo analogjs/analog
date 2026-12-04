@@ -1,5 +1,6 @@
 /// <reference types="vitest" />
 
+import { resolve } from 'node:path';
 import { viteStaticCopy } from 'vite-plugin-static-copy';
 import { defineConfig } from 'vite';
 import angular from '@analogjs/vite-plugin-angular';
@@ -23,6 +24,16 @@ export default defineConfig(({ command, mode }) => {
     ],
     resolve: {
       mainFields: ['module'],
+      ...(command === 'build'
+        ? {}
+        : {
+            alias: {
+              '@analogjs/router/signals': resolve(
+                __dirname,
+                '../../packages/router/dist/fesm2022/analogjs-router-signals.mjs',
+              ),
+            },
+          }),
     },
     build: {
       target: ['esnext'],

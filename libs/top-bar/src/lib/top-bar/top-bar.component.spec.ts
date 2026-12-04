@@ -1,5 +1,8 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { RouterTestingModule } from '@angular/router/testing';
+import {
+  provideRouter,
+  withDisabledInitialNavigation,
+} from '@analogjs/router/signals';
 
 import { TopBarComponent } from './top-bar.component';
 
@@ -9,12 +12,13 @@ describe('TopBarComponent', () => {
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
-      imports: [TopBarComponent, RouterTestingModule.withRoutes([])],
+      imports: [TopBarComponent],
+      providers: [provideRouter([], withDisabledInitialNavigation())],
     }).compileComponents();
 
     fixture = TestBed.createComponent(TopBarComponent);
     component = fixture.componentInstance;
-    fixture.detectChanges();
+    await fixture.whenStable();
   });
 
   it('should create', () => {
