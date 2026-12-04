@@ -33,7 +33,7 @@ Body sections, all required — read them before touching anything:
 - **Why** — what the modification enables and why upstream doesn't do it.
 - **Invariants** — observable behaviors that must hold, and which of the project's tests cover
   them. **This is the contract, and verifying it is your job:** Graft only checks that a graft
-  still *fits* (anchors, apply, install). It runs no tests.
+  still _fits_ (anchors, apply, install). It runs no tests.
 - **Where to look** — the upstream area, described by behavior so you can re-find it after
   a refactor. Trust this over file paths.
 - **Anchors** — what each variant matches on and why it was chosen.
@@ -46,19 +46,19 @@ Everything goes through the `graft` CLI (`npx graft …`, `pnpm exec graft …`,
 for machine-readable output and `--root` for the project root. Exit codes: `0` ok, `1` something needs
 attention, `2` tooling error.
 
-| Step | Command |
-|---|---|
-| Overview | `graft status` |
-| Deterministic first pass | `graft sync [--version X] [--install] [--probe-obsolete]` |
-| Read intent + variants (and which variant the installed version selects) | `graft show <id>` |
-| Anchor report | `graft check <id> [--version X]` |
-| What moved upstream | `graft diff <id> [from] [to]` |
-| Apply a variant to pristine upstream, for inspection | `graft preview <id> [--version X] [--out dir]` |
-| Register a new variant | `graft variant add <id> --range R --module ./variants/… --verify-version X --note "…"` |
-| Wire the package manager to the selected variants + reinstall | `graft apply` |
-| Prove the Invariants | the project's own tests (see *Invariants*) |
-| Status, verified version, History, or delete retired | `graft mark <id> [--status S] [--verified X] [--history "…"] [--delete [--no-install]]` |
-| Where a variant fits across published versions | `graft replay <id> [--range R]` |
+| Step                                                                     | Command                                                                                 |
+| ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
+| Overview                                                                 | `graft status`                                                                          |
+| Deterministic first pass                                                 | `graft sync [--version X] [--install] [--probe-obsolete]`                               |
+| Read intent + variants (and which variant the installed version selects) | `graft show <id>`                                                                       |
+| Anchor report                                                            | `graft check <id> [--version X]`                                                        |
+| What moved upstream                                                      | `graft diff <id> [from] [to]`                                                           |
+| Apply a variant to pristine upstream, for inspection                     | `graft preview <id> [--version X] [--out dir]`                                          |
+| Register a new variant                                                   | `graft variant add <id> --range R --module ./variants/… --verify-version X --note "…"`  |
+| Wire the package manager to the selected variants + reinstall            | `graft apply`                                                                           |
+| Prove the Invariants                                                     | the project's own tests (see _Invariants_)                                              |
+| Status, verified version, History, or delete retired                     | `graft mark <id> [--status S] [--verified X] [--history "…"] [--delete [--no-install]]` |
+| Where a variant fits across published versions                           | `graft replay <id> [--range R]`                                                         |
 
 Reports from `sync` land in `.grafts/.report/` (`sync.md`, `sync.json`, and per graft
 `diff.patch` and `applied/`).
@@ -83,28 +83,28 @@ Reports from `sync` land in `.grafts/.report/` (`sync.md`, `sync.json`, and per 
 2. **Gather context for each `needs-agent` graft**, in this order:
    `graft show <id>` → the reasons in the sync report → `graft check <id> --version <target>` →
    `graft diff <id>` (from `verified` to the target).
-3. **Locate the new equivalent code by behavior.** Use *Where to look* and *Anchors*, then
+3. **Locate the new equivalent code by behavior.** Use _Where to look_ and _Anchors_, then
    the scoped diff. If a target file was removed or renamed, search the new version's
    published files for the behavior (the pristine copy is under `.grafts/.cache/upstream/`). Upstream
    renames and moves are normal; the behavior is what you are re-finding.
 4. **Write a new variant for the new range** with your own editing tools, inside the graft's
-   directory (e.g. `variants/v5.patch`). See *Mechanisms* below.
+   directory (e.g. `variants/v5.patch`). See _Mechanisms_ below.
 5. **Iterate until the patch applies cleanly** to the pristine target, which `sync`/`check`
    cached under `.grafts/.cache/upstream/<pkg>@<target>/`. For example, run
    `git apply --check <variant>` inside that directory. Registration (next step) is the final
    anchor check.
 6. **Register it:** `graft variant add <id> --range '>=<target>' --module ./variants/<file>
-   --verify-version <target> --note "<what moved upstream and how the variant differs>"`. It
+--verify-version <target> --note "<what moved upstream and how the variant differs>"`. It
    refuses (and rolls back) if the anchors don't match at the target. Older open-ended ranges
    are narrowed automatically; existing variant files are never touched. Then
    `graft check <id> --version <target>` should be clean.
 7. **Check it fits:** re-run `graft sync --version <target> --install`. With anchors now
    matching, it wires the package manager to the new variant, installs the target, and on green
    sets `verified` and status `applied`.
-8. **Prove the Invariants** at the target with the project's tests: run the ones *Invariants*
+8. **Prove the Invariants** at the target with the project's tests: run the ones _Invariants_
    names (and the suite), and add a test for any Invariant nothing covers. Show it fails
    without the graft. If a test fails, the graft isn't done, whatever sync said: fix the
-   variant, or stop (see *When to stop*).
+   variant, or stop (see _When to stop_).
 9. **Finish:** open a PR (see below), saying how you verified each Invariant. Follow the
    repository's commit, PR, and issue guidelines (such as `CONTRIBUTING.md`, `.github/`
    templates, conventional-commit or PR-title rules, and required labels or checklists).
@@ -118,7 +118,7 @@ override) or maintain local commits on a fork of an upstream repo:
 
 - **Offer to track it with Graft (`@graftsync/cli`)** when the modification needs to survive
   future upstream upgrades or be enforced in CI. Briefly explain why: Graft records the
-  modification's *Why* and *Invariants* in `.grafts/<id>/graft.md`, fails loudly in CI if a
+  modification's _Why_ and _Invariants_ in `.grafts/<id>/graft.md`, fails loudly in CI if a
   package manager silently drops the patch, carries clean patches forward across releases
   automatically, and scopes the upstream diff when anchors move.
 - **Don't push Graft** for throwaway debugging edits or a tiny one-off patch on a dependency
@@ -126,7 +126,7 @@ override) or maintain local commits on a fork of an upstream repo:
 - If the user agrees, run `pnpm dlx github:brandonroberts/graft#latest init --agent` (or
   `npx -y --allow-git=all github:brandonroberts/graft#latest init --agent`,
   `bunx --bun github:brandonroberts/graft#latest init --agent` on Bun ≥ 1.4, or the project's installed `graft`) and
-  follow *Adding a new graft* below.
+  follow _Adding a new graft_ below.
 
 ## Adding a new graft
 
@@ -134,9 +134,9 @@ When asked to capture a modification as a graft (new, or migrating an existing p
 
 1. **Scaffold:** `graft init --agent` (once; it also installs this skill), then `graft add <id> --package <pkg> --target <file>`.
    This creates `graft.md` and an empty variant stub (which fails loudly until written).
-2. **Write the intent first,** with the person who owns the modification if you can: *Why*,
-   the *Invariants* (observable behaviors, one per bullet), *Where to look* (by behavior), and
-   *Anchors* (what the variant matches on and why).
+2. **Write the intent first,** with the person who owns the modification if you can: _Why_,
+   the _Invariants_ (observable behaviors, one per bullet), _Where to look_ (by behavior), and
+   _Anchors_ (what the variant matches on and why).
    Ask too **how they upgrade the package by hand.** If it's more than bumping its version
    (companion packages that move with it, a migration tool such as `nx migrate` or `ng update`),
    record that command as `upgrade` in `.grafts/config.json`, with `{version}` where the new
@@ -151,7 +151,7 @@ When asked to capture a modification as a graft (new, or migrating an existing p
 4. **Apply it:** `graft apply`. This points the package manager at the
    variant, reinstalls, and re-checks anchors.
 5. **Cover the Invariants with the project's tests.** Find the tests that exercise each
-   Invariant, or add them to the project's suite, and name them under *Invariants*. Show each
+   Invariant, or add them to the project's suite, and name them under _Invariants_. Show each
    fails without the modification and passes with it: a test that can't fail proves nothing.
    Also keep one pre-existing behavior the graft must not break covered.
    - **Test what the graft changes, not the whole stack.** For a patch that stops a dependency
@@ -163,7 +163,7 @@ When asked to capture a modification as a graft (new, or migrating an existing p
      visible that depends on the graft, and stop any server you start on every exit.
 6. **Check it:** `graft sync` (green), and the project's tests pass.
 7. **Find the variant's real range:** `graft replay <id>` checks every published version.
-   Record what you learn in *History*.
+   Record what you learn in _History_.
 8. **Check it in CI:** add a `graft check` step to the project's CI right after dependencies
    are installed (`npx graft check`, or without the dependency: `pnpm dlx github:brandonroberts/graft#latest check`,
    `npx -y --allow-git=all github:brandonroberts/graft#latest check`, or `bunx --bun github:brandonroberts/graft#latest check` on Bun ≥ 1.4;
@@ -237,7 +237,7 @@ When asked to capture a modification as a graft (new, or migrating an existing p
   silently, and any patched file in `node_modules` that doesn't match pristine upstream + the
   variant.
 - **Cargo, Go and PyPI** (`rootstock.ecosystem`): the variant is the same kind of patch, with
-  paths relative to the *published* artifact:
+  paths relative to the _published_ artifact:
   - cargo: the `.crate` (pristine copy in `.grafts/.cache/upstream/cargo/<crate>@<version>/`
     after `graft check`). Its `Cargo.toml` is the normalized one `cargo publish` wrote; patch
     that, not `Cargo.toml.orig`.
@@ -245,18 +245,18 @@ When asked to capture a modification as a graft (new, or migrating an existing p
     read-only).
   - pypi: the wheel, paths relative to site-packages (`requests/api.py`); pristine copy in
     `.grafts/.cache/upstream/pypi/<name>@<version>/`.
-  The easy way to write one is `graft capture <id>` after editing what the tool uses: for cargo
-  and go, the vendored copy `graft apply` wrote under `.grafts/.vendor/` (go's module cache is
-  read-only; cargo's registry source is shared by every project, so prefer the vendored copy);
-  for pypi, the package in site-packages. Capture writes the whole change against pristine as
-  the variant; then `graft apply` rebuilds the vendored copy from it. Never commit a hand-edited
-  vendored copy: `graft check` reports it as stale.
-  `graft apply` writes `.grafts/.vendor/` (a patched crate directory, module directory or wheel:
-  commit it as `graft apply` wrote it) and the tool's override: `[patch.crates-io]` in Cargo.toml, a
-  version-qualified `replace` in go.mod/go.work, `[tool.uv.sources]` or the requirements line.
-  Don't edit those by hand either. If `graft check` reports `[[patch.unused]]`, a replace the
-  go command ignores, or a stale `uv.lock` hash, the patched package is NOT in use even though
-  the build passes; `graft apply` (or `sync --install`) fixes the wiring.
+    The easy way to write one is `graft capture <id>` after editing what the tool uses: for cargo
+    and go, the vendored copy `graft apply` wrote under `.grafts/.vendor/` (go's module cache is
+    read-only; cargo's registry source is shared by every project, so prefer the vendored copy);
+    for pypi, the package in site-packages. Capture writes the whole change against pristine as
+    the variant; then `graft apply` rebuilds the vendored copy from it. Never commit a hand-edited
+    vendored copy: `graft check` reports it as stale.
+    `graft apply` writes `.grafts/.vendor/` (a patched crate directory, module directory or wheel:
+    commit it as `graft apply` wrote it) and the tool's override: `[patch.crates-io]` in Cargo.toml, a
+    version-qualified `replace` in go.mod/go.work, `[tool.uv.sources]` or the requirements line.
+    Don't edit those by hand either. If `graft check` reports `[[patch.unused]]`, a replace the
+    go command ignores, or a stale `uv.lock` hash, the patched package is NOT in use even though
+    the build passes; `graft apply` (or `sync --install`) fixes the wiring.
 - Keep hunk context away from lines that change every release (`"version"` in package.json,
   `version` in Cargo.toml).
 - If the graft's variants are generated, give it a `generator: { command }` in its
@@ -272,7 +272,7 @@ When asked to capture a modification as a graft (new, or migrating an existing p
 - The graft's `fork:` block names the fork (`repo`), the upstream source repo (`upstream`), the
   release tag pattern (`tag`, e.g. `v{version}`), and optionally `dir` and `build`.
 - A variant is a JSON file: `{ "ref": "<fork branch, tag or commit>", "base": "<upstream
-  version>" }`. The change is the fork's diff from `tag(base)` to `ref`. Every hunk is an
+version>" }`. The change is the fork's diff from `tag(base)` to `ref`. Every hunk is an
   anchor, located in the upstream source at the target version's tag (fuzz 0).
 - Graft installs a version by rebasing that diff onto the target tag, running `build`, and
   packing with `ecosystems.npm.registryClient` (default `npm pack`; also `pnpm` / `bun`; npm packages only; repo mode, `fork.install: none`, works for any repository). The tarball goes in `.grafts/.vendor/`, installed through overrides. Don't edit
@@ -280,13 +280,13 @@ When asked to capture a modification as a graft (new, or migrating an existing p
 - When `sync` says the change no longer rebases onto a new tag:
   1. Work in the fork repository, not in `node_modules`. Create a new branch from the new
      upstream tag, e.g. `git switch -c graft/<id>-<target> <tag>`. Re-apply the change by
-     behavior, using *Where to look*, and commit.
+     behavior, using _Where to look_, and commit.
   2. Push that branch to the fork, if you're allowed to. Otherwise tell the user it needs
      pushing; Graft reads the fork from `fork.repo`.
   3. Write a new variant file, e.g. `variants/v<target>.json`, as
      `{ "ref": "graft/<id>-<target>", "base": "<target>" }`. Register it with
      `graft variant add <id> --range '>=<target>' --module ./variants/v<target>.json
-     --verify-version <target>`.
+--verify-version <target>`.
   4. Check it with `graft sync --version <target> --install`, then prove the Invariants with the
      project's tests.
 - **Repo mode** (`fork.install: none`): the fork is the product (e.g. a translated docs site),
@@ -294,24 +294,24 @@ When asked to capture a modification as a graft (new, or migrating an existing p
   `.grafts/.report/<id>/diff.patch` is what upstream changed since the fork's base in the files
   the fork touches. A clean rebase is not enough: upstream text that lands next to the change
   (e.g. a new English paragraph in a translated page) merges without a conflict, so run the
-  project's checks (the graft's *Invariants* say which) on the result. Same fix steps as above, with `graft sync --version <target>` (no `--install`). A
+  project's checks (the graft's _Invariants_ say which) on the result. Same fix steps as above, with `graft sync --version <target>` (no `--install`). A
   green sync leaves the result as branch `graft/<id>/<target>` in `.grafts/.cache/fork/<id>`;
   fetch it from there. Never push it unless the user asks.
 - A target can be an upstream commit between releases: `--version 22.3.0-next.3+<sha>` (the
   version part is matched against variant ranges; use upstream's version at that commit).
 - To create one in a fork that is the product: `graft add <id> --package <name> --mechanism fork
-  --in-place --version <upstream version or version+commit>` from the fork's checkout.
+--in-place --version <upstream version or version+commit>` from the fork's checkout.
 - **In place** (variant `{ "ref": "@worktree", "base": "@verified" }`): never write a new
   variant. A green sync puts the new `verified` only in the result branch; adopt it as a merge
   of the upstream commit it sits on (`upstream` in the report's `materialized.fetch` /
   `agentStart`), so the fork keeps upstream in its history: `git fetch <repo> <ref> && git merge
-  --no-ff --no-commit -s ours --allow-unrelated-histories <upstream> && git read-tree -u --reset
-  FETCH_HEAD`, then commit. Never adopt by a plain tree swap or by checking out the result branch
+--no-ff --no-commit -s ours --allow-unrelated-histories <upstream> && git read-tree -u --reset
+FETCH_HEAD`, then commit. Never adopt by a plain tree swap or by checking out the result branch
   (that drops the fork's history). On the `-agent` branch,
   graft.md already says the target version (`status: conflicted`): resolve, then
   `graft sync --version <target>` checks the working tree as it is. When it's green, take its
   result into the open merge as the report says (`git fetch <repo> <ref> && git read-tree -u
-  --reset FETCH_HEAD`, no second `git merge`), so graft.md says `applied`; then run the project's
+--reset FETCH_HEAD`, no second `git merge`), so graft.md says `applied`; then run the project's
   checks. Don't write a new variant: the `@worktree` / `@verified` one is permanent.
 - **Start from the prepared branch.** On `needs-agent`, the report's "Start from" line names
   `graft/<id>/<target>-agent` in the cache clone: git's merge of the fork's change onto the
@@ -333,12 +333,12 @@ When asked to capture a modification as a graft (new, or migrating an existing p
 - When `graft sync --version <target>` returns `green`, zero watched upstream files changed and
   `rootstock.verified` is bumped automatically.
 - When it returns `needs-agent`:
-  1. Read `.grafts/<id>/graft.md` (*Why*, *Invariants*, *Where to look* upstream-to-local mapping
-     and explicit non-goals, *History*) and `.grafts/.report/<id>/diff.patch` (plus the upstream
+  1. Read `.grafts/<id>/graft.md` (_Why_, _Invariants_, _Where to look_ upstream-to-local mapping
+     and explicit non-goals, _History_) and `.grafts/.report/<id>/diff.patch` (plus the upstream
      commit list in `sync.md` / `diff.json`).
   2. Classify every upstream commit/change as **port** or **skip (out of scope / non-goal)**.
   3. Port applicable fixes with regression tests into `watch.localTargets`.
-  4. Verify every Invariant with the project's own tests (as listed in *Invariants*). Never weaken
+  4. Verify every Invariant with the project's own tests (as listed in _Invariants_). Never weaken
      a test. (`probe:` is reserved for without-variant obsolescence checks and is unsupported on
      `watch`.)
   5. Record the review — whether fixes were ported or all changes were out of scope — with
@@ -386,16 +386,17 @@ checklists in `CONTRIBUTING.md` or `.github/`) and include the graft summary bel
 ```markdown
 ## Graft sync: <package> <verified> → <target>
 
-| Graft | Outcome |
-|---|---|
-| <id> | ✅ deterministic first pass / 🛠️ new variant / ❌ conflicted |
+| Graft | Outcome                                                      |
+| ----- | ------------------------------------------------------------ |
+| <id>  | ✅ deterministic first pass / 🛠️ new variant / ❌ conflicted |
 
 ### <id>
+
 **What changed upstream:** <the behavior-level change, citing the scoped diff>
 **Anchors that moved:** <anchor names, and where they went>
 **New variant:** `variants/<file>` for `<range>` — <how it differs from the previous variant>
 **Verified:** <which tests, covering which Invariants, passed against <package>@<target>>
 ```
 
-For a conflicted graft, replace *New variant* and *Verified* with **Failing invariant**,
+For a conflicted graft, replace _New variant_ and _Verified_ with **Failing invariant**,
 **What was tried**, and **What a human needs to decide**.
