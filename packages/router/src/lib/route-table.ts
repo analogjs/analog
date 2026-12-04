@@ -8,6 +8,8 @@
  * same `AnalogRouteTable` augmentation emitted into `src/routeTree.gen.d.ts`.
  */
 
+import type { Observable } from 'rxjs';
+
 /**
  * Base interface for the typed route table.
  *
@@ -152,13 +154,7 @@ type RedirectMetaLike = {
 };
 
 type UnwrapMaybeAsync<R> =
-  R extends PromiseLike<infer T>
-    ? T
-    : R extends {
-          subscribe(observer: { next?: (value: infer T) => void }): unknown;
-        }
-      ? T
-      : R;
+  R extends PromiseLike<infer T> ? T : R extends Observable<infer T> ? T : R;
 
 type ResolvedRouteData<Meta> = {
   [K in keyof RouteResolvers<Meta>]: RouteResolvers<Meta>[K] extends (
