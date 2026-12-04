@@ -712,14 +712,30 @@ export interface NgpTypeCheckerHost {
   mapLocation(location: SourceLocation): SourceLocation;
 }
 
+/** Each checked file's errors, and the files whose own document update failed (watch mode). */
+interface CheckResult {
+  errors: Map<string, string[]>;
+  failures: Map<string, unknown>;
+}
+
+interface QueuedFile {
+  filePath: string;
+  sourceCode: string;
+  tcbCode?: string | null;
+}
+
 export class NgpTypeChecker {
   private readonly backend: Promise<TypeCheckerBackend>;
   private pending: Promise<unknown> = Promise.resolve();
   private closing?: Promise<void>;
-  private readonly queued = new Map<
-    string,
-    { filePath: string; sourceCode: string; tcbCode?: string | null }
-  >();
+  private readonly queued = new Map<string, QueuedFile>();
+  /** The text last submitted for each path by `checkFile`, until a disk change. */
+  private readonly latest = new Map<string, QueuedFile>();
+  /** The watch-mode batch that has not started yet, which a checked file joins. */
+  private nextBatch?: {
+    entries: Map<string, QueuedFile>;
+    result: Promise<CheckResult>;
+  };
   private readonly openDocuments = new Map<
     string,
     OverlayLocation | undefined
@@ -762,6 +778,9 @@ export class NgpTypeChecker {
   ): Promise<void> {
     if (this.closing) return this.closing;
     const path = resolve(filePath);
+    // A file checked after this change must not join a check queued before it.
+    this.nextBatch = undefined;
+    this.latest.delete(path);
     return this.serialize(async () => {
       // Flushes report startup failures. Disk changes need a working backend.
       const backend = await this.backend.catch(() => undefined);
@@ -783,12 +802,107 @@ export class NgpTypeChecker {
     if (this.closing || this.queued.size === 0) return [];
     const entries = [...this.queued.entries()];
     this.queued.clear();
+    const inMemoryFiles = this.readInMemoryFiles();
+    const { errors, failures } = await this.check(
+      () => ({ entries, inMemoryFiles }),
+      watchMode,
+    );
+    for (const error of failures.values()) throw error;
+    return [...errors.values()].flat();
+  }
+
+  /**
+   * Checks one file in watch mode and resolves to its own errors. Files checked
+   * while an earlier check runs share the next batch: one round of document
+   * updates and one `getDiagnostics` call.
+   */
+  checkFile(
+    filePath: string,
+    sourceCode: string,
+    tcbCode?: string | null,
+  ): Promise<string[]> {
+    if (this.closing) return Promise.resolve([]);
+    const path = resolve(filePath);
+    const previous = this.latest.get(path);
+    const entry: QueuedFile =
+      previous?.sourceCode === sourceCode &&
+      (previous.tcbCode ?? null) === (tcbCode ?? null)
+        ? previous
+        : { filePath, sourceCode, tcbCode };
+    this.latest.set(path, entry);
+    const waiting = this.nextBatch?.entries.get(path);
+    if (waiting && waiting !== entry) {
+      // Each call is checked against the text it submitted, so different text waits its turn.
+      this.nextBatch = undefined;
+    }
+    if (!this.nextBatch) {
+      const entries = new Map<string, QueuedFile>();
+      const batch = {
+        entries,
+        result: this.check(() => {
+          // A disk change may already have opened a later batch.
+          if (this.nextBatch === batch) this.nextBatch = undefined;
+          return {
+            entries: [...entries],
+            inMemoryFiles: this.readInMemoryFiles(),
+          };
+        }, true),
+      };
+      this.nextBatch = batch;
+    }
+    const batch = this.nextBatch;
+    batch.entries.set(path, entry);
+    return batch.result.then(
+      ({ errors, failures }) => {
+        if (failures.has(path)) throw failures.get(path);
+        return errors.get(path) ?? [];
+      },
+      (error: unknown) => {
+        // A failure no one file caused (backend startup, in-memory files, diagnostics) fails
+        // the batch; check this file alone so a batch-mate's failure is not cached as its own,
+        // unless a disk change or a later check has superseded this text.
+        if (
+          batch.entries.size === 1 ||
+          this.closing ||
+          this.latest.get(path) !== entry
+        ) {
+          throw error;
+        }
+        return this.check(
+          () => ({
+            entries: [[path, entry]],
+            inMemoryFiles: this.readInMemoryFiles(),
+          }),
+          true,
+        ).then(({ errors, failures }) => {
+          if (failures.has(path)) throw failures.get(path);
+          return errors.get(path) ?? [];
+        });
+      },
+    );
+  }
+
+  private readInMemoryFiles(): Map<string, string> {
     const inMemoryFiles = new Map<string, string>();
     for (const [filePath, text] of this.host?.inMemoryFiles() ?? []) {
       inMemoryFiles.set(resolve(filePath), text);
     }
+    return inMemoryFiles;
+  }
 
+  /**
+   * Checks the files `take` returns when the check's turn comes, and resolves
+   * to the errors of each file.
+   */
+  private check(
+    take: () => {
+      entries: [string, QueuedFile][];
+      inMemoryFiles: Map<string, string>;
+    },
+    watchMode: boolean,
+  ): Promise<CheckResult> {
     return this.serialize(async () => {
+      const { entries, inMemoryFiles } = take();
       const backend = await this.backend;
       const update = async (
         filePath: string,
@@ -826,6 +940,7 @@ export class NgpTypeChecker {
       }
 
       const metas = new Map<string, FileMeta>();
+      const failures = new Map<string, unknown>();
       if (!watchMode && entries.length > 1 && backend.relocateTcb !== false) {
         const [hostPath, hostItem] = entries[0];
         const hostFilePath = hostItem.filePath;
@@ -933,23 +1048,42 @@ export class NgpTypeChecker {
             this.openDocuments.has(path) ||
             inMemoryFiles.has(path)
           ) {
-            await update(path, text, meta);
+            try {
+              await update(path, text, meta);
+            } catch (error) {
+              // In watch mode a file's own update failure is that file's alone; the rest of
+              // the batch is still checked.
+              if (!watchMode) throw error;
+              failures.set(path, error);
+              continue;
+            }
           }
           metas.set(path, meta);
         }
       }
 
-      const filePaths = entries.map(([path]) => path);
+      const filePaths = entries
+        .map(([path]) => path)
+        .filter((path) => !failures.has(path));
+      if (filePaths.length === 0) {
+        return { errors: new Map(), failures };
+      }
       const diagnostics = new Map<string, readonly TypeCheckerDiagnostic[]>();
       for (const [filePath, items] of await backend.getDiagnostics(filePaths)) {
         if (!items.length) continue;
         const path = resolve(filePath);
         if (!watchMode || metas.has(path)) diagnostics.set(path, items);
       }
-      const errors: string[] = [];
+      const errors = new Map<string, string[]>();
+      const errorsOf = (path: string) => {
+        const list = errors.get(path) ?? [];
+        errors.set(path, list);
+        return list;
+      };
       for (const [path, { filePath }] of entries) {
+        if (failures.has(path)) continue;
         this.reportDiagnostics(
-          errors,
+          errorsOf(path),
           filePath,
           diagnostics.get(path) ?? [],
           inMemoryFiles.has(path),
@@ -959,7 +1093,7 @@ export class NgpTypeChecker {
       for (const [filePath, items] of diagnostics) {
         if (!metas.has(filePath)) {
           this.reportDiagnostics(
-            errors,
+            errorsOf(filePath),
             filePath,
             items,
             inMemoryFiles.has(filePath),
@@ -968,7 +1102,7 @@ export class NgpTypeChecker {
           );
         }
       }
-      return errors;
+      return { errors, failures };
     });
   }
 
