@@ -285,6 +285,8 @@ export function ngpCompilePlugin(
   const sources = new Map<string, string>();
   // Watched files mapped to the source files that depend on them
   const dependents = new Map<string, Set<string>>();
+  const allowedVirtualRawPaths =
+    sharedCtx?.virtualRawPaths ?? new Set<string>();
   const hmrUpdateCode = new Map<string, string>();
   const classNames = sharedCtx
     ? sharedCtx.hmr.classNames
@@ -1048,6 +1050,7 @@ export function ngpCompilePlugin(
       return resolveAngularVirtualId(id, importer, {
         jit: false,
         resolvedConfig: sharedCtx?.resolvedConfig ?? resolvedConfig,
+        allowedVirtualRawPaths,
       });
     },
     async load(id) {
@@ -1055,6 +1058,7 @@ export function ngpCompilePlugin(
         this,
         id,
         sharedCtx?.resolvedConfig ?? resolvedConfig,
+        allowedVirtualRawPaths,
       );
     },
     async transform(code, id) {
