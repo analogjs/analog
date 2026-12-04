@@ -13,7 +13,7 @@ import {
   Type,
   untracked,
 } from '@angular/core';
-import { Observable, Subject } from 'rxjs';
+import type { Observable } from 'rxjs';
 
 import { matchUrl, RedirectError } from './matcher';
 import {
@@ -206,8 +206,6 @@ export class Router {
     let rootCmp: Type<any> | null = null;
     let disposed = false;
     let popSub: { unsubscribe(): void } | undefined;
-    let evSubj: Subject<RouterEvent> | undefined;
-    let evUnsub: (() => void) | undefined;
     const settled = new Set<() => void>();
     const loaders = new WeakMap<Route, Promise<Type<any>>>();
 
@@ -526,11 +524,16 @@ export class Router {
       return () => settled.delete(listener);
     };
     this._getEvents = () => {
-      if (!evSubj) {
-        evSubj = new Subject<RouterEvent>();
-        evUnsub = this.onEvent((e) => evSubj!.next(e));
+      if (evF) return evF.asObservable();
+      if (typeof ngDevMode === 'undefined' || ngDevMode) {
+        warnOnce(
+          'events',
+          '[Analog] Subscribed to router events, but withNavigationEvents() is not configured. Add withNavigationEvents() to provideFileRouter() / provideRouter().',
+        );
       }
-      return evSubj.asObservable();
+      return {
+        subscribe: () => ({ unsubscribe: () => undefined }),
+      } as unknown as Observable<RouterEvent>;
     };
     this.createUrlTree = (commands, extras = {}) => {
       const curr = untracked(_tree);
@@ -576,8 +579,6 @@ export class Router {
       activeAbort?.abort();
       popSub?.unsubscribe();
       popSub = undefined;
-      evUnsub?.();
-      evSubj?.unsubscribe();
       evF?.clear();
       settled.clear();
     };

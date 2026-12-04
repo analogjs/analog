@@ -68,6 +68,7 @@ export const RouterFeatureKind: {
   readonly MetaTags: 11;
   readonly JsonLd: 12;
   readonly ExtraRoutes: 100;
+  readonly RequestContext: 102;
 } = {
   Guards: 0,
   Resolvers: 1,
@@ -83,6 +84,7 @@ export const RouterFeatureKind: {
   MetaTags: 11,
   JsonLd: 12,
   ExtraRoutes: 100,
+  RequestContext: 102,
 } as const;
 export type RouterFeatureKind =
   (typeof RouterFeatureKind)[keyof typeof RouterFeatureKind];

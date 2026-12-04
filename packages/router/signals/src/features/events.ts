@@ -1,4 +1,5 @@
 import { inject, InjectionToken, Provider } from '@angular/core';
+import { Observable, Subject } from 'rxjs';
 
 import { EventType, NavigationCancellationCode, RouterEvent } from '../models';
 import { Router } from '../router';
@@ -10,16 +11,24 @@ const EVENTS_IMPL = /* @__PURE__ */ new InjectionToken<
 
 function createEventsImpl(): EventsFeatureImpl & { hooked?: boolean } {
   const listeners = new Set<(e: RouterEvent) => void>();
+  let subject: Subject<RouterEvent> | undefined;
   return {
     emit(event: RouterEvent): void {
       for (const fn of [...listeners]) fn(event);
+      subject?.next(event);
     },
     listen(fn: (e: RouterEvent) => void): () => void {
       listeners.add(fn);
       return () => listeners.delete(fn);
     },
+    asObservable(): Observable<RouterEvent> {
+      subject ??= new Subject<RouterEvent>();
+      return subject.asObservable();
+    },
     clear(): void {
       listeners.clear();
+      subject?.unsubscribe();
+      subject = undefined;
     },
   };
 }

@@ -4,6 +4,7 @@ import {
   Injector,
   Signal,
 } from '@angular/core';
+import type { Observable } from 'rxjs';
 
 import type { RouterOutlet } from './directives';
 import type {
@@ -111,6 +112,7 @@ export interface NavCtx {
 export interface EventsFeatureImpl {
   emit(event: RouterEvent): void;
   listen(fn: (e: RouterEvent) => void): () => void;
+  asObservable(): Observable<RouterEvent>;
   clear(): void;
 }
 

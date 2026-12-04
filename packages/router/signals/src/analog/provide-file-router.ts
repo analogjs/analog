@@ -1,16 +1,9 @@
-import { ɵHTTP_ROOT_INTERCEPTOR_FNS as HTTP_ROOT_INTERCEPTOR_FNS } from '@angular/common/http';
 import {
-  APP_BOOTSTRAP_LISTENER,
   EnvironmentProviders,
   inject,
   makeEnvironmentProviders,
 } from '@angular/core';
 
-import { cookieInterceptor } from '../../../src/lib/cookie-interceptor';
-import {
-  deactivateTransferCacheWhenStable,
-  requestContextInterceptor,
-} from '../../../src/lib/request-context';
 import {
   ANALOG_CONTENT_FILE_COUNT,
   ANALOG_EXTRA_ROUTE_FILE_SOURCES,
@@ -92,21 +85,6 @@ export function provideFileRouter(
             : (fileLoader as () => Promise<RouteExport>);
         });
       },
-    },
-    {
-      provide: HTTP_ROOT_INTERCEPTOR_FNS,
-      multi: true,
-      useValue: requestContextInterceptor,
-    },
-    {
-      provide: APP_BOOTSTRAP_LISTENER,
-      multi: true,
-      useFactory: deactivateTransferCacheWhenStable,
-    },
-    {
-      provide: HTTP_ROOT_INTERCEPTOR_FNS,
-      multi: true,
-      useValue: cookieInterceptor,
     },
     {
       provide: API_PREFIX,

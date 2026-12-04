@@ -34,6 +34,7 @@ export {
   provideFileRouter,
   withExtraRoutes,
 } from './analog/provide-file-router';
+export { withRequestContext } from './analog/request-context';
 export {
   createRoutes,
   injectRouteEndpointURL,

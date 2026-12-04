@@ -47,6 +47,7 @@ const {
   withMetaTags,
   withNavigationErrorHandler,
   withNavigationEvents,
+  withRequestContext,
   withResolvers,
   withRouterConfig,
   withTitleStrategy,
@@ -618,6 +619,8 @@ describe('@analogjs/router/signals', () => {
 
       const unsub = router.onEvent(() => undefined);
       unsub();
+      const evSub = router.events.subscribe(() => undefined);
+      evSub.unsubscribe();
       await router.navigateByUrl('/guarded');
 
       expect(errorSpy).toHaveBeenCalledWith(
@@ -677,5 +680,23 @@ describe('@analogjs/router/signals', () => {
     expect(
       fixture.nativeElement.querySelector('#typed-loaded')?.textContent?.trim(),
     ).toBe('99|99|loaded-99|loaded-99');
+  });
+
+  it('registers HTTP request context interceptors only when withRequestContext() is enabled', async () => {
+    const feature = withRequestContext();
+    expect(feature.ɵkind).toBe(102);
+    expect(feature.ɵproviders.length).toBe(3);
+
+    TestBed.configureTestingModule({
+      providers: [
+        provideFileRouter(
+          withDisabledInitialNavigation(),
+          withRequestContext(),
+          withExtraRoutes([{ path: 'ok', component: HomePage }]),
+        ),
+      ],
+    });
+    const router = TestBed.inject(Router);
+    expect(await router.navigateByUrl('/ok')).toBe(true);
   });
 });
