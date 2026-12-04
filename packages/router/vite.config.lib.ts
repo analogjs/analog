@@ -112,6 +112,10 @@ export default defineConfig({
               test: /tokens\/src\//,
             },
             {
+              name: 'route-table',
+              test: /src\/lib\/route-table/,
+            },
+            {
               name: 'server-fn-client',
               test: /src\/lib\/server-fn\/inject-server-fn/,
             },

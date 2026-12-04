@@ -169,6 +169,13 @@ export class RouterLink {
     { transform: booleanAttribute },
   );
 
+  /** @internal */
+  _source?: Signal<{
+    path: readonly any[] | null;
+    queryParams: Params | null;
+    fragment: string | undefined;
+  } | null>;
+
   declare readonly urlTreeSignal: Signal<UrlTree | null>;
   declare protected readonly reactiveHref: Signal<string | null>;
   declare protected readonly reactiveTabIndex: Signal<string | null>;
@@ -193,14 +200,15 @@ export class RouterLink {
     const isAnchor = tag === 'a' || tag === 'area';
 
     const treeSig = (this.urlTreeSignal = computed<UrlTree | null>(() => {
-      const val = this.routerLink();
+      const ov = this._source?.();
+      const val = ov ? ov.path : this.routerLink();
       if (val == null) return null;
       if (isUrlTree(val)) return val;
       router.urlTree();
       return router.createUrlTree(Array.isArray(val) ? val : [val], {
         relativeTo: this.relativeTo() !== undefined ? this.relativeTo() : route,
-        queryParams: this.queryParams(),
-        fragment: this.fragment(),
+        queryParams: ov ? ov.queryParams : this.queryParams(),
+        fragment: ov ? ov.fragment : this.fragment(),
         queryParamsHandling: this.queryParamsHandling(),
         preserveFragment: this.preserveFragment(),
       });
@@ -214,13 +222,11 @@ export class RouterLink {
         : null;
     });
 
-    this.reactiveTabIndex = computed<string | null>(() =>
-      tabAttr != null || isAnchor
-        ? tabAttr
-        : this.routerLink() != null
-          ? '0'
-          : null,
-    );
+    this.reactiveTabIndex = computed<string | null>(() => {
+      const ov = this._source?.();
+      const val = ov ? ov.path : this.routerLink();
+      return tabAttr != null || isAnchor ? tabAttr : val != null ? '0' : null;
+    });
 
     this._click = (btn, ctrl, shift, alt, meta) => {
       const t = untracked(treeSig);

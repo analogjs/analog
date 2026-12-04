@@ -25,8 +25,12 @@ const {
   EventType,
   injectLoad,
   injectLoadData,
+  injectNavigate,
   injectParams,
+  injectQuery,
+  injectRouteData,
   isActive,
+  LinkTo,
   NavigationCancellationCode,
   provideFileRouter,
   provideRouter,
@@ -39,6 +43,7 @@ const {
   RouterLinkActive,
   RouterOutlet,
   TitleStrategy,
+  toRoute,
   withComponentInputBinding,
   withDisabledInitialNavigation,
   withExtraRoutes,
@@ -163,6 +168,58 @@ class TypedOverloadPage {
   readonly loadData = (
     injectLoadData as (path: string) => () => { message: string }
   )('/items/[id]');
+}
+
+@Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [LinkTo, RouterLinkActive],
+  template: `
+    <a
+      id="typed-link"
+      [linkTo]="dest()"
+      [from]="fromPath()"
+      routerLinkActive="active"
+      >Link</a
+    >
+    <p id="typed-state">
+      {{ params()['id'] }}|{{ query()['tab'] }}|{{ data()['role'] }}
+    </p>
+  `,
+})
+class TypedRoutingPage {
+  readonly dest = signal<any>({
+    path: './posts',
+    query: { tab: 'new' },
+    hash: 'top',
+  });
+  readonly fromPath = signal<any>('/users/[id]');
+  readonly params = (
+    injectParams as (path: string) => () => Record<string, unknown>
+  )('/users/[id]');
+  readonly query = (
+    injectQuery as (path: string) => () => Record<string, unknown>
+  )('/users/[id]');
+  readonly data = (
+    injectRouteData as (path: string) => () => Record<string, unknown>
+  )('/users/[id]');
+  readonly navigate = (
+    injectNavigate as (
+      from: string,
+    ) => (target: string, ...args: unknown[]) => Promise<boolean>
+  )('/users/[id]');
+}
+
+@Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `<p id="catchall">
+    {{ JSON.stringify(params()['slug'] ?? null) }}
+  </p>`,
+})
+class CatchAllPage {
+  protected readonly JSON = JSON;
+  readonly params = (
+    injectParams as (path: string) => () => Record<string, unknown>
+  )('/docs/[[...slug]]');
 }
 
 describe('@analogjs/router/signals', () => {
@@ -698,5 +755,93 @@ describe('@analogjs/router/signals', () => {
     });
     const router = TestBed.inject(Router);
     expect(await router.navigateByUrl('/ok')).toBe(true);
+  });
+
+  it('supports typed routing: toRoute, LinkTo, scoped injectNavigate, injectQuery, injectRouteData, and catch-all injectParams', async () => {
+    const built = (toRoute as (path: string, opts?: unknown) => any)(
+      '/users/[id]',
+      { params: { id: 42 }, query: { tab: 'bio' }, hash: 'top' },
+    );
+    expect(built).toEqual({
+      path: ['/', 'users', '42'],
+      queryParams: { tab: 'bio' },
+      fragment: 'top',
+    });
+
+    const docsRoutes = createRoutes(
+      {
+        '/src/app/pages/docs/[[...slug]].page.ts': async () => ({
+          default: CatchAllPage,
+        }),
+      },
+      (_filename, loader) => loader,
+    );
+
+    const { fixture, router } = await setup(
+      [
+        { path: 'users', component: HomePage },
+        {
+          path: 'users/:id',
+          component: TypedRoutingPage,
+          data: { role: 'admin' },
+        },
+        { path: 'users/:id/posts', component: ChildPage },
+        ...docsRoutes,
+      ],
+      [withResolvers()],
+    );
+
+    expect(await router.navigateByUrl('/users/42?tab=profile')).toBe(true);
+    await fixture.whenStable();
+
+    expect(
+      fixture.nativeElement.querySelector('#typed-state')?.textContent?.trim(),
+    ).toBe('42|profile|admin');
+    const linkEl = fixture.nativeElement.querySelector(
+      '#typed-link',
+    ) as HTMLAnchorElement;
+    expect(linkEl.getAttribute('href')).toBe('/users/42/posts?tab=new#top');
+
+    // Navigate via clicking [linkTo]
+    linkEl.click();
+    await fixture.whenStable();
+    expect(router.url()).toBe('/users/42/posts?tab=new#top');
+
+    // Return to /users/42 and test scoped injectNavigate with relative targets & updater fns
+    expect(await router.navigateByUrl('/users/42?tab=profile')).toBe(true);
+    await fixture.whenStable();
+    const outletCmp = fixture.debugElement.children.find(
+      (c) => c.componentInstance instanceof TypedRoutingPage,
+    )?.componentInstance as TypedRoutingPage;
+    expect(
+      await outletCmp.navigate('.', {
+        params: (prev: { id: string }) => ({ id: Number(prev.id) + 1 }),
+        query: (prev: { tab: string }) => ({ tab: `${prev.tab}-next` }),
+      }),
+    ).toBe(true);
+    await fixture.whenStable();
+    expect(router.url()).toBe('/users/43?tab=profile-next');
+    expect(
+      fixture.nativeElement.querySelector('#typed-state')?.textContent?.trim(),
+    ).toBe('43|profile-next|admin');
+
+    expect(await outletCmp.navigate('..')).toBe(true);
+    await fixture.whenStable();
+    expect(router.url()).toBe('/users');
+
+    // Optional catch-all returns string[] when segments exist and undefined when empty
+    expect(await router.navigateByUrl('/docs')).toBe(true);
+    await fixture.whenStable();
+    expect(
+      fixture.nativeElement.querySelector('#catchall')?.textContent?.trim(),
+    ).toBe('null');
+
+    expect(await router.navigateByUrl('/docs/guides/routing/signals')).toBe(
+      true,
+    );
+    await fixture.whenStable();
+    expect(
+      fixture.nativeElement.querySelector('#catchall')?.textContent?.trim(),
+    ).toBe('["guides","routing","signals"]');
   });
 });

@@ -7,7 +7,25 @@ export {
   injectLoadData,
   type LoadDataResult,
 } from './analog/inject-load';
-export { injectParams } from './analog/inject-params';
+export {
+  injectParams,
+  injectQuery,
+  injectRouteData,
+} from './analog/inject-params';
+export { injectNavigate } from './analog/inject-navigate';
+export { LinkTo, type LinkToInput } from './analog/link-to.directive';
+export {
+  toRoute,
+  type AnalogRoutePath,
+  type AnalogRouteTable,
+  type AnalogRouteWithLoad,
+  type RouteDataOutput,
+  type RouteLinkResult,
+  type RouteLoadOutput,
+  type RouteParamsOutput,
+  type RoutePathOptions,
+  type RouteQueryOutput,
+} from '../../src/lib/route-table';
 export {
   isJsonLdObject,
   normalizeJsonLd,
