@@ -159,6 +159,44 @@ describe('angularVitePlugin', () => {
         }
       },
     );
+
+    it('uses plugin context meta to select rolldownOptions/oxc or esbuildOptions/esbuild in dual-Vite setups', async () => {
+      const tempRoot = mkdtempSync(join(tmpdir(), 'analog-dual-vite-meta-'));
+      const tsconfigPath = join(tempRoot, 'tsconfig.json');
+      writeFileSync(tsconfigPath, '{ "compilerOptions": {} }', 'utf-8');
+
+      try {
+        const plugin = angular({ tsconfig: tsconfigPath }).find(
+          (p) => p.name === '@analogjs/vite-plugin-angular',
+        ) as Plugin;
+        const configHook =
+          typeof plugin.config === 'function'
+            ? plugin.config
+            : (plugin.config as any)?.handler;
+
+        const vite7Config = await configHook?.call(
+          { meta: { viteVersion: '7.3.6' } } as any,
+          { resolve: {} },
+          { command: 'serve', mode: 'development' },
+        );
+        expect(vite7Config?.optimizeDeps?.esbuildOptions).toBeDefined();
+        expect(vite7Config?.optimizeDeps?.rolldownOptions).toBeUndefined();
+        expect(vite7Config).toHaveProperty('esbuild', false);
+        expect(vite7Config).not.toHaveProperty('oxc');
+
+        const vite8Config = await configHook?.call(
+          { meta: { viteVersion: '8.4.1', rolldownVersion: '1.3.4' } } as any,
+          { resolve: {} },
+          { command: 'serve', mode: 'development' },
+        );
+        expect(vite8Config?.optimizeDeps?.rolldownOptions).toBeDefined();
+        expect(vite8Config?.optimizeDeps?.esbuildOptions).toBeUndefined();
+        expect(vite8Config).toHaveProperty('oxc', false);
+        expect(vite8Config).not.toHaveProperty('esbuild');
+      } finally {
+        rmSync(tempRoot, { recursive: true, force: true });
+      }
+    });
   });
 
   describe('dev SSR ngServerMode define', () => {

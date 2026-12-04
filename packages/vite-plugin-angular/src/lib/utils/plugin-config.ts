@@ -6,7 +6,7 @@ import {
   createCompilerPlugin,
   createRolldownCompilerPlugin,
 } from '../compiler-plugin.js';
-import { isRolldown } from './rolldown.js';
+import { isRolldown, type VitePluginContextMeta } from './rolldown.js';
 import {
   createPersistentTransformCache,
   resolveTransformCacheDir,
@@ -146,6 +146,7 @@ export interface DepOptimizerOptions {
   watchMode: boolean;
   isTest: boolean;
   isAstroIntegration: boolean;
+  meta?: VitePluginContextMeta;
 }
 
 export function createDepOptimizerConfig(opts: DepOptimizerOptions): {
@@ -208,7 +209,7 @@ export function createDepOptimizerConfig(opts: DepOptimizerOptions): {
     optimizeDeps: {
       include: ['rxjs/operators', 'rxjs', 'tslib'],
       exclude: ['@angular/platform-server'],
-      ...(isRolldown() ? { rolldownOptions } : { esbuildOptions }),
+      ...(isRolldown(opts.meta) ? { rolldownOptions } : { esbuildOptions }),
     },
   };
 }

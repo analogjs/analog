@@ -744,7 +744,7 @@ export function ngtscCompilePlugin(
 
       const esbuild = config.esbuild ?? false;
       const oxc = config.oxc ?? false;
-      const jsTransformConfigKey = getJsTransformConfigKey();
+      const jsTransformConfigKey = getJsTransformConfigKey(this?.meta);
       const jsTransformConfigValue =
         jsTransformConfigKey === 'oxc' ? oxc : esbuild;
 
@@ -755,6 +755,7 @@ export function ngtscCompilePlugin(
         watchMode: ctx.watchMode,
         isTest: ctx.options.isTest,
         isAstroIntegration: ctx.options.isAstroIntegration,
+        meta: this?.meta,
       });
 
       return {

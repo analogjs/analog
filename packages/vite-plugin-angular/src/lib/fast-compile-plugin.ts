@@ -786,13 +786,14 @@ export function fastCompilePlugin(
         watchMode,
         isTest: pluginOptions.isTest,
         isAstroIntegration: pluginOptions.isAstroIntegration,
+        meta: this?.meta,
       });
 
       // No `resolve.conditions` extension here: the `style` condition is
       // scoped to `.css`-extension requests by
       // `cssExtensionStyleResolverPlugin`.
       return {
-        ...(isRolldown() ? { oxc: {} as any } : { esbuild: false }),
+        ...(isRolldown(this?.meta) ? { oxc: {} as any } : { esbuild: false }),
         ...depOptimizer,
       };
     },

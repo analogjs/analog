@@ -508,6 +508,7 @@ export function compilationApiPlugin(
         watchMode: ctx.watchMode,
         isTest: ctx.options.isTest,
         isAstroIntegration: ctx.options.isAstroIntegration,
+        meta: this?.meta,
       });
 
       return {

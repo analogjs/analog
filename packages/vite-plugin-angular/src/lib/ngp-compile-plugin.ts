@@ -945,9 +945,10 @@ export function ngpCompilePlugin(
         watchMode,
         isTest: options.isTest,
         isAstroIntegration: options.isAstroIntegration,
+        meta: this?.meta,
       });
       return {
-        ...(isRolldown() ? { oxc: {} as any } : { esbuild: false }),
+        ...(isRolldown(this?.meta) ? { oxc: {} as any } : { esbuild: false }),
         ...depOptimizer,
       };
     },

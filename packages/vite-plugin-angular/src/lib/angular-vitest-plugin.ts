@@ -75,7 +75,7 @@ export function angularVitestPlugin(): Plugin {
           (/fesm2022/.test(id) && _code.includes('async ')) ||
           _code.includes('@angular/cdk')
         ) {
-          if (isRolldown()) {
+          if (isRolldown(this?.meta) || isRolldown()) {
             return undefined;
           }
 
@@ -111,7 +111,7 @@ export function angularVitestEsbuildPlugin(): Plugin {
     name: '@analogjs/vitest-angular-esbuild-oxc-plugin',
     enforce: 'pre',
     config(userConfig: UserConfig) {
-      const jsTransformConfigKey = getJsTransformConfigKey();
+      const jsTransformConfigKey = getJsTransformConfigKey(this?.meta);
 
       return {
         [jsTransformConfigKey]:
@@ -166,10 +166,9 @@ export function angularVitestSourcemapPlugin(
           return;
         }
 
-        // Keep this in step with `getJsTransformConfigKey()`, which picks the
-        // `oxc`/`esbuild` config key off the same signal. Vite 8 ships
-        // `transformWithOxc` even on the esbuild path, so feature detection
-        // alone would transform with OXC under an `esbuild` config key.
+        // Dispatch based on the statically imported `vite` copy rather than
+        // `this.meta`: Vite 8's `transformWithEsbuild` dynamically imports
+        // `esbuild` and throws when `esbuild` isn't installed separately.
         if (isRolldown() && vite.transformWithOxc) {
           const result = await vite.transformWithOxc(code, id, {
             lang: /\.tsx(\?|$)/.test(bareId) ? 'tsx' : 'ts',
