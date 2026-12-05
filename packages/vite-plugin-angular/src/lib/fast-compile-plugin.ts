@@ -67,6 +67,7 @@ export interface FastCompilePluginOptions {
   fastCompileMode?: 'full' | 'partial';
   disableTypeChecking?: boolean;
   typeChecker?: TypeCheckerOption;
+  backgroundTypeChecking?: boolean;
   include?: string[];
 }
 

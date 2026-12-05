@@ -105,6 +105,15 @@ export interface PluginOptions {
    */
   typeChecker?: TypeCheckerOption;
   /**
+   * Dev server only, with `compilation: 'ngp'`: run the type check in the
+   * background instead of holding each module's response until its check
+   * finishes. Type errors are reported to the terminal and Vite's error
+   * overlay rather than failing the module's request: the terminal keeps every
+   * error, and the overlay shows the newest one still open until the next
+   * update. Builds and Vitest always fail on type errors.
+   */
+  backgroundTypeChecking?: boolean;
+  /**
    * Replace source files at build time, like `fileReplacements` in
    * `angular.json`.
    */
@@ -168,6 +177,7 @@ export interface NormalizedAngularOptions {
   liveReload: boolean;
   disableTypeChecking: boolean;
   typeChecker?: TypeCheckerOption;
+  backgroundTypeChecking: boolean;
   fileReplacements: FileReplacement[];
   compilation: AngularCompilationBackend;
   fastCompile: boolean;
@@ -514,6 +524,7 @@ export function createAngularBuildContext(
     disableTypeChecking:
       options?.disableTypeChecking ?? (compilation !== 'ngp' ? true : false),
     typeChecker: options?.typeChecker,
+    backgroundTypeChecking: options?.backgroundTypeChecking ?? false,
     fileReplacements: options?.fileReplacements ?? [],
     compilation,
     fastCompile: compilation === 'fast',

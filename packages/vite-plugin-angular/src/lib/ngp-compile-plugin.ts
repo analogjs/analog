@@ -274,6 +274,10 @@ export function ngpCompilePlugin(
   let analyzer: NgpAnalyzer | undefined;
   let compiler: NgpCompiler | undefined;
   let typeChecker: NgpTypeChecker | undefined;
+  /** The newest background check of each file; only its result is reported. */
+  const backgroundChecks = new Map<string, Promise<string[]>>();
+  /** Each file's reported background type errors, until a newer check of it is clean. */
+  const backgroundErrors = new Map<string, string>();
   let api: NgpApi;
   let toAnalyzerPath = (path: string) => path;
   let fromAnalyzerPath = vite.normalizePath;
@@ -758,12 +762,85 @@ export function ngpCompilePlugin(
         mapLocation: toSourceLocation,
       },
     );
-    typeChecker.queueFile(filePath, sourceCode, tcbCode);
-    if (!watchMode) return;
-    const typeErrors = await typeChecker.flushQueue(true);
+    if (!watchMode) {
+      typeChecker.queueFile(filePath, sourceCode, tcbCode);
+      return;
+    }
+    const check = typeChecker.checkFile(filePath, sourceCode, tcbCode);
+    if (options.backgroundTypeChecking && !options.isTest) {
+      const key = checkKey(filePath);
+      backgroundChecks.set(key, check);
+      const settle = (message: string | undefined) => {
+        if (backgroundChecks.get(key) !== check) return;
+        backgroundChecks.delete(key);
+        reportBackgroundCheck(key, message);
+      };
+      check
+        .then(
+          (typeErrors) =>
+            settle(typeErrors.length ? typeErrors.join('\n') : undefined),
+          (error: unknown) => settle(String(error)),
+        )
+        .catch((error: unknown) => {
+          resolvedConfig.logger.error(String(error));
+        });
+      return;
+    }
+    const typeErrors = await check;
     if (typeErrors.length) {
       throw new Error(typeErrors.join('\n'));
     }
+  }
+
+  function checkKey(filePath: string): string {
+    return vite.normalizePath(resolve(filePath));
+  }
+
+  /**
+   * Records a file's newest background check: its errors go to the terminal (once per
+   * distinct message, so a failure shared by a batch is not repeated per file), and the
+   * error overlay shows the newest error still open, or clears when none is.
+   */
+  function reportBackgroundCheck(
+    key: string,
+    message: string | undefined,
+  ): void {
+    const previous = backgroundErrors.get(key);
+    if (message === undefined) {
+      if (previous === undefined) return;
+      backgroundErrors.delete(key);
+    } else {
+      const known = [...backgroundErrors.values()].includes(message);
+      backgroundErrors.set(key, message);
+      if (!known) resolvedConfig.logger.error(message, { timestamp: true });
+    }
+    refreshErrorOverlay();
+  }
+
+  function refreshErrorOverlay(): void {
+    const open = [...backgroundErrors].at(-1);
+    if (!open) {
+      // An empty update makes the client clear its overlay.
+      devServer?.ws.send({ type: 'update', updates: [] });
+      return;
+    }
+    const [id, message] = open;
+    devServer?.ws.send({
+      type: 'error',
+      err: {
+        message,
+        stack: '',
+        id,
+        plugin: '@analogjs/vite-plugin-angular-ngp',
+      },
+    });
+  }
+
+  /** A changed file's in-flight check and reported errors describe text it no longer has. */
+  function forgetBackgroundCheck(filePath: string): void {
+    const key = checkKey(filePath);
+    backgroundChecks.delete(key);
+    if (backgroundErrors.delete(key)) refreshErrorOverlay();
   }
 
   async function processFile(
@@ -974,10 +1051,19 @@ export function ngpCompilePlugin(
     // Runs on the dev server with or without HMR, and in `vite build --watch`
     async watchChange(id, { event }) {
       if (!watchMode || this.environment.name === 'client') {
-        await typeChecker?.notifyFileChanged(id, event).catch((error) => {
-          if (!watchMode) throw error;
-          resolvedConfig.logger.error(String(error));
-        });
+        const notified = typeChecker
+          ?.notifyFileChanged(id, event)
+          .catch((error) => {
+            if (!watchMode) throw error;
+            resolvedConfig.logger.error(String(error));
+          });
+        // A background checker orders the change before later checks itself, so the dev
+        // server need not wait behind checks still running to recompile the file.
+        if (watchMode && options.backgroundTypeChecking && !options.isTest) {
+          forgetBackgroundCheck(id);
+        } else {
+          await notified;
+        }
       }
       if (!analyzer || sourceFormats.length === 0) return;
       const file = canonicalPath(id);
