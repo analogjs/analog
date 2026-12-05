@@ -6,7 +6,7 @@ rootstock:
 mechanism: watch
 watch:
   upstream: https://github.com/angular/angular.git
-  tag: '{version}'
+  tag: 'v{version}'
   dir: packages/router/src
   include:
     - '**/*.ts'
@@ -88,9 +88,9 @@ Classify upstream commits as **skip (out of scope)** when they only affect:
 
 ## Anchors
 
-- `packages/router/src/**/*.ts` (excluding `**/*.spec.ts`) in `angular/angular` at tag `{version}` —
+- `packages/router/src/**/*.ts` (excluding `**/*.spec.ts`) in `angular/angular` at tag `v{version}` —
   chosen because Angular releases `@angular/router` from this directory under the matching semver
-  tag (`22.3.0`, etc.). Patch releases that only touch other Angular packages produce an empty
+  tag (`v22.3.0`, etc.). Patch releases that only touch other Angular packages produce an empty
   scoped diff and are skipped automatically.
 - `packages/router/signals/src/**` — local target tree verified by offline `graft check`.
 
