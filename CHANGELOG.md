@@ -1,3 +1,9 @@
+# [3.1.0-beta.16](https://github.com/analogjs/analog/compare/v3.1.0-beta.15...v3.1.0-beta.16) (2026-12-05)
+
+### Features
+
+- **router:** add modern Angular 22.3 parity features to @analogjs/router/signals ([#2933](https://github.com/analogjs/analog/issues/2933)) ([89648ac](https://github.com/analogjs/analog/commit/89648ac17ec08de31281548944c9a88f917613bd))
+
 # [3.1.0-beta.15](https://github.com/analogjs/analog/compare/v3.1.0-beta.14...v3.1.0-beta.15) (2026-12-05)
 
 ### Bug Fixes
