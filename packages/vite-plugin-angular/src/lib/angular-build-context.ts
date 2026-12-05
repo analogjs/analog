@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { relative, resolve } from 'node:path';
+import { isAbsolute, relative, resolve } from 'node:path';
 import {
   normalizePath,
   preprocessCSS,
@@ -190,7 +190,9 @@ export type HmrIgnorePredicate = (file: string) => boolean;
 
 export interface AngularHmrStore {
   readonly rootDir: string;
+  readonly rootDirs: readonly string[];
   readonly classNames: Map<string, Set<string>>;
+  setRootDirs(rootDirs: readonly string[]): void;
   fileEmitter: (file: string, className: string) => HmrUpdateResult | undefined;
   setFileEmitter(
     emitter: (file: string, className: string) => HmrUpdateResult | undefined,
@@ -198,7 +200,7 @@ export interface AngularHmrStore {
   addClassName(fileId: string, className: string): void;
   toComponentUpdateId(fileId: string, className?: string): string;
   toComponentUpdateIds(fileId: string): string[];
-  resolveComponentFileId(fileId: string): string;
+  resolveComponentFileId(fileId: string, className?: string): string;
   sendComponentUpdate(server: ViteDevServer, id: string): void;
   addIgnoreFilter(predicate: HmrIgnorePredicate): void;
   isIgnoredFile(file: string): boolean;
@@ -382,9 +384,70 @@ export function isAngularBuildContext(
   );
 }
 
+export function resolveHmrRootDirs(
+  compilerOptions:
+    | { rootDirs?: readonly string[]; rootDir?: string }
+    | undefined,
+  fallbackRootDir: string,
+): string[] {
+  const baseDir = normalizePath(resolve(fallbackRootDir));
+  if (compilerOptions?.rootDirs?.length) {
+    return compilerOptions.rootDirs.map((dir) =>
+      normalizePath(resolve(baseDir, dir)),
+    );
+  }
+  if (compilerOptions?.rootDir) {
+    return [normalizePath(resolve(baseDir, compilerOptions.rootDir))];
+  }
+  return [baseDir];
+}
+
+function getHmrRelativePath(
+  fileId: string,
+  rootDirs: readonly string[],
+): string {
+  const normalizedFileId = normalizePath(resolve(fileId));
+  for (const rootDir of rootDirs) {
+    const rel = normalizePath(relative(rootDir, normalizedFileId));
+    if (rel && !rel.startsWith('..') && !isAbsolute(rel)) {
+      return rel;
+    }
+  }
+  return normalizedFileId;
+}
+
+export function resolveComponentFileCandidate(
+  fileId: string,
+  rootDirs: readonly string[],
+  classNames: ReadonlyMap<string, ReadonlySet<string>>,
+  className?: string,
+  isKnownCandidate?: (candidate: string) => boolean,
+): string {
+  const candidates = rootDirs.map((dir) => normalizePath(resolve(dir, fileId)));
+  if (candidates.length > 1) {
+    if (className) {
+      const classMatch = candidates.find((candidate) =>
+        classNames.get(candidate)?.has(className),
+      );
+      if (classMatch) {
+        return classMatch;
+      }
+    }
+    const knownMatch = candidates.find(
+      (candidate) =>
+        classNames.has(candidate) || isKnownCandidate?.(candidate) === true,
+    );
+    if (knownMatch) {
+      return knownMatch;
+    }
+  }
+  return candidates[0] ?? normalizePath(resolve(process.cwd(), fileId));
+}
+
 export function createAngularHmrStore(
   rootDir: string = process.cwd(),
 ): AngularHmrStore {
+  let activeRootDirs = [normalizePath(resolve(rootDir))];
   const classNames = new Map<string, Set<string>>();
   const ignoreFilters: HmrIgnorePredicate[] = [isIgnoredHmrFile];
   let activeEmitter: (
@@ -393,7 +456,20 @@ export function createAngularHmrStore(
   ) => HmrUpdateResult | undefined = () => undefined;
 
   return {
-    rootDir,
+    get rootDir() {
+      return activeRootDirs[0];
+    },
+    get rootDirs() {
+      return activeRootDirs;
+    },
+    setRootDirs(dirs: readonly string[]): void {
+      const normalized = dirs
+        .map((dir) => normalizePath(resolve(dir)))
+        .filter(Boolean);
+      if (normalized.length > 0) {
+        activeRootDirs = normalized;
+      }
+    },
     classNames,
     fileEmitter(file: string, className: string) {
       return activeEmitter(file, className);
@@ -415,18 +491,23 @@ export function createAngularHmrStore(
     toComponentUpdateId(fileId: string, className?: string): string {
       const resolvedClassName =
         className ?? classNames.get(fileId)?.values().next().value ?? '';
-      return `${normalizePath(relative(rootDir, fileId))}@${resolvedClassName}`;
+      return `${getHmrRelativePath(fileId, activeRootDirs)}@${resolvedClassName}`;
     },
     toComponentUpdateIds(fileId: string): string[] {
       const names = classNames.get(fileId);
       if (!names?.size) {
         return [];
       }
-      const relativeFile = normalizePath(relative(rootDir, fileId));
+      const relativeFile = getHmrRelativePath(fileId, activeRootDirs);
       return [...names].map((name) => `${relativeFile}@${name}`);
     },
-    resolveComponentFileId(fileId: string): string {
-      return normalizePath(resolve(rootDir, fileId));
+    resolveComponentFileId(fileId: string, className?: string): string {
+      return resolveComponentFileCandidate(
+        fileId,
+        activeRootDirs,
+        classNames,
+        className,
+      );
     },
     sendComponentUpdate(server: ViteDevServer, id: string): void {
       debugHmrV('ws send: angular component update', {
@@ -532,7 +613,7 @@ export function createAngularBuildContext(
     isTest: normalizedOptions.isTest,
   });
 
-  const hmr = createAngularHmrStore();
+  const hmr = createAngularHmrStore(normalizedOptions.workspaceRoot);
 
   let ctx!: AngularBuildContext;
 

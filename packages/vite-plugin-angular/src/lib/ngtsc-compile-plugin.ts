@@ -25,6 +25,7 @@ import {
 import {
   createAngularBuildContext,
   isAngularBuildContext,
+  resolveHmrRootDirs,
   type AngularBuildContext,
   type AngularBuildContextOptions,
 } from './angular-build-context.js';
@@ -174,6 +175,7 @@ export function ngtscCompilePlugin(
   }
 
   const { jit, isTest } = ctx.options;
+  const hostCurrentDirectory = process.cwd();
   let viteServer: ViteDevServer | undefined;
 
   const styleUrlsResolver = new StyleUrlsResolver();
@@ -375,6 +377,9 @@ export function ngtscCompilePlugin(
     const cached = ctx.tsconfigResolver.getCachedTsconfigOptions(
       resolvedTsConfigPath,
       config,
+    );
+    ctx.hmr.setRootDirs(
+      resolveHmrRootDirs(cached.options, hostCurrentDirectory),
     );
 
     // Clone options before mutation (preserve cache purity)

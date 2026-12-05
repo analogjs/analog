@@ -14,6 +14,7 @@ import {
 import {
   createAngularBuildContext,
   isAngularBuildContext,
+  resolveHmrRootDirs,
   type AngularBuildContext,
   type AngularBuildContextOptions,
 } from '../angular-build-context.js';
@@ -111,6 +112,7 @@ export function compilationApiPlugin(
 
   const ts = require('typescript') as typeof import('typescript');
   const { isTest } = ctx.options;
+  const hostCurrentDirectory = process.cwd();
 
   // Persistent compilation instance — kept alive across rebuilds so Angular
   // can diff prior state and emit `templateUpdates` for HMR.
@@ -253,6 +255,13 @@ export function compilationApiPlugin(
     }
 
     const resolvedTsConfigPath = ctx.resolveTsConfigPath();
+    const cached = ctx.tsconfigResolver.getCachedTsconfigOptions(
+      resolvedTsConfigPath,
+      config,
+    );
+    ctx.hmr.setRootDirs(
+      resolveHmrRootDirs(cached.options, hostCurrentDirectory),
+    );
     const compilationApiTsConfigPath = resolveCompilationApiTsConfigPath(
       resolvedTsConfigPath,
       config,
