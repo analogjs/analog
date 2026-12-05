@@ -1,5 +1,8 @@
 import {
+  ComponentRef,
+  EffectRef,
   EnvironmentInjector,
+  ErrorDetails,
   InjectionToken,
   Injector,
   Signal,
@@ -131,6 +134,24 @@ export interface ScrollerFeatureImpl {
   destroy(): void;
 }
 
+export interface ErrorBoundaryHandlerImpl {
+  handleError(
+    error: Error,
+    details: ErrorDetails | undefined,
+    outlet: RouterOutlet,
+    route: ActivatedRoute,
+    environmentInjector: EnvironmentInjector,
+  ): void;
+}
+
+export interface RouterResourcesFeatureImpl {
+  bindOutletResources(
+    componentRef: ComponentRef<unknown>,
+    route: ActivatedRoute,
+    isErrorComponentActive?: boolean,
+  ): { createdEffects: EffectRef[]; handledKeys: string[] };
+}
+
 export type NavigationErrorHandlerFn = (
   error: unknown,
   url: UrlTree,
@@ -151,6 +172,7 @@ export interface RouterHook {
   onSkipped?: (ctx: NavCtx) => void;
   onRecognized?: (ctx: NavCtx) => void;
   afterMatch?: (ctx: NavCtx) => Promise<boolean | void> | boolean | void;
+  beforeActivate?: (ctx: NavCtx) => Promise<void> | void;
   afterActivate?: (ctx: NavCtx) => void;
   onCancel?: (ctx: NavCtx, code: number, reason?: string) => void;
   onError?: (err: unknown, ctx: NavCtx) => unknown;
@@ -169,6 +191,14 @@ export const ROUTER_HOOKS: InjectionToken<RouterHook[]> =
 export const INPUT_BINDER_FEATURE: InjectionToken<InputBinderImpl> =
   /* @__PURE__ */ new InjectionToken<InputBinderImpl>(
     '@analogjs/router/signals INPUT_BINDER_FEATURE',
+  );
+export const ERROR_BOUNDARY_HANDLER: InjectionToken<ErrorBoundaryHandlerImpl> =
+  /* @__PURE__ */ new InjectionToken<ErrorBoundaryHandlerImpl>(
+    '@analogjs/router/signals ERROR_BOUNDARY_HANDLER',
+  );
+export const ROUTER_RESOURCES_FEATURE: InjectionToken<RouterResourcesFeatureImpl> =
+  /* @__PURE__ */ new InjectionToken<RouterResourcesFeatureImpl>(
+    '@analogjs/router/signals ROUTER_RESOURCES_FEATURE',
   );
 export const ROUTER_OUTLET_DATA: InjectionToken<Signal<unknown | undefined>> =
   /* @__PURE__ */ new InjectionToken<Signal<unknown | undefined>>(

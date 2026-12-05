@@ -49,6 +49,10 @@ export default defineConfig({
           import.meta.dirname,
           'tanstack-query/src/index.ts',
         ),
+        'analogjs-router-tanstack-query-signals': resolve(
+          import.meta.dirname,
+          'tanstack-query/signals/src/index.ts',
+        ),
         'analogjs-router-tanstack-query-server': resolve(
           import.meta.dirname,
           'tanstack-query/server/src/index.ts',

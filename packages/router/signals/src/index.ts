@@ -1,3 +1,4 @@
+export { injectDebugRoutes, type DebugRoute } from './analog/debug';
 export {
   FormAction,
   type FormActionState,
@@ -10,7 +11,9 @@ export {
 export {
   injectParams,
   injectQuery,
+  injectResources,
   injectRouteData,
+  injectRouteResources,
 } from './analog/inject-params';
 export { injectNavigate } from './analog/inject-navigate';
 export { LinkTo, type LinkToInput } from './analog/link-to.directive';
@@ -25,6 +28,7 @@ export {
   type RouteParamsOutput,
   type RoutePathOptions,
   type RouteQueryOutput,
+  type RouteResourcesOutput,
 } from '../../src/lib/route-table';
 export {
   isJsonLdObject,
@@ -88,9 +92,20 @@ export {
   type RouteModuleResolver,
 } from './analog/route-builder';
 export { RouterLink, RouterLinkActive, RouterOutlet } from './directives';
+export type { ErrorBoundaryOptions } from './features/error_boundary';
 export type { ComponentInputBindingOptions } from './features/input_binding';
+export {
+  NoPreloading,
+  PreloadAllModules,
+  PreloadingStrategy,
+} from './features/preloading';
+export { nonBlocking } from './features/resources';
 export type { InMemoryScrollingOptions } from './features/scrolling';
 export { DefaultTitleStrategy, TitleStrategy } from './features/title';
+export type {
+  ViewTransitionInfo,
+  ViewTransitionsFeatureOptions,
+} from './features/view_transition';
 export {
   ActivatedRoute,
   EventType,
@@ -116,6 +131,8 @@ export {
   type QueryParamsHandling,
   type RedirectFunction,
   type ResolveFn,
+  type ResourceContext,
+  type ResourceResult,
   type Route,
   type RouteMatch,
   type RouterConfigOptions,
@@ -127,9 +144,14 @@ export {
 export {
   provideRouter,
   RouterFeatureKind,
+  withAutoCleanupInjectors,
   withComponentInputBinding,
+  withDebugRoutes,
+  withDebugTracing,
   withDisabledInitialNavigation,
   withEnabledBlockingInitialNavigation,
+  withErrorBoundaries,
+  withExperimentalAutoCleanupInjectors,
   withGuards,
   withHashLocation,
   withInMemoryScrolling,
@@ -137,9 +159,12 @@ export {
   withMetaTags,
   withNavigationErrorHandler,
   withNavigationEvents,
+  withPreloading,
   withResolvers,
   withRouterConfig,
+  withRouterResources,
   withTitleStrategy,
+  withViewTransitions,
   type RouterFeature,
 } from './provide_router';
 export { Router } from './router';

@@ -4,6 +4,7 @@ import {
   EnvironmentProviders,
   InjectionToken,
   Provider,
+  Resource,
   signal,
   Signal,
   Type,
@@ -15,6 +16,14 @@ import type { Observable } from 'rxjs';
 import { convertToParamMap, ParamMap, Params, UrlTree } from './url';
 
 export type Data = Record<string | symbol, any>;
+export type ResourceResult = Record<string, Resource<unknown>>;
+export interface ResourceContext {
+  readonly params: Signal<Params>;
+  readonly queryParams: Signal<Params>;
+  readonly fragment: Signal<string | null>;
+  readonly data: Signal<Data>;
+  readonly resources: Signal<ResourceResult>;
+}
 export type MaybeAsync<T> = T | Promise<T> | Observable<T>;
 export type DefaultExport<T> = { default: T };
 export type QueryParamsHandling = 'merge' | 'preserve' | '';
@@ -68,6 +77,7 @@ export interface Route {
   pathMatch?: 'prefix' | 'full';
   matcher?: UrlMatcher;
   component?: Type<any>;
+  errorComponent?: Type<any>;
   loadComponent?: () => MaybeAsync<Type<any> | DefaultExport<Type<any>>>;
   redirectTo?: string | RedirectFunction;
   children?: Routes;
@@ -80,6 +90,9 @@ export interface Route {
   canActivateChild?: CanActivateChildFn[];
   canDeactivate?: CanDeactivateFn[];
   resolve?: Record<string | symbol, ResolveFn<any>>;
+  resources?: (
+    ctx: ResourceContext,
+  ) => ResourceResult | Promise<ResourceResult> | void;
 
   [key: symbol]: any;
 
@@ -138,10 +151,13 @@ export interface RouteMatch {
   readonly queryParams: Params;
   readonly fragment: string | null;
   data: Data;
+  resources?: ResourceResult;
   component: Type<any> | null;
   readonly injector: EnvironmentInjector;
   readonly parent: RouteMatch | null;
   children: RouteMatch[];
+  /** @internal */
+  _activatedRoute?: ActivatedRoute;
 }
 
 export class ActivatedRoute {
@@ -149,6 +165,16 @@ export class ActivatedRoute {
   readonly _m: WritableSignal<RouteMatch>;
   /** @internal */
   _c: ActivatedRoute[] = [];
+  /** @internal */
+  _localInjector?: EnvironmentInjector;
+  /** @internal */
+  _ownResources?: ResourceResult;
+  /** @internal */
+  _ownRawResourcesSignal?: WritableSignal<ResourceResult | undefined>;
+  /** @internal */
+  _resourceContextSignal?: Signal<ResourceResult>;
+
+  resources?: ResourceResult;
 
   declare readonly url: Signal<readonly string[]>;
   declare readonly params: Signal<Params>;

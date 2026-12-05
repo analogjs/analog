@@ -8,6 +8,7 @@
  * same `AnalogRouteTable` augmentation emitted into `src/routeTree.gen.d.ts`.
  */
 
+import type { Resource, WritableResource } from '@angular/core';
 import type { Observable } from 'rxjs';
 
 /**
@@ -219,6 +220,38 @@ export type RouteDataOutput<P extends string> = P extends keyof AnalogRouteTable
       Omit<InheritedRouteData<PageRouteMetas<P>>, 'load'> & PageLoadData<P>
     >
   : Record<string, unknown>;
+
+type RouteResourceMap<Meta> = Meta extends {
+  resources?: (ctx: never) => infer R;
+}
+  ? Awaited<R> extends Record<PropertyKey, unknown>
+    ? Awaited<R>
+    : EmptyObject
+  : EmptyObject;
+
+type InheritedRouteResources<Metas, Resources = EmptyObject> = Metas extends [
+  infer Meta,
+  ...infer Rest,
+]
+  ? InheritedRouteResources<
+      Rest,
+      Merge<Resources, RouteResourceMap<Exclude<Meta, RedirectMetaLike>>>
+    >
+  : Resources;
+
+type FallbackRouteResourceResult = Record<
+  string,
+  Resource<unknown> & Pick<WritableResource<unknown>, 'reload'>
+>;
+
+/**
+ * Resources for a page route: `routeMeta.resources` results from its ancestor
+ * layouts and the page, with nearer keys overriding outer keys.
+ */
+export type RouteResourcesOutput<P extends string> =
+  P extends keyof AnalogRouteTable
+    ? Simplify<InheritedRouteResources<PageRouteMetas<P>>>
+    : FallbackRouteResourceResult;
 
 type SplitPath<S extends string> = S extends ''
   ? []

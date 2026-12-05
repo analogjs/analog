@@ -66,12 +66,17 @@ modules under `packages/router/signals/src`:
 | `router_scroller.ts`, `provide_router.ts` (scrolling)                                                                      | `features/scrolling.ts`                       |
 | `router_state.ts` (title), `title_strategy.ts`                                                                             | `features/title.ts`                           |
 | `directives/router_outlet.ts` / `provide_router.ts` (component input binding)                                              | `features/input_binding.ts`                   |
+| `router_error_boundary.ts`                                                                                                 | `features/error_boundary.ts`                  |
+| `utils/view_transition.ts`                                                                                                 | `features/view_transition.ts`                 |
+| `router_preloader.ts`                                                                                                      | `features/preloading.ts`                      |
+| `route_injector_cleanup.ts`                                                                                                | `features/auto_cleanup.ts`                    |
+| `router_resource.ts`, `operators/setup_and_run_resources.ts`                                                               | `features/resources.ts`                       |
 | `provide_router.ts`, `router_config_loader.ts`                                                                             | `provide_router.ts`, `tokens.ts`              |
 
 `packages/router/signals/src/analog/**` is the Analog-specific integration layer (file routing,
-`injectLoad`, `injectParams`, `injectQuery`, `injectRouteData`, `injectNavigate`, `LinkTo`,
-`FormAction`, `withMetaTags`, `withJsonLd`, `withRequestContext`) and has no `@angular/router`
-counterpart.
+`injectLoad`, `injectParams`, `injectQuery`, `injectRouteData`, `injectResources`,
+`injectRouteResources`, `injectNavigate`, `LinkTo`, `FormAction`, `withDebugRoutes`, `withMetaTags`,
+`withJsonLd`, `withRequestContext`) and has no `@angular/router` counterpart.
 
 ### Explicit non-goals (skip during `graft sync`)
 
@@ -80,11 +85,9 @@ Classify upstream commits as **skip (out of scope)** when they only affect:
 - RxJS observable pipeline internals (`events$`, `Subject`, `switchMap`, operator refactors)
 - Auxiliary / named outlets and multi-outlet URL trees
 - `RouterModule`, NgModule providers, or `RouterTestingModule`
-- `RouteReuseStrategy`, `DetachedRouteHandle`, `PreloadingStrategy`, `RouterPreloader`, or
-  `UrlHandlingStrategy`
+- `RouteReuseStrategy`, `DetachedRouteHandle`, or `UrlHandlingStrategy`
 - Deprecated class-based guards/resolvers (`CanActivate`, `Resolve`, etc.)
-- `ViewTransitions` or `experimentalPlatformNavigation` internals unless those features are
-  explicitly added to `@analogjs/router/signals`
+- `experimentalPlatformNavigation` internals unless explicitly added to `@analogjs/router/signals`
 
 ## Anchors
 

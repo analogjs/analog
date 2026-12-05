@@ -5,6 +5,7 @@ import type {
   RouteDataOutput,
   RouteParamsOutput,
   RouteQueryOutput,
+  RouteResourcesOutput,
 } from '../../../src/lib/route-table';
 import { ActivatedRoute, Data } from '../models';
 import type { Params } from '../url';
@@ -148,3 +149,25 @@ export function injectRouteData(
   const { route } = resolveArgs(fromOrOptions, options);
   return route.data;
 }
+
+/**
+ * Access route resources: returns resources defined on the route and its
+ * ancestor layouts via `routeMeta.resources`. Requires `withRouterResources()`.
+ */
+export function injectResources<P extends AnalogRoutePath>(
+  from: P,
+  options?: InjectOptions,
+): RouteResourcesOutput<P>;
+/** Access untyped route resources. */
+export function injectResources(
+  options?: InjectOptions,
+): RouteResourcesOutput<string>;
+export function injectResources(
+  fromOrOptions?: string | InjectOptions,
+  options?: InjectOptions,
+): unknown {
+  const { route } = resolveArgs(fromOrOptions, options);
+  return route.resources ?? {};
+}
+
+export { injectResources as injectRouteResources };
