@@ -20,19 +20,38 @@ import {
   Type,
 } from '@angular/core';
 
+import { createDebugRoutesConfig } from './analog/debug';
 import { createJsonLdHook } from './analog/json-ld';
 import { createMetaTagsHook } from './analog/meta-tags';
+import { createAutoCleanupHook } from './features/auto_cleanup';
+import {
+  createErrorBoundaryHandler,
+  ErrorBoundaryOptions,
+} from './features/error_boundary';
 import { provideEventsHook } from './features/events';
 import { createGuardsHook } from './features/guards';
 import {
   ComponentInputBindingOptions,
   createInputBinder,
 } from './features/input_binding';
+import {
+  createPreloadingHook,
+  PreloadingStrategy,
+} from './features/preloading';
 import { createResolversHook } from './features/resolvers';
+import {
+  createResourceOutletBindingEffects,
+  createResourcesHook,
+} from './features/resources';
 import { createScroller, InMemoryScrollingOptions } from './features/scrolling';
 import { DefaultTitleStrategy, TitleStrategy } from './features/title';
 import {
+  createViewTransitionsHook,
+  ViewTransitionsFeatureOptions,
+} from './features/view_transition';
+import {
   ActivatedRoute,
+  EventType,
   ROUTER_CONFIGURATION,
   RouterConfigOptions,
   ROUTES,
@@ -41,10 +60,12 @@ import {
 import { Router } from './router';
 import {
   BOOTSTRAP_DONE,
+  ERROR_BOUNDARY_HANDLER,
   INITIAL_NAVIGATION_MODE,
   INPUT_BINDER_FEATURE,
   NavigationErrorHandlerFn,
   ROUTER_HOOKS,
+  ROUTER_RESOURCES_FEATURE,
   RouterHook,
 } from './tokens';
 
@@ -67,7 +88,14 @@ export const RouterFeatureKind: {
   readonly EnabledBlockingInitialNavigation: 10;
   readonly MetaTags: 11;
   readonly JsonLd: 12;
+  readonly RouterResources: 13;
+  readonly ErrorBoundaries: 14;
+  readonly ViewTransitions: 15;
+  readonly Preloading: 16;
+  readonly DebugTracing: 17;
+  readonly AutoCleanupInjectors: 18;
   readonly ExtraRoutes: 100;
+  readonly DebugRoutes: 101;
   readonly RequestContext: 102;
 } = {
   Guards: 0,
@@ -83,7 +111,14 @@ export const RouterFeatureKind: {
   EnabledBlockingInitialNavigation: 10,
   MetaTags: 11,
   JsonLd: 12,
+  RouterResources: 13,
+  ErrorBoundaries: 14,
+  ViewTransitions: 15,
+  Preloading: 16,
+  DebugTracing: 17,
+  AutoCleanupInjectors: 18,
   ExtraRoutes: 100,
+  DebugRoutes: 101,
   RequestContext: 102,
 } as const;
 export type RouterFeatureKind =
@@ -293,5 +328,110 @@ export function withEnabledBlockingInitialNavigation(): RouterFeature<
         });
       });
     }),
+  ]);
+}
+
+export function withErrorBoundaries(
+  options?: ErrorBoundaryOptions,
+): RouterFeature<typeof RouterFeatureKind.ErrorBoundaries> {
+  return feat(RouterFeatureKind.ErrorBoundaries, [
+    {
+      provide: ERROR_BOUNDARY_HANDLER,
+      useFactory: () => createErrorBoundaryHandler(options),
+    },
+  ]);
+}
+
+export function withViewTransitions(
+  options?: ViewTransitionsFeatureOptions,
+): RouterFeature<typeof RouterFeatureKind.ViewTransitions> {
+  return feat(RouterFeatureKind.ViewTransitions, [
+    {
+      provide: ROUTER_HOOKS,
+      multi: true,
+      useFactory: () => createViewTransitionsHook(options),
+    },
+  ]);
+}
+
+export function withPreloading(
+  preloadingStrategy: Type<PreloadingStrategy>,
+): RouterFeature<typeof RouterFeatureKind.Preloading> {
+  return feat(RouterFeatureKind.Preloading, [
+    { provide: PreloadingStrategy, useExisting: preloadingStrategy },
+    { provide: ROUTER_HOOKS, multi: true, useFactory: createPreloadingHook },
+  ]);
+}
+
+const EVENT_NAMES: Record<number, string> = {
+  [EventType.NavigationStart]: 'NavigationStart',
+  [EventType.RoutesRecognized]: 'RoutesRecognized',
+  [EventType.NavigationEnd]: 'NavigationEnd',
+  [EventType.NavigationCancel]: 'NavigationCancel',
+  [EventType.NavigationError]: 'NavigationError',
+  [EventType.NavigationSkipped]: 'NavigationSkipped',
+  [EventType.Scroll]: 'Scroll',
+};
+
+export function withDebugTracing(): RouterFeature<
+  typeof RouterFeatureKind.DebugTracing
+> {
+  return feat(RouterFeatureKind.DebugTracing, [
+    ...provideEventsHook(),
+    {
+      provide: ENVIRONMENT_INITIALIZER,
+      multi: true,
+      useFactory: () => {
+        const router = inject(Router);
+        const destroyRef = inject(DestroyRef);
+        return () => {
+          const unsub = router.onEvent((e) => {
+            console.group(
+              `Router Event: ${EVENT_NAMES[e.type] ?? String(e.type)}`,
+            );
+            console.log(e);
+            console.groupEnd();
+          });
+          destroyRef.onDestroy(unsub);
+        };
+      },
+    },
+  ]);
+}
+
+export function withAutoCleanupInjectors(): RouterFeature<
+  typeof RouterFeatureKind.AutoCleanupInjectors
+> {
+  return feat(RouterFeatureKind.AutoCleanupInjectors, [
+    { provide: ROUTER_HOOKS, multi: true, useFactory: createAutoCleanupHook },
+  ]);
+}
+
+/** @deprecated Use `withAutoCleanupInjectors` instead. */
+export function withExperimentalAutoCleanupInjectors(): RouterFeature<
+  typeof RouterFeatureKind.AutoCleanupInjectors
+> {
+  return withAutoCleanupInjectors();
+}
+
+export function withRouterResources(): RouterFeature<
+  typeof RouterFeatureKind.RouterResources
+> {
+  return feat(RouterFeatureKind.RouterResources, [
+    {
+      provide: ROUTER_RESOURCES_FEATURE,
+      useValue: {
+        bindOutletResources: createResourceOutletBindingEffects,
+      },
+    },
+    { provide: ROUTER_HOOKS, multi: true, useFactory: createResourcesHook },
+  ]);
+}
+
+export function withDebugRoutes(): RouterFeature<
+  typeof RouterFeatureKind.DebugRoutes
+> {
+  return feat(RouterFeatureKind.DebugRoutes, [
+    { provide: ROUTES, useValue: createDebugRoutesConfig(), multi: true },
   ]);
 }

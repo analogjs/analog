@@ -1,6 +1,7 @@
 import {
   effect,
   EffectRef,
+  inject,
   Injector,
   reflectComponentType,
   untracked,
@@ -8,7 +9,11 @@ import {
 
 import type { RouterOutlet } from '../directives';
 import type { Data, RouteMatch } from '../models';
-import type { InputBinderImpl } from '../tokens';
+import {
+  InputBinderImpl,
+  ROUTER_RESOURCES_FEATURE,
+  RouterResourcesFeatureImpl,
+} from '../tokens';
 
 export interface ComponentInputBindingOptions {
   queryParams?: boolean;
@@ -17,15 +22,22 @@ export interface ComponentInputBindingOptions {
 
 export function createInputBinder(
   options: ComponentInputBindingOptions = {},
+  resourcesFeature: RouterResourcesFeatureImpl | null = inject(
+    ROUTER_RESOURCES_FEATURE,
+    { optional: true },
+  ),
 ): InputBinderImpl {
   const incQ = options.queryParams ?? true;
   const alwaysUndef =
     (options.unmatchedInputBehavior ?? 'alwaysUndefined') === 'alwaysUndefined';
-  const fx = new Map<RouterOutlet, EffectRef>();
+  const fx = new Map<RouterOutlet, EffectRef[]>();
   const seenMap = new Map<RouterOutlet, Set<string>>();
 
   const unbind = (o: RouterOutlet) => {
-    fx.get(o)?.destroy();
+    const refs = fx.get(o);
+    if (refs) {
+      for (const ref of refs) ref.destroy();
+    }
     fx.delete(o);
     seenMap.delete(o);
   };
@@ -34,7 +46,22 @@ export function createInputBinder(
     bind(outlet: RouterOutlet, injector: Injector): void {
       unbind(outlet);
       const route = outlet.activatedRoute;
-      if (!route) return;
+      const initialRef = outlet.activatedComponentRef;
+      if (!route || !initialRef) return;
+
+      const createdEffects: EffectRef[] = [];
+      let handledResourceKeys: Set<string> | null = null;
+      if (resourcesFeature) {
+        const res = resourcesFeature.bindOutletResources(
+          initialRef,
+          route,
+          outlet.isErrorComponentActive,
+        );
+        createdEffects.push(...res.createdEffects);
+        if (res.handledKeys.length) {
+          handledResourceKeys = new Set(res.handledKeys);
+        }
+      }
 
       const apply = (m: RouteMatch) => {
         const ref = outlet.activatedComponentRef;
@@ -48,11 +75,14 @@ export function createInputBinder(
           ...(incQ ? m.queryParams : undefined),
           ...m.params,
           ...m.data,
+          ...(m.resources ?? route.resources),
         };
         let seen = seenMap.get(outlet);
         if (!seen) seenMap.set(outlet, (seen = new Set()));
         for (const k of Object.keys(merged)) seen.add(k);
         for (const { templateName: k } of mirror.inputs) {
+          if (outlet.isErrorComponentActive && k === 'error') continue;
+          if (handledResourceKeys?.has(k)) continue;
           const v = merged[k];
           if (v !== undefined || alwaysUndef || seen.has(k)) {
             ref.setInput(k, v);
@@ -62,8 +92,7 @@ export function createInputBinder(
 
       apply(route.snapshot);
       let init = true;
-      fx.set(
-        outlet,
+      createdEffects.push(
         effect(
           () => {
             const m = route._m();
@@ -73,6 +102,7 @@ export function createInputBinder(
           { injector },
         ),
       );
+      fx.set(outlet, createdEffects);
     },
     unbind,
   };

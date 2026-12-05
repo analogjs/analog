@@ -169,6 +169,12 @@ export class Router {
               `[Analog] Route "${url}" defines routeMeta.jsonLd, but withJsonLd() is not configured. Add withJsonLd() to provideFileRouter() / provideRouter().`,
             );
           }
+          if (!enabledKinds.has(13) && r.resources) {
+            warnOnce(
+              'resources',
+              `[Analog] Route "${url}" defines route resources, but withRouterResources() is not configured. Add withRouterResources() to provideFileRouter() / provideRouter().`,
+            );
+          }
         }
         for (const c of m.children) walk(c);
       };
@@ -267,6 +273,10 @@ export class Router {
         ctx.outlet?.deactivate();
         ctx.route = null;
       }
+      if (route._localInjector) {
+        route._localInjector.destroy();
+        route._localInjector = undefined;
+      }
     };
 
     const activate = (
@@ -290,7 +300,9 @@ export class Router {
       }
       if (prev) deactivate(prev, ctx);
 
-      const nr = new ActivatedRoute(nm, curr);
+      const nr = nm._activatedRoute ?? new ActivatedRoute(nm, curr);
+      nm._activatedRoute = undefined;
+      nr._m.set(nm);
       curr._c = [nr];
       if (nm.component) {
         ctx.route = nr;
@@ -425,6 +437,16 @@ export class Router {
         if (this._afterPreactivation) {
           await this._afterPreactivation();
           if (stale()) return false;
+        }
+
+        for (const h of hooks) {
+          if (h.beforeActivate) {
+            await h.beforeActivate(ctx);
+            if (stale()) {
+              cancel(1);
+              return false;
+            }
+          }
         }
 
         abortable = false;

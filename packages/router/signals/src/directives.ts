@@ -9,6 +9,7 @@ import {
   effect,
   ElementRef,
   EnvironmentInjector,
+  ErrorDetails,
   ErrorHandler,
   EventEmitter,
   HostAttributeToken,
@@ -25,6 +26,7 @@ import {
   signal,
   Signal,
   SimpleChanges,
+  Type,
   untracked,
   ViewContainerRef,
 } from '@angular/core';
@@ -32,7 +34,11 @@ import {
 import { ActivatedRoute, QueryParamsHandling } from './models';
 import { OutletContext } from './outlet_context';
 import { Router } from './router';
-import { INPUT_BINDER_FEATURE, ROUTER_OUTLET_DATA } from './tokens';
+import {
+  ERROR_BOUNDARY_HANDLER,
+  INPUT_BINDER_FEATURE,
+  ROUTER_OUTLET_DATA,
+} from './tokens';
 import {
   containsTree,
   exactMatchOptions,
@@ -43,6 +49,10 @@ import {
   UrlTree,
 } from './url';
 
+declare const ngDevMode: boolean | undefined;
+
+let warnedMissingErrorBoundaries = false;
+
 @Directive({
   selector: 'router-outlet',
   exportAs: 'outlet',
@@ -50,6 +60,8 @@ import {
 export class RouterOutlet implements OnInit, OnDestroy {
   private _ref: ComponentRef<any> | null = null;
   private _route: ActivatedRoute | null = null;
+  /** @internal */
+  isErrorComponentActive = false;
 
   readonly routerOutletData: InputSignal<unknown> = input<unknown>();
   @Output('activate') activateEvents: EventEmitter<any> =
@@ -61,6 +73,7 @@ export class RouterOutlet implements OnInit, OnDestroy {
   private readonly _vcr = inject(ViewContainerRef);
   private readonly _cdr = inject(ChangeDetectorRef);
   private readonly _ib = inject(INPUT_BINDER_FEATURE, { optional: true });
+  private readonly _eb = inject(ERROR_BOUNDARY_HANDLER, { optional: true });
 
   get activatedComponentRef(): ComponentRef<any> | null {
     return this._ref;
@@ -89,25 +102,36 @@ export class RouterOutlet implements OnInit, OnDestroy {
   }
 
   deactivate(): void {
-    const ref = this._ref;
     this._route = null;
+    this.destroyActivatedComponent();
+  }
+
+  /** @internal */
+  destroyActivatedComponent(): void {
+    const ref = this._ref;
     if (!ref) return;
+    const wasError = this.isErrorComponentActive;
     this._ib?.unbind(this);
     ref.destroy();
     this._ref = null;
-    this.deactivateEvents.emit(ref.instance);
+    this.isErrorComponentActive = false;
+    if (!wasError) {
+      this.deactivateEvents.emit(ref.instance);
+    }
   }
 
-  activateWith(
+  /** @internal */
+  activateComponent(
+    component: Type<any>,
     route: ActivatedRoute,
     environmentInjector: EnvironmentInjector,
-  ): void {
-    this._route = route;
+    onError?: (error: Error, details?: ErrorDetails) => void,
+  ): ComponentRef<any> {
     const vcr = this._vcr;
     const parent = vcr.injector;
     const childCtx = this._ctx.getOrCreateChild();
     const outletData = this.routerOutletData;
-    const ref = vcr.createComponent(route.snapshot.component!, {
+    const ref = vcr.createComponent(component, {
       index: vcr.length,
       injector: {
         get: (t: any, nf?: any) =>
@@ -120,9 +144,54 @@ export class RouterOutlet implements OnInit, OnDestroy {
                 : parent.get(t, nf),
       },
       environmentInjector,
+      onError,
     });
     this._ref = ref;
     this._ib?.bind(this, parent);
+    return ref;
+  }
+
+  activateWith(
+    route: ActivatedRoute,
+    environmentInjector: EnvironmentInjector,
+  ): void {
+    this._route = route;
+    this.isErrorComponentActive = false;
+    const eb = this._eb;
+    if (
+      (typeof ngDevMode === 'undefined' || ngDevMode) &&
+      !eb &&
+      route.snapshot.route?.errorComponent &&
+      !warnedMissingErrorBoundaries
+    ) {
+      warnedMissingErrorBoundaries = true;
+      console.warn(
+        `[Analog] Route "${route.snapshot.route.path ?? ''}" defines an errorComponent, but withErrorBoundaries() is not configured. Add withErrorBoundaries() to provideFileRouter() / provideRouter().`,
+      );
+    }
+
+    const onError = eb
+      ? (error: Error, details?: ErrorDetails) =>
+          eb.handleError(error, details, this, route, environmentInjector)
+      : undefined;
+
+    let ref: ComponentRef<any>;
+    try {
+      ref = this.activateComponent(
+        route.snapshot.component!,
+        route,
+        environmentInjector,
+        onError,
+      );
+    } catch (error: any) {
+      if (onError) {
+        onError(error);
+        this._cdr.markForCheck();
+        return;
+      }
+      throw error;
+    }
+
     this._cdr.markForCheck();
     this.activateEvents.emit(ref.instance);
   }

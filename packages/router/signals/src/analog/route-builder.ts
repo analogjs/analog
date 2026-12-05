@@ -192,6 +192,7 @@ export function toRouteConfig(routeMeta: RouteMeta | undefined): Route {
 export function createRoutes<TFile>(
   files: Record<string, () => Promise<TFile>>,
   resolveModule: RouteModuleResolver<TFile>,
+  debug = false,
 ): Route[] {
   const filenames = Object.keys(files).sort((a, b) => {
     return getCollisionPriority(a) - getCollisionPriority(b);
@@ -271,7 +272,7 @@ export function createRoutes<TFile>(
   );
   sortRawRoutes(rawRoutes);
 
-  return toRoutes(rawRoutes, files, resolveModule);
+  return toRoutes(rawRoutes, files, resolveModule, debug);
 }
 
 function getCollisionPriority(filename: string): number {
@@ -320,18 +321,19 @@ function toRoutes<TFile>(
   rawRoutes: RawRoute[],
   files: Record<string, () => Promise<TFile>>,
   resolveModule: RouteModuleResolver<TFile>,
+  debug = false,
 ): Route[] {
   const routes: Route[] = [];
 
   for (const rawRoute of rawRoutes) {
     const children: Route[] | undefined =
       rawRoute.children.length > 0
-        ? toRoutes(rawRoute.children, files, resolveModule)
+        ? toRoutes(rawRoute.children, files, resolveModule, debug)
         : undefined;
     let module: RouteModuleFactory | undefined;
     let analogMeta: { endpoint: string; endpointKey: string } | undefined;
 
-    if (rawRoute.filename) {
+    if (rawRoute.filename && !debug) {
       module = resolveModule(rawRoute.filename, files[rawRoute.filename]);
 
       if (/\.page\.(?:ts|tsrx)$/.test(rawRoute.filename)) {
@@ -402,6 +404,12 @@ function toRoutes<TFile>(
         }
       : {
           path: rawRoute.segment,
+          ...(debug
+            ? {
+                filename: rawRoute.filename ? rawRoute.filename : undefined,
+                isLayout: !!(children && children.length > 0),
+              }
+            : {}),
           children,
         };
 
