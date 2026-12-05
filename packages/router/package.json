@@ -31,6 +31,11 @@
       "import": "./dist/fesm2022/analogjs-router-tanstack-query.mjs",
       "default": "./dist/fesm2022/analogjs-router-tanstack-query.mjs"
     },
+    "./tanstack-query/signals": {
+      "types": "./dist/types/tanstack-query/signals/src/index.d.ts",
+      "import": "./dist/fesm2022/analogjs-router-tanstack-query-signals.mjs",
+      "default": "./dist/fesm2022/analogjs-router-tanstack-query-signals.mjs"
+    },
     "./tanstack-query/server": {
       "types": "./dist/types/tanstack-query/server/src/index.d.ts",
       "import": "./dist/fesm2022/analogjs-router-tanstack-query-server.mjs",
