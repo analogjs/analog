@@ -1,3 +1,9 @@
+# [3.1.0-beta.15](https://github.com/analogjs/analog/compare/v3.1.0-beta.14...v3.1.0-beta.15) (2026-12-05)
+
+### Bug Fixes
+
+- **router:** use v{version} tag in angular-router-signals-parity graft ([#2927](https://github.com/analogjs/analog/issues/2927)) ([175c126](https://github.com/analogjs/analog/commit/175c12616bd11939edf1c1d77566423d88a7a5d3))
+
 # [3.1.0-beta.14](https://github.com/analogjs/analog/compare/v3.1.0-beta.13...v3.1.0-beta.14) (2026-12-04)
 
 ### Features
