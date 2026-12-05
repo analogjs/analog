@@ -2,7 +2,7 @@
 id: angular-router-signals-parity
 rootstock:
   package: '@angular/router'
-  verified: 22.3.0
+  verified: 22.3.2
 mechanism: watch
 watch:
   upstream: https://github.com/angular/angular.git
@@ -101,3 +101,9 @@ Classify upstream commits as **skip (out of scope)** when they only affect:
 
 - 2026-12-04: Watch graft created and verified against `@angular/router@22.3.0` as the initial
   baseline for `@analogjs/router/signals`.
+- 2026-12-05: Verified against `@angular/router@22.3.2`. `b8bb5ebc4a` (error boundary
+  `RedirectCommand` handling) is already implemented in `features/error_boundary.ts` (#2933).
+  Skipped `983d87d856` (return `NoMatch` instead of throwing; matcher already returns rather than
+  throwing), `7af30a9943` (avoid mutating `Route.resolve`; resolver hook already spreads locally),
+  `1002d09994` (docs), and `208806f9a0` (cancel transition on dispose; `dispose()` already aborts
+  via `AbortController`).
