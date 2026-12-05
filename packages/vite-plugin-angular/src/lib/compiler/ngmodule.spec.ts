@@ -644,3 +644,45 @@ describe('NgModule scope for declared (non-standalone) components', () => {
     expect(deps).not.toContain('SiblingDirective');
   });
 });
+
+describe('NgModule metadata using local arrays (#2910)', () => {
+  it('expands module-local arrays in NgModule metadata', () => {
+    const moduleSrc = `
+      import { Component, NgModule } from '@angular/core';
+
+      @Component({ selector: 'repro-a', template: 'a' })
+      export class AComponent {}
+
+      const DECLARATIONS = [AComponent];
+      const EXPORTED_DECLARATIONS = [DECLARATIONS];
+
+      @NgModule({ imports: [...DECLARATIONS], exports: [EXPORTED_DECLARATIONS] })
+      export class ReproModule {}
+
+      @NgModule({ exports: [...DECLARATIONS] })
+      export class SpreadModule {}
+    `;
+    const registry = buildRegistry({ 'app.ts': moduleSrc });
+
+    expect(registry.get('ReproModule')).toMatchObject({
+      imports: ['AComponent'],
+      exports: ['AComponent'],
+    });
+    expect(registry.get('SpreadModule')?.exports).toEqual(['AComponent']);
+
+    const result = compile(
+      `
+      import { Component } from '@angular/core';
+      import { ReproModule } from './app';
+      @Component({ selector: 'app-root', imports: [ReproModule], template: '<repro-a />' })
+      export class Root {}
+    `,
+      'main.ts',
+      registry,
+    );
+
+    expectCompiles(result);
+    expect(result).toContain('import { AComponent } from "./app";');
+    expect(result).not.toContain('import { EXPORTED_DECLARATIONS }');
+  });
+});
