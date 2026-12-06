@@ -1,5 +1,7 @@
 import { Plugin, ResolvedConfig } from 'vite';
-import { resolve, dirname, extname } from 'node:path';
+import { createRequire } from 'node:module';
+import { resolve, relative, dirname, extname } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import {
   readFileSync,
   writeFileSync,
@@ -7,6 +9,8 @@ import {
   readdirSync,
   statSync,
 } from 'node:fs';
+import MagicString from 'magic-string';
+import { parseSync } from 'oxc-parser';
 
 import { I18nOptions } from './options.js';
 
@@ -49,12 +53,27 @@ export function i18nExtractPlugin(i18nOptions: I18nOptions): Plugin {
     },
 
     async closeBundle() {
-      // Only run on the client build, not SSR
-      if (isSSRBuild) {
+      // Only run on the client build, not SSR. With the Vite Environment API,
+      // closeBundle also runs for server/nitro environments where top-level
+      // config.build.ssr is false.
+      const environment = (
+        this as {
+          environment?: {
+            config: { consumer?: string; build: { outDir: string } };
+          };
+        }
+      ).environment;
+      if (
+        isSSRBuild ||
+        (environment && environment.config.consumer !== 'client')
+      ) {
         return;
       }
 
-      const outDir = resolve(config.root, config.build.outDir);
+      const outDir = resolve(
+        config.root,
+        environment?.config.build.outDir ?? config.build.outDir,
+      );
       const jsFiles = collectJsFiles(outDir);
       const filesWithLocalize = jsFiles.filter((file) => {
         const content = readFileSync(file, 'utf-8');
@@ -112,24 +131,39 @@ export interface ExtractedMessage {
 
 /**
  * Extracts messages using @angular/localize/tools MessageExtractor.
- * Throws if the package is not installed.
+ * Throws if the package cannot be resolved from the application root.
+ *
+ * `@angular/localize` is not a dependency of `@analogjs/platform`, so it is
+ * resolved from `basePath` rather than via a bare import from this package
+ * (which fails under strict pnpm node_modules layouts).
  */
-async function extractWithLocalizeTools(
+export async function extractWithLocalizeTools(
   files: string[],
   basePath: string,
 ): Promise<ExtractedMessage[]> {
-  // @ts-expect-error - @angular/localize/tools is an optional dependency
-  const localizeToolsPkg = '@angular/localize/tools';
-  const localizeTools = await import(/* @vite-ignore */ localizeToolsPkg);
-  const { MessageExtractor, ɵParsedMessage } = localizeTools as any;
+  const appRequire = createRequire(resolve(basePath, 'package.json'));
+  const localizeTools = await import(
+    /* @vite-ignore */ pathToFileURL(
+      appRequire.resolve('@angular/localize/tools'),
+    ).href
+  );
+  const { MessageExtractor } = localizeTools as {
+    MessageExtractor: new (
+      fs: unknown,
+      logger: unknown,
+      config: { basePath: string; useSourceMaps: boolean },
+    ) => {
+      extractMessages(
+        filename: string,
+      ): Array<{ id: string; text: string; description?: string }>;
+    };
+  };
 
   const fs = {
-    readFile: (path: string) => readFileSync(path, 'utf-8'),
+    readFile: (path: string) =>
+      normalizeLocalizeTemplateArrays(path, readFileSync(path, 'utf-8')),
     readFileBuffer: (path: string) => readFileSync(path),
-    relative: (from: string, to: string) => {
-      const { relative } = require('node:path');
-      return relative(from, to);
-    },
+    relative: (from: string, to: string) => relative(from, to),
     resolve: (...paths: string[]) => resolve(...paths),
     exists: (path: string) => {
       try {
@@ -160,25 +194,142 @@ async function extractWithLocalizeTools(
   });
 
   const messages: ExtractedMessage[] = [];
+  const seen = new Set<string>();
 
   for (const file of files) {
+    let parsed: Array<{ id: string; text: string; description?: string }>;
     try {
-      const extracted = extractor.extractMessages(file);
-      if (extracted?.messages) {
-        for (const msg of extracted.messages) {
-          messages.push({
-            id: msg.id || msg.customId || msg.messageString,
-            text: msg.messageString || msg.text || '',
-            description: msg.description,
-          });
-        }
+      parsed = extractor.extractMessages(file);
+    } catch (error) {
+      console.warn(
+        `[@analogjs/platform] Skipped i18n extraction for ${file}: ${error}`,
+      );
+      continue;
+    }
+
+    for (const msg of parsed) {
+      if (!msg.id || seen.has(msg.id)) {
+        continue;
       }
-    } catch {
-      // Skip files that can't be parsed
+      seen.add(msg.id);
+      messages.push({
+        id: msg.id,
+        text: msg.text,
+        description: msg.description || undefined,
+      });
     }
   }
 
   return messages;
+}
+
+/**
+ * Rewrites no-substitution template literal elements inside downleveled
+ * `$localize(...)` message-parts arrays back to string literals.
+ *
+ * Vite 8 / Rolldown's OXC minifier rewrites `[":@@id:text"]` inside template
+ * helper calls to ``[`:@@id:text`]``, which Angular's `MessageExtractor`
+ * rejects because it only accepts `StringLiteral` array elements.
+ */
+function normalizeLocalizeTemplateArrays(
+  filename: string,
+  code: string,
+): string {
+  if (!code.includes('$localize') || !code.includes('`')) {
+    return code;
+  }
+
+  const parsed = parseSync(filename, code, { lang: 'js' });
+  if (parsed.errors.length > 0) {
+    return code;
+  }
+
+  let magic: MagicString | undefined;
+  const rewritten = new Set<number>();
+  const localizeArgs: unknown[] = [];
+  const stack: unknown[] = [parsed.program];
+
+  const pushChildren = (record: Record<string, unknown>, target: unknown[]) => {
+    for (const value of Object.values(record)) {
+      if (Array.isArray(value)) {
+        for (const item of value) {
+          if (item && typeof item === 'object' && 'type' in item) {
+            target.push(item);
+          }
+        }
+      } else if (value && typeof value === 'object' && 'type' in value) {
+        target.push(value);
+      }
+    }
+  };
+
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (!node || typeof node !== 'object') {
+      continue;
+    }
+
+    const record = node as Record<string, unknown>;
+    if (
+      record['type'] === 'CallExpression' &&
+      (record['callee'] as Record<string, unknown> | undefined)?.['type'] ===
+        'Identifier' &&
+      (record['callee'] as Record<string, unknown>)['name'] === '$localize' &&
+      Array.isArray(record['arguments']) &&
+      record['arguments'].length > 0
+    ) {
+      localizeArgs.push(record['arguments'][0]);
+    }
+
+    pushChildren(record, stack);
+  }
+
+  while (localizeArgs.length > 0) {
+    const node = localizeArgs.pop();
+    if (!node || typeof node !== 'object') {
+      continue;
+    }
+
+    const record = node as Record<string, unknown>;
+    if (
+      record['type'] === 'ArrayExpression' &&
+      Array.isArray(record['elements'])
+    ) {
+      for (const element of record['elements']) {
+        if (!element || typeof element !== 'object') {
+          continue;
+        }
+        const el = element as Record<string, unknown>;
+        if (
+          el['type'] === 'TemplateLiteral' &&
+          Array.isArray(el['expressions']) &&
+          el['expressions'].length === 0 &&
+          Array.isArray(el['quasis']) &&
+          el['quasis'].length === 1
+        ) {
+          const quasi = el['quasis'][0] as {
+            value?: { cooked?: string | null };
+          };
+          const cooked = quasi?.value?.cooked;
+          if (
+            typeof cooked === 'string' &&
+            typeof el['start'] === 'number' &&
+            typeof el['end'] === 'number' &&
+            !rewritten.has(el['start'])
+          ) {
+            rewritten.add(el['start']);
+            magic ??= new MagicString(code);
+            magic.overwrite(el['start'], el['end'], JSON.stringify(cooked));
+          }
+        }
+      }
+      continue;
+    }
+
+    pushChildren(record, localizeArgs);
+  }
+
+  return magic ? magic.toString() : code;
 }
 
 /**

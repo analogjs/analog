@@ -317,7 +317,7 @@ When `extract` is configured, a production build (`npm run build`) will scan the
 
 ### Extraction with `@angular/localize/tools`
 
-If `@angular/localize` is installed, Analog uses its `MessageExtractor` for accurate extraction with full source map support. If the package is not installed, a built-in regex-based extractor is used as a fallback.
+If `@angular/localize` is installed, Analog uses its `MessageExtractor` for accurate extraction, including compiled template `i18n` messages. If the package is not installed, a built-in regex-based extractor is used as a fallback.
 
 For the best results, install `@angular/localize`:
 
