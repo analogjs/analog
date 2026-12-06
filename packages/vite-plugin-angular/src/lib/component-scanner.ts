@@ -336,6 +336,9 @@ export class ComponentScanner {
     if (!this.registry.has(entry.className)) {
       this.registry.set(entry.className, entry);
     }
+    if (entry.exportName && !this.registry.has(entry.exportName)) {
+      this.registry.set(entry.exportName, entry);
+    }
   }
 
   private resolveExportedEntry(

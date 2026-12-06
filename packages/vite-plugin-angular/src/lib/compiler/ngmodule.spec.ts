@@ -3,6 +3,7 @@ import { parseSync } from 'oxc-parser';
 import { transformSync } from 'oxc-transform';
 import { compileCode as compile } from './test-helpers';
 import { expectCompiles, buildRegistry } from './test-helpers';
+import { scanDtsFile } from './dts-reader';
 
 describe('@NgModule', () => {
   it('compiles a basic NgModule', () => {
@@ -726,5 +727,164 @@ describe('NgModule metadata using local arrays (#2910)', () => {
     expect(result).toMatch(/dependencies:[\s\S]*?SiblingDirective/);
     expect(result).toMatch(/import \{ SiblingDirective \} from/);
     expect(result).not.toContain('DECLARATIONS');
+  });
+
+  it('expands cross-file tuple arrays in NgModule exports and declarations', () => {
+    const sharedSrc = `
+      import { Component } from '@angular/core';
+      @Component({ selector: 'repro-a', template: 'a' })
+      export class AComponent {}
+      export const SHARED_DECLARATIONS = [AComponent] as const;
+    `;
+    const moduleSrc = `
+      import { NgModule } from '@angular/core';
+      import { SHARED_DECLARATIONS } from './shared';
+      @NgModule({ imports: [...SHARED_DECLARATIONS], exports: [SHARED_DECLARATIONS] })
+      export class NestedTupleModule {}
+      @NgModule({ exports: [...SHARED_DECLARATIONS] })
+      export class SpreadTupleModule {}
+      @NgModule({ exports: SHARED_DECLARATIONS })
+      export class BareTupleModule {}
+    `;
+    const registry = buildRegistry({
+      'shared.ts': sharedSrc,
+      'repro.module.ts': moduleSrc,
+    });
+
+    for (const modName of [
+      'NestedTupleModule',
+      'SpreadTupleModule',
+      'BareTupleModule',
+    ]) {
+      const result = compile(
+        `
+        import { Component } from '@angular/core';
+        import { ${modName} } from './repro.module';
+        @Component({ selector: 'app-root', imports: [${modName}], template: '<repro-a />' })
+        export class Root {}
+      `,
+        'main.ts',
+        registry,
+      );
+
+      expectCompiles(result);
+      expect(result).toContain('import { AComponent } from "./shared";');
+      expect(result).not.toContain('SHARED_DECLARATIONS');
+    }
+
+    const legacyCompSrc = `
+      import { Component } from '@angular/core';
+      @Component({ selector: 'app-x-legacy', standalone: false, template: '<div x-sib></div>' })
+      export class CrossLegacyComponent {}
+    `;
+    const legacySibSrc = `
+      import { Directive } from '@angular/core';
+      @Directive({ selector: '[x-sib]', standalone: false })
+      export class CrossSiblingDirective {}
+    `;
+    const declsBarrelSrc = `
+      import { CrossLegacyComponent } from './x-legacy';
+      import { CrossSiblingDirective } from './x-sib';
+      export const CROSS_DECLS = [CrossLegacyComponent, CrossSiblingDirective] as const;
+    `;
+    const crossModSrc = `
+      import { NgModule } from '@angular/core';
+      import { CROSS_DECLS } from './decls';
+      @NgModule({ declarations: [CROSS_DECLS] })
+      export class CrossLegacyModule {}
+    `;
+    const crossRegistry = buildRegistry({
+      'x-legacy.ts': legacyCompSrc,
+      'x-sib.ts': legacySibSrc,
+      'decls.ts': declsBarrelSrc,
+      'x.module.ts': crossModSrc,
+    });
+    const legacyResult = compile(legacyCompSrc, 'x-legacy.ts', crossRegistry);
+    expectCompiles(legacyResult);
+    expect(legacyResult).toMatch(/dependencies:[\s\S]*?CrossSiblingDirective/);
+    expect(legacyResult).toMatch(/import \{ CrossSiblingDirective \} from/);
+    expect(legacyResult).not.toContain('CROSS_DECLS');
+  });
+
+  it('emits aliased synthetic imports for ɵ-aliased library NgModule exports', () => {
+    const dts = `
+import * as i0 from "@angular/core";
+declare class NzSliderHandleComponent {
+  static ɵcmp: i0.ɵɵComponentDeclaration<NzSliderHandleComponent, "nz-slider-handle", never, {}, {}, never, never, true, never>;
+}
+export declare class NzSliderComponent {
+  static ɵcmp: i0.ɵɵComponentDeclaration<NzSliderComponent, "nz-slider", never, {}, {}, never, never, true, never>;
+}
+export declare class NzSliderModule {
+  static ɵmod: i0.ɵɵNgModuleDeclaration<NzSliderModule, never, [typeof NzSliderComponent, typeof NzSliderHandleComponent], [typeof NzSliderComponent, typeof NzSliderHandleComponent]>;
+}
+export { NzSliderHandleComponent as ɵNzSliderHandleComponent };
+`;
+    const registry = new Map();
+    for (const entry of scanDtsFile(dts, 'ng-zorro-antd-slider.d.ts')) {
+      entry.sourcePackage = 'ng-zorro-antd/slider';
+      registry.set(entry.className, entry);
+      if (entry.exportName) {
+        registry.set(entry.exportName, entry);
+      }
+    }
+
+    const result = compile(
+      `
+      import { Component } from '@angular/core';
+      import { NzSliderModule } from 'ng-zorro-antd/slider';
+      @Component({ selector: 'app-root', imports: [NzSliderModule], template: '<nz-slider />' })
+      export class Root {}
+    `,
+      'main.ts',
+      registry,
+    );
+
+    expectCompiles(result);
+    expect(result).toContain(
+      'import { ɵNzSliderHandleComponent as NzSliderHandleComponent } from "ng-zorro-antd/slider";',
+    );
+    expect(result).toContain(
+      'import { NzSliderComponent } from "ng-zorro-antd/slider";',
+    );
+    expect(result).not.toContain(
+      'import { NzSliderHandleComponent } from "ng-zorro-antd/slider";',
+    );
+  });
+
+  it('emits aliased synthetic imports for locally renamed exports re-exported by an NgModule', () => {
+    const innerSrc = `
+      import { Component } from '@angular/core';
+      @Component({ selector: 'inner-a', template: 'a' })
+      class InnerComponent {}
+      export { InnerComponent as PublicInnerComponent };
+    `;
+    const modSrc = `
+      import { NgModule } from '@angular/core';
+      import { PublicInnerComponent as InnerComponent } from './inner';
+      @NgModule({ imports: [InnerComponent], exports: [InnerComponent] })
+      export class InnerModule {}
+    `;
+    const registry = buildRegistry({
+      'inner.ts': innerSrc,
+      'inner.module.ts': modSrc,
+    });
+
+    const result = compile(
+      `
+      import { Component } from '@angular/core';
+      import { InnerModule } from './inner.module';
+      @Component({ selector: 'app-root', imports: [InnerModule], template: '<inner-a />' })
+      export class Root {}
+    `,
+      'main.ts',
+      registry,
+    );
+
+    expectCompiles(result);
+    expect(result).toContain(
+      'import { PublicInnerComponent as InnerComponent } from "./inner";',
+    );
+    expect(result).not.toContain('import { InnerComponent } from "./inner";');
   });
 });

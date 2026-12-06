@@ -32,7 +32,7 @@ import {
   compileDeclareFactoryFunction,
   compileDeclareClassMetadata,
 } from '@angular/compiler';
-import { ComponentRegistry } from './registry.js';
+import { ComponentRegistry, RegistryEntry } from './registry.js';
 import {
   findAllClasses,
   resolveSyntheticImportSpecifier,
@@ -411,13 +411,35 @@ export function compile(
   const topLevelClasses = new Set(
     (oxcProgram.body as any[]).map((stmt) => toTopLevelStatement(stmt).decl),
   );
-  // Track synthetic imports needed for NgModule export expansion.
-  // Maps exported class name → import specifier.
-  const syntheticImports = new Map<string, string>();
+  // Track synthetic imports needed for NgModule/tuple export expansion.
+  // Maps local dependency name → { specifier, exportName }.
+  const syntheticImports = new Map<
+    string,
+    { specifier: string; exportName: string }
+  >();
   // A type-only import is erased at runtime, so its synthetic value import
   // needs an alias to avoid redeclaring the type-only binding.
   const dependencyLocalName = (name: string) =>
     typeOnlyImportedNames.has(name) ? `ɵngDep_${name}` : name;
+  const addSyntheticImport = (
+    localKey: string,
+    entry: RegistryEntry,
+    fallbackSpecifier: string | undefined,
+  ) => {
+    const localName = dependencyLocalName(localKey);
+    if (importedNames.has(localName)) return;
+    const specifier = resolveSyntheticImportSpecifier(
+      fileName,
+      entry,
+      fallbackSpecifier,
+    );
+    if (specifier) {
+      syntheticImports.set(localKey, {
+        specifier,
+        exportName: entry.exportName ?? entry.className,
+      });
+    }
+  };
 
   // ANGULAR_DECORATORS imported from utils
 
@@ -490,6 +512,13 @@ export function compile(
           // directive (e.g. FormsModule + ReactiveFormsModule →
           // DefaultValueAccessor).
           const seenDeclarationNames = new Set<string>();
+          const declarationKey = (
+            localName: string,
+            entry?: RegistryEntry,
+          ): string =>
+            entry
+              ? `${entry.fileName}\0${entry.className}`
+              : `${fileName}\0${localName}`;
 
           // Expand `imports` entries that are not directives themselves
           // (e.g. NgModules and tuple barrels like `HlmSelectImports =
@@ -531,33 +560,31 @@ export function compile(
                   : sourceCode.slice(depNode?.start ?? 0, depNode?.end ?? 0);
             const registryEntry = registry?.get(depClassName);
 
-            // Tuple barrel: `imports: [HlmSelectImports]` where the
-            // const is `[HlmSelect, HlmSelectContent, ...] as const`.
-            // Expand into the underlying directive declarations and
-            // track synthetic imports for any classes not already
-            // referenced in this file.
-            if (registryEntry?.kind === 'tuple' && registryEntry.members) {
+            // Tuple barrel (`const X = [A, B] as const`) or NgModule:
+            // recursively expand through nested NgModules and tuples into the
+            // underlying directive/pipe declarations, injecting synthetic
+            // imports for any classes not already in scope.
+            if (
+              (registryEntry?.kind === 'tuple' && registryEntry.members) ||
+              (registryEntry?.kind === 'ngmodule' && registryEntry.exports)
+            ) {
               const expanded = collectExpandedImports(depClassName, new Set());
-              const tupleSpecifier = importSpecifierByName.get(depClassName);
+              const depSpecifier = importSpecifierByName.get(depClassName);
               for (const memberName of expanded) {
                 const memberEntry = registry?.get(memberName);
-                if (!memberEntry || memberEntry.kind === 'tuple') continue;
-                const memberRef = new o.WrappedNodeExpr(
-                  dependencyLocalName(memberName),
-                );
-                if (!importedNames.has(memberName)) {
-                  const memberSpecifier = resolveSyntheticImportSpecifier(
-                    fileName,
-                    memberEntry,
-                    tupleSpecifier,
-                  );
-                  if (memberSpecifier) {
-                    syntheticImports.set(memberName, memberSpecifier);
-                  }
+                if (
+                  !memberEntry ||
+                  memberEntry.kind === 'tuple' ||
+                  memberEntry.kind === 'ngmodule'
+                ) {
+                  continue;
                 }
+                const memberKey = declarationKey(memberName, memberEntry);
+                if (seenDeclarationNames.has(memberKey)) continue;
+                addSyntheticImport(memberName, memberEntry, depSpecifier);
                 const kind = memberEntry.kind === 'pipe' ? 1 : 0;
                 const memberDecl: CompileDeclaration = {
-                  type: memberRef,
+                  type: new o.WrappedNodeExpr(dependencyLocalName(memberName)),
                   selector: memberEntry.selector,
                   kind,
                   ...(kind === 1 ? { name: memberEntry.pipeName } : {}),
@@ -572,78 +599,8 @@ export function compile(
                     memberEntry.outputs,
                   ) as string[];
                 }
-                if (!seenDeclarationNames.has(memberName)) {
-                  seenDeclarationNames.add(memberName);
-                  declarations.push(memberDecl);
-                }
-              }
-              continue;
-            }
-
-            if (registryEntry?.kind === 'ngmodule' && registryEntry.exports) {
-              const moduleSpecifier = importSpecifierByName.get(depClassName);
-
-              // Recursively collect all non-module exports (handles nested NgModules
-              // like ReactiveFormsModule → ɵInternalFormsSharedModule → DefaultValueAccessor)
-              const allExports: string[] = [];
-              const expandModule = (
-                moduleName: string,
-                visited = new Set<string>(),
-              ) => {
-                if (visited.has(moduleName)) return;
-                visited.add(moduleName);
-                const mod = registry?.get(moduleName);
-                if (!mod?.exports) return;
-                for (const name of mod.exports) {
-                  const entry = registry?.get(name);
-                  if (!entry) continue;
-                  if (entry.kind === 'ngmodule') {
-                    expandModule(name, visited);
-                  } else {
-                    allExports.push(name);
-                  }
-                }
-              };
-              expandModule(depClassName);
-
-              for (const exportedName of allExports) {
-                const exportedEntry = registry?.get(exportedName);
-                if (exportedEntry) {
-                  const kind = exportedEntry.kind === 'pipe' ? 1 : 0;
-                  // Create a reference to the exported class. If it's not
-                  // already imported, track it for synthetic import injection.
-                  const exportedRef = new o.WrappedNodeExpr(
-                    dependencyLocalName(exportedName),
-                  );
-                  const exportedSpecifier = resolveSyntheticImportSpecifier(
-                    fileName,
-                    exportedEntry,
-                    moduleSpecifier,
-                  );
-                  if (exportedSpecifier) {
-                    syntheticImports.set(exportedName, exportedSpecifier);
-                  }
-                  const decl: CompileDeclaration = {
-                    type: exportedRef,
-                    selector: exportedEntry.selector,
-                    kind,
-                    ...(kind === 1 ? { name: exportedEntry.pipeName } : {}),
-                  };
-                  if (exportedEntry.inputs) {
-                    decl.inputs = Object.values(exportedEntry.inputs).map(
-                      (i) => i.bindingPropertyName,
-                    );
-                  }
-                  if (exportedEntry.outputs) {
-                    decl.outputs = Object.values(
-                      exportedEntry.outputs,
-                    ) as string[];
-                  }
-                  if (!seenDeclarationNames.has(exportedName)) {
-                    seenDeclarationNames.add(exportedName);
-                    declarations.push(decl);
-                  }
-                }
+                seenDeclarationNames.add(memberKey);
+                declarations.push(memberDecl);
               }
               continue;
             }
@@ -668,8 +625,9 @@ export function compile(
             if (registryEntry?.outputs) {
               decl.outputs = Object.values(registryEntry.outputs) as string[];
             }
-            if (!seenDeclarationNames.has(depClassName)) {
-              seenDeclarationNames.add(depClassName);
+            const dedupeKey = declarationKey(depClassName, registryEntry);
+            if (!seenDeclarationNames.has(dedupeKey)) {
+              seenDeclarationNames.add(dedupeKey);
               declarations.push(decl);
             }
           }
@@ -677,7 +635,8 @@ export function compile(
           // Add self-reference so recursive components (e.g. tree views)
           // can use their own selector in their template.
           // Skip in partial mode — the linker handles self-resolution.
-          if (!isPartial && !seenDeclarationNames.has(className)) {
+          const selfKey = `${fileName}\0${className}`;
+          if (!isPartial && !seenDeclarationNames.has(selfKey)) {
             const selfInputs = Object.entries(sigs.inputs).map(
               ([, v]: [string, any]) => v.bindingPropertyName,
             );
@@ -686,7 +645,7 @@ export function compile(
               ...fields.outputs,
               ...sigs.outputs,
             }) as string[];
-            seenDeclarationNames.add(className);
+            seenDeclarationNames.add(selfKey);
             declarations.push({
               type: classRef.value,
               selector: meta.selector,
@@ -708,13 +667,27 @@ export function compile(
           // A component declared in an @NgModule must set
           // `standalone: false`, so only those need the owning-module lookup.
           if (!isPartial && meta.standalone === false && registry) {
+            const expandTuple = (
+              name: string,
+              visited = new Set<string>(),
+            ): string[] => {
+              if (visited.has(name)) return [];
+              visited.add(name);
+              const e = registry.get(name);
+              if (e?.kind === 'tuple' && e.members) {
+                return e.members.flatMap((m) => expandTuple(m, visited));
+              }
+              return [name];
+            };
             let owningModule:
               | { declarations?: string[]; imports?: string[] }
               | undefined;
             for (const entry of registry.values()) {
               if (
                 entry.kind === 'ngmodule' &&
-                entry.declarations?.includes(className)
+                entry.declarations?.some((d) =>
+                  expandTuple(d).includes(className),
+                )
               ) {
                 owningModule = entry;
                 break;
@@ -732,18 +705,18 @@ export function compile(
                 if (e.kind === 'ngmodule') {
                   for (const exp of e.exports ?? []) addExportsOf(exp, visited);
                 } else if (e.kind === 'tuple') {
-                  for (const m of e.members ?? []) scopeNames.add(m);
+                  for (const m of e.members ?? []) addExportsOf(m, visited);
                 } else {
                   scopeNames.add(modName);
                 }
               };
-              for (const d of owningModule.declarations ?? [])
-                scopeNames.add(d);
+              for (const d of owningModule.declarations ?? []) {
+                for (const name of expandTuple(d)) scopeNames.add(name);
+              }
               for (const imp of owningModule.imports ?? [])
                 addExportsOf(imp, new Set());
 
               for (const name of scopeNames) {
-                if (seenDeclarationNames.has(name)) continue;
                 const entry = registry.get(name);
                 if (
                   !entry ||
@@ -751,14 +724,13 @@ export function compile(
                   entry.kind === 'tuple'
                 )
                   continue;
-                if (!importedNames.has(name)) {
-                  const spec = resolveSyntheticImportSpecifier(
-                    fileName,
-                    entry,
-                    importSpecifierByName.get(name),
-                  );
-                  if (spec) syntheticImports.set(name, spec);
-                }
+                const entryKey = declarationKey(name, entry);
+                if (seenDeclarationNames.has(entryKey)) continue;
+                addSyntheticImport(
+                  name,
+                  entry,
+                  importSpecifierByName.get(name),
+                );
                 const kind = entry.kind === 'pipe' ? 1 : 0;
                 const decl: CompileDeclaration = {
                   type: new o.WrappedNodeExpr(dependencyLocalName(name)),
@@ -774,7 +746,7 @@ export function compile(
                 if (entry.outputs) {
                   decl.outputs = Object.values(entry.outputs) as string[];
                 }
-                seenDeclarationNames.add(name);
+                seenDeclarationNames.add(entryKey);
                 declarations.push(decl);
               }
             }
@@ -1467,10 +1439,11 @@ export function compile(
   }
 
   // 1b. Inject synthetic imports for NgModule-exported classes
-  for (const [name, specifier] of syntheticImports) {
+  for (const [name, { specifier, exportName }] of syntheticImports) {
     const localName = dependencyLocalName(name);
     if (!importedNames.has(localName)) {
-      const binding = localName === name ? name : `${name} as ${localName}`;
+      const binding =
+        localName === exportName ? exportName : `${exportName} as ${localName}`;
       ms.prepend(`import { ${binding} } from "${specifier}";\n`);
       importedNames.add(localName);
     }
