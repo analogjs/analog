@@ -1,3 +1,9 @@
+# [3.1.0-beta.18](https://github.com/analogjs/analog/compare/v3.1.0-beta.17...v3.1.0-beta.18) (2026-12-06)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** resolve aliased exports and cross-file NgModule tuples in fastCompile ([#2935](https://github.com/analogjs/analog/issues/2935)) ([ac637ac](https://github.com/analogjs/analog/commit/ac637ace1b8cc542a62bc16770f55e5214ba7e95))
+
 # [3.1.0-beta.17](https://github.com/analogjs/analog/compare/v3.1.0-beta.16...v3.1.0-beta.17) (2026-12-06)
 
 ### Bug Fixes
