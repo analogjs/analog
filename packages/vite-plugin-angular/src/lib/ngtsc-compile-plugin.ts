@@ -40,7 +40,10 @@ import {
   isModuleForChangedResource,
   markModuleSelfAccepting,
 } from './component-styles-plugin.js';
-import { isComponentStyleSheet } from './encapsulation-plugin.js';
+import {
+  COMPONENT_STYLE_SHEET_RE,
+  isComponentStyleSheet,
+} from './encapsulation-plugin.js';
 import {
   augmentHostWithCaching,
   augmentHostWithModuleResolution,
@@ -1162,10 +1165,14 @@ export function ngtscCompilePlugin(
             'type=script',
             '@ng/component',
             /[?&]raw\b/,
+            COMPONENT_STYLE_SHEET_RE,
           ],
         },
       },
       async handler(code, id) {
+        if (isComponentStyleSheet(id)) {
+          return;
+        }
         if (ctx.transformFilter && !ctx.transformFilter(code, id)) {
           return;
         }

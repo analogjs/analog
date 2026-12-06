@@ -6,8 +6,10 @@ import { normalizeSelectorWhitespace } from './utils/normalize-selector-whitespa
 const DIRECT_COMPONENT_STYLE_RE = /\?direct&(?=ngcomp(=|&|$))/;
 const COMPONENT_STYLE_WRAPPER_RE = /\?ngcomp(=|&|$)/;
 
+export const COMPONENT_STYLE_SHEET_RE: RegExp = /[?&]ngcomp(=|&|$)/;
+
 export function isComponentStyleSheet(id: string): boolean {
-  return /[?&]ngcomp(=|&|$)/.test(id);
+  return COMPONENT_STYLE_SHEET_RE.test(id);
 }
 
 export function isDirectComponentStyleSheet(id: string): boolean {

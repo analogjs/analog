@@ -1,13 +1,30 @@
-import { describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { normalizePath } from 'vite';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  loadComponentStyle,
+  resolveComponentStyleId,
+} from './angular-build-context.js';
 import {
   AnalogStylesheetRegistry,
+  getInlineStylesheetPath,
   preprocessStylesheet,
   preprocessStylesheetResult,
   registerStylesheetContent,
   rewriteRelativeCssImports,
 } from './stylesheet-registry.js';
+import { refreshStylesheetRegistryForFile } from './utils/compilation-shared.js';
 
 describe('stylesheet-registry', () => {
+  const tempDirs: string[] = [];
+
+  afterEach(() => {
+    while (tempDirs.length > 0) {
+      rmSync(tempDirs.pop()!, { recursive: true, force: true });
+    }
+  });
   it('applies the style preprocessor when provided', () => {
     const stylePreprocessor = vi.fn((code: string, filename: string) => {
       return `/* ${filename} */\n${code}`;
@@ -89,11 +106,217 @@ describe('stylesheet-registry', () => {
 
     expect(stylesheetId).toMatch(/^[a-f0-9]+\.css$/);
     expect(registry.getServedSourcePath(stylesheetId)).toBe(
-      '/project/src/app/demo.component.css',
+      '/project/src/app/demo.component.ts.DemoComponent-0.css',
     );
     expect(
-      registry.getServedContent('/project/src/app/demo.component.css'),
+      registry.getServedContent(
+        '/project/src/app/demo.component.ts.DemoComponent-0.css',
+      ),
     ).toBe('.demo { color: red; }');
+    expect(
+      registry.getServedContent('/project/src/app/demo.component.css'),
+    ).toBeUndefined();
+  });
+
+  it.each(['external-first', 'inline-first'] as const)(
+    'keeps inline and same-named external stylesheets isolated (%s) and across HMR refreshes',
+    (registrationOrder) => {
+      const tempDir = mkdtempSync(join(tmpdir(), 'analog-stylesheet-iso-'));
+      tempDirs.push(tempDir);
+
+      const containingFile = normalizePath(join(tempDir, 'demo.component.ts'));
+      const externalFile = normalizePath(join(tempDir, 'demo.component.css'));
+      writeFileSync(externalFile, '.external { color: green; }', 'utf-8');
+
+      const registry = new AnalogStylesheetRegistry();
+      const registerExternal = () =>
+        registerStylesheetContent(registry, {
+          code: '.external { color: red; }',
+          containingFile,
+          className: 'DemoComponent',
+          order: 1,
+          inlineStylesExtension: 'css',
+          resourceFile: externalFile,
+        });
+      const registerInline = () =>
+        registerStylesheetContent(registry, {
+          code: '.inline { color: blue; }',
+          containingFile,
+          className: 'DemoComponent',
+          order: 0,
+          inlineStylesExtension: 'css',
+        });
+
+      let externalId: string;
+      let inlineId: string;
+      if (registrationOrder === 'external-first') {
+        externalId = registerExternal();
+        inlineId = registerInline();
+      } else {
+        inlineId = registerInline();
+        externalId = registerExternal();
+      }
+
+      const expectedInlineSource = `${containingFile}.DemoComponent-0.css`;
+      expect(registry.getServedSourcePath(externalId)).toBe(externalFile);
+      expect(registry.getServedSourcePath(inlineId)).toBe(expectedInlineSource);
+      expect(registry.getPublicIdsForSource(externalFile)).toEqual([
+        externalId,
+      ]);
+      expect(registry.getPublicIdsForSource(expectedInlineSource)).toEqual([
+        inlineId,
+      ]);
+
+      const resolvedExternal = resolveComponentStyleId(
+        `/${externalId}?direct&ngcomp=ng-c1&e=0`,
+        registry,
+      );
+      const resolvedInline = resolveComponentStyleId(
+        `/${inlineId}?direct&ngcomp=ng-c1&e=0`,
+        registry,
+      );
+      expect(resolvedExternal).toBe(`${externalFile}?direct&ngcomp=ng-c1&e=0`);
+      expect(resolvedInline).toBe(
+        `${expectedInlineSource}?direct&ngcomp=ng-c1&e=0`,
+      );
+      expect(loadComponentStyle(resolvedExternal!, registry)).toBe(
+        '.external { color: red; }',
+      );
+      expect(loadComponentStyle(resolvedInline!, registry)).toBe(
+        '.inline { color: blue; }',
+      );
+
+      refreshStylesheetRegistryForFile(externalFile, registry);
+
+      expect(registry.getServedContent(externalId)).toBe(
+        '.external { color: green; }',
+      );
+      expect(registry.getServedContent(externalFile)).toBe(
+        '.external { color: green; }',
+      );
+      expect(registry.getServedContent(inlineId)).toBe(
+        '.inline { color: blue; }',
+      );
+      expect(loadComponentStyle(resolvedInline!, registry)).toBe(
+        '.inline { color: blue; }',
+      );
+    },
+  );
+
+  it('gives multiple inline styles in the same component distinct synthetic paths', () => {
+    const registry = new AnalogStylesheetRegistry();
+
+    const firstId = registerStylesheetContent(registry, {
+      code: '.first { color: red; }',
+      containingFile: '/project/src/app/demo.component.ts',
+      className: 'DemoComponent',
+      order: 0,
+      inlineStylesExtension: 'css',
+    });
+    const secondId = registerStylesheetContent(registry, {
+      code: '.second { color: blue; }',
+      containingFile: '/project/src/app/demo.component.ts',
+      className: 'DemoComponent',
+      order: 1,
+      inlineStylesExtension: 'css',
+    });
+
+    const firstResolved = resolveComponentStyleId(
+      `/${firstId}?direct&ngcomp=ng-c1&e=0`,
+      registry,
+    );
+    const secondResolved = resolveComponentStyleId(
+      `/${secondId}?direct&ngcomp=ng-c1&e=0`,
+      registry,
+    );
+
+    expect(firstResolved).toBe(
+      '/project/src/app/demo.component.ts.DemoComponent-0.css?direct&ngcomp=ng-c1&e=0',
+    );
+    expect(secondResolved).toBe(
+      '/project/src/app/demo.component.ts.DemoComponent-1.css?direct&ngcomp=ng-c1&e=0',
+    );
+    expect(loadComponentStyle(firstResolved!, registry)).toBe(
+      '.first { color: red; }',
+    );
+    expect(loadComponentStyle(secondResolved!, registry)).toBe(
+      '.second { color: blue; }',
+    );
+  });
+
+  it('gives multiple inline-styled components in one file distinct synthetic paths and handles empty className', () => {
+    const registry = new AnalogStylesheetRegistry();
+
+    const firstId = registerStylesheetContent(registry, {
+      code: '.one { color: red; }',
+      containingFile: '/project/src/app/shared.components.ts',
+      className: 'FirstComponent',
+      order: 0,
+      inlineStylesExtension: 'css',
+    });
+    const secondId = registerStylesheetContent(registry, {
+      code: '.two { color: blue; }',
+      containingFile: '/project/src/app/shared.components.ts',
+      className: 'SecondComponent',
+      order: 0,
+      inlineStylesExtension: 'css',
+    });
+    const fallbackId = registerStylesheetContent(registry, {
+      code: '.anon { color: green; }',
+      containingFile: '/project/src/app/shared.components.ts',
+      className: '',
+      order: 0,
+      inlineStylesExtension: 'css',
+    });
+
+    expect(registry.getServedSourcePath(firstId)).toBe(
+      '/project/src/app/shared.components.ts.FirstComponent-0.css',
+    );
+    expect(registry.getServedSourcePath(secondId)).toBe(
+      '/project/src/app/shared.components.ts.SecondComponent-0.css',
+    );
+    expect(registry.getServedSourcePath(fallbackId)).toBe(
+      '/project/src/app/shared.components.ts.inline-0.css',
+    );
+    expect(
+      registry.getServedContent(
+        '/project/src/app/shared.components.ts.FirstComponent-0.css',
+      ),
+    ).toBe('.one { color: red; }');
+    expect(
+      registry.getServedContent(
+        '/project/src/app/shared.components.ts.SecondComponent-0.css',
+      ),
+    ).toBe('.two { color: blue; }');
+    expect(
+      registry.getServedContent(
+        '/project/src/app/shared.components.ts.inline-0.css',
+      ),
+    ).toBe('.anon { color: green; }');
+  });
+
+  it('preserves ancestor directories containing .ts and normalizes leading dots in inline extensions', () => {
+    const registry = new AnalogStylesheetRegistry();
+
+    const stylesheetId = registerStylesheetContent(registry, {
+      code: '.demo { color: red; }',
+      containingFile: '/work/my.tsapp/src/demo.component.ts',
+      className: 'DemoComponent',
+      order: 0,
+      inlineStylesExtension: '.scss',
+    });
+
+    expect(stylesheetId).toMatch(/^[a-f0-9]+\.scss$/);
+    expect(registry.getServedSourcePath(stylesheetId)).toBe(
+      '/work/my.tsapp/src/demo.component.ts.DemoComponent-0.scss',
+    );
+    expect(
+      getInlineStylesheetPath({
+        containingFile: '/work/my.tsapp/src/demo.component.ts',
+        className: null,
+        inlineStylesExtension: '',
+      }),
+    ).toBe('/work/my.tsapp/src/demo.component.ts.inline-0.css');
   });
 
   it('keeps structured transform metadata on the source stylesheet', () => {

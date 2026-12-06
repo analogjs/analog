@@ -26,6 +26,7 @@ import {
 } from './style-preprocessor.js';
 import {
   AnalogStylesheetRegistry,
+  getInlineStylesheetPath,
   preprocessStylesheetResult,
   registerStylesheetContent,
 } from './stylesheet-registry.js';
@@ -606,10 +607,12 @@ export function createAngularBuildContext(
 
       const filename =
         input.resourceFile ??
-        input.containingFile.replace(
-          '.ts',
-          `.${normalizedOptions.inlineStylesExtension}`,
-        );
+        getInlineStylesheetPath({
+          containingFile: input.containingFile,
+          className: input.className,
+          order: input.order,
+          inlineStylesExtension: normalizedOptions.inlineStylesExtension,
+        });
 
       const preprocessed = preprocessStylesheetResult(
         data,

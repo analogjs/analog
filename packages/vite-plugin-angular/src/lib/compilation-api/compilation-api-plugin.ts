@@ -20,6 +20,10 @@ import {
 import { composeWithCompanions } from '../companion-plugins.js';
 import { ANGULAR_DECORATOR_CALL_RE } from '../compiler/constants.js';
 import { markModuleSelfAccepting } from '../component-styles-plugin.js';
+import {
+  COMPONENT_STYLE_SHEET_RE,
+  isComponentStyleSheet,
+} from '../encapsulation-plugin.js';
 import { createHotUpdateBatcher } from '../hot-update-batch.js';
 import type { EmitFileResult } from '../models.js';
 import { type FileReplacement } from '../plugins/file-replacements.plugin.js';
@@ -647,11 +651,12 @@ export function compilationApiPlugin(
             'type=script',
             '@ng/component',
             /[?&]raw\b/,
+            COMPONENT_STYLE_SHEET_RE,
           ],
         },
       },
       async handler(code, id) {
-        if (/[?&]raw\b/.test(id)) return;
+        if (/[?&]raw\b/.test(id) || isComponentStyleSheet(id)) return;
         if (ctx.transformFilter && !ctx.transformFilter(code, id)) {
           return;
         }

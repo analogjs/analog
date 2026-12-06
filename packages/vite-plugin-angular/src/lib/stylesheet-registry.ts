@@ -272,6 +272,27 @@ export function rewriteRelativeCssImports(
   );
 }
 
+function normalizeInlineStylesExtension(
+  inlineStylesExtension?: string,
+): string {
+  return (inlineStylesExtension ?? '').replace(/^\./, '') || 'css';
+}
+
+export function getInlineStylesheetPath({
+  containingFile,
+  className,
+  order,
+  inlineStylesExtension,
+}: {
+  containingFile: string;
+  className?: string | null;
+  order?: number;
+  inlineStylesExtension?: string;
+}): string {
+  const extension = normalizeInlineStylesExtension(inlineStylesExtension);
+  return `${containingFile}.${className || 'inline'}-${order ?? 0}.${extension}`;
+}
+
 export function registerStylesheetContent(
   registry: AnalogStylesheetRegistry,
   {
@@ -302,9 +323,19 @@ export function registerStylesheetContent(
     .update(String(order ?? 0))
     .update(code)
     .digest('hex');
-  const stylesheetId = `${id}.${inlineStylesExtension}`;
+  const extension = normalizeInlineStylesExtension(inlineStylesExtension);
+  const stylesheetId = `${id}.${extension}`;
+  // Inline styles have no file of their own; anchor their synthetic source path
+  // to containingFile, className, and order so they never collide with a
+  // sibling external stylesheet or another inline style in the same file.
   const sourcePath =
-    resourceFile ?? containingFile.replace('.ts', `.${inlineStylesExtension}`);
+    resourceFile ??
+    getInlineStylesheetPath({
+      containingFile,
+      className,
+      order,
+      inlineStylesExtension: extension,
+    });
   const normalizedSourcePath = normalizePath(normalize(sourcePath));
 
   // Avoid basename-only aliases here: shared filenames like `index.css`
