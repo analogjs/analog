@@ -1,3 +1,13 @@
+# [3.1.0-beta.19](https://github.com/analogjs/analog/compare/v3.1.0-beta.18...v3.1.0-beta.19) (2026-12-06)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** match Angular HMR IDs on case-insensitive file systems ([#2937](https://github.com/analogjs/analog/issues/2937)) ([2e31b0b](https://github.com/analogjs/analog/commit/2e31b0bfd83f1cdf6febfb10ac72575835f36159))
+
+### Performance Improvements
+
+- **vite-plugin-angular:** batch watch-mode NGP type checks ([#2921](https://github.com/analogjs/analog/issues/2921)) ([51253d2](https://github.com/analogjs/analog/commit/51253d26ae025fc57cfa42d6b050da535289e76e))
+
 # [3.1.0-beta.18](https://github.com/analogjs/analog/compare/v3.1.0-beta.17...v3.1.0-beta.18) (2026-12-06)
 
 ### Bug Fixes
