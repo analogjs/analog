@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessByStdio } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { dirname, resolve } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import type {
@@ -146,12 +146,18 @@ class LspTypeChecker implements TypeCheckerBackend {
     this.proc.on('exit', (code) =>
       fail(new Error(`type checker exited with code ${code}`)),
     );
+    const configFileName = basename(tsconfig);
     const rootUri = pathToFileURL(cwd).href;
     this.ready = this.request('initialize', {
       processId: process.pid,
       rootUri,
       capabilities: { textDocument: { diagnostic: {} } },
       workspaceFolders: [{ uri: rootUri, name: 'root' }],
+      ...(configFileName !== 'tsconfig.json' && {
+        initializationOptions: {
+          userPreferences: { customConfigFileName: configFileName },
+        },
+      }),
     }).then(() => this.notify('initialized', {}));
   }
 
