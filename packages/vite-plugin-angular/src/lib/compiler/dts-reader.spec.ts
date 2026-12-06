@@ -10,6 +10,7 @@ import {
   collectAllImports,
   collectReExports,
 } from './dts-reader';
+import { ComponentScanner } from '../component-scanner';
 
 describe('scanDtsFile', () => {
   it('should extract directive inputs and outputs from ɵdir', () => {
@@ -381,6 +382,71 @@ export declare class InternalBadgeComponent {
         sourcePackage: 'fake-ui/barrel',
         exportName: 'ɵInternalBadgeComponent',
       });
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('preserves traversal order when a namespace declares a same-named class after a top-level class', () => {
+    const dts = `
+import * as i0 from "@angular/core";
+export declare class Widget {
+  static ɵcmp: i0.ɵɵComponentDeclaration<Widget, "public-widget", never, {}, {}, never, never, true, never>;
+}
+declare namespace Hidden {
+  declare class Widget {
+    static ɵcmp: i0.ɵɵComponentDeclaration<Widget, "hidden-widget", never, {}, {}, never, never, true, never>;
+  }
+}
+`;
+    const entries = scanDtsFile(dts, 'widget.d.ts');
+    expect(entries.map((e) => e.selector)).toEqual([
+      'public-widget',
+      'hidden-widget',
+    ]);
+  });
+
+  it('lets a canonical className replace an earlier alias-only registry key', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'analog-dts-canon-'));
+    try {
+      const pkgA = path.join(tmpDir, 'node_modules', 'pkg-a');
+      const pkgB = path.join(tmpDir, 'node_modules', 'pkg-b');
+      fs.mkdirSync(path.join(pkgA, 'types'), { recursive: true });
+      fs.mkdirSync(path.join(pkgB, 'types'), { recursive: true });
+      fs.writeFileSync(
+        path.join(pkgA, 'package.json'),
+        JSON.stringify({ name: 'pkg-a', types: './types/index.d.ts' }),
+      );
+      fs.writeFileSync(
+        path.join(pkgA, 'types', 'index.d.ts'),
+        `
+import * as i0 from "@angular/core";
+declare class InternalPanel {
+  static ɵcmp: i0.ɵɵComponentDeclaration<InternalPanel, "a-panel", never, {}, {}, never, never, true, never>;
+}
+export { InternalPanel as Panel };
+`,
+      );
+      fs.writeFileSync(
+        path.join(pkgB, 'package.json'),
+        JSON.stringify({ name: 'pkg-b', types: './types/index.d.ts' }),
+      );
+      fs.writeFileSync(
+        path.join(pkgB, 'types', 'index.d.ts'),
+        `
+import * as i0 from "@angular/core";
+export declare class Panel {
+  static ɵcmp: i0.ɵɵComponentDeclaration<Panel, "b-panel", never, {}, {}, never, never, true, never>;
+}
+`,
+      );
+
+      const scanner = new ComponentScanner();
+      scanner.reset(tmpDir);
+      scanner.ensureDtsRegistryForPackages(['pkg-a', 'pkg-b']);
+
+      expect(scanner.registry.get('InternalPanel')?.selector).toBe('a-panel');
+      expect(scanner.registry.get('Panel')?.selector).toBe('b-panel');
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

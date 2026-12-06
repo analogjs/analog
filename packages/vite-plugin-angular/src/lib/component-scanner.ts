@@ -333,7 +333,8 @@ export class ComponentScanner {
   }
 
   private addEntry(entry: RegistryEntry): void {
-    if (!this.registry.has(entry.className)) {
+    const existing = this.registry.get(entry.className);
+    if (!existing || existing.className !== entry.className) {
       this.registry.set(entry.className, entry);
     }
     if (entry.exportName && !this.registry.has(entry.exportName)) {

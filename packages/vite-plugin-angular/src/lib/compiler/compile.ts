@@ -23,6 +23,7 @@ import {
   ParseSourceSpan,
   compileClassMetadata,
   compileComponentClassMetadata,
+  compileOpaqueAsyncClassMetadata,
   compileDeclareComponentFromMetadata,
   compileDeclareDirectiveFromMetadata,
   compileDeclarePipeFromMetadata,
@@ -381,7 +382,12 @@ export function compile(
    */
   const deferredMetadataDeps = new Map<
     string,
-    { symbolName: string; importPath: string; isDefaultImport: boolean }[]
+    {
+      symbolName: string;
+      exportName: string;
+      importPath: string;
+      isDefaultImport: boolean;
+    }[]
   >();
   if (!registry) {
     for (const [clsName, oxcNode] of oxcClassMap) {
@@ -858,6 +864,7 @@ export function compile(
             const importMap = buildImportMap(oxcProgram);
             const metadataDeps: {
               symbolName: string;
+              exportName: string;
               importPath: string;
               isDefaultImport: boolean;
             }[] = [];
@@ -874,6 +881,7 @@ export function compile(
               declarations.splice(i, 1);
               metadataDeps.unshift({
                 symbolName: name,
+                exportName: info.exportName,
                 importPath: info.path,
                 isDefaultImport: info.isDefault,
               });
@@ -1389,7 +1397,33 @@ export function compile(
         const classMetadataExpr = isPartial
           ? compileDeclareClassMetadata(classMetaInput)
           : deferredDeps
-            ? compileComponentClassMetadata(classMetaInput, deferredDeps)
+            ? deferredDeps.some(
+                (dep) =>
+                  !dep.isDefaultImport && dep.exportName !== dep.symbolName,
+              )
+              ? compileOpaqueAsyncClassMetadata(
+                  classMetaInput,
+                  new o.ArrowFunctionExpr(
+                    [],
+                    new o.LiteralArrayExpr(
+                      deferredDeps.map((dep) => {
+                        const prop = dep.isDefaultImport
+                          ? 'default'
+                          : dep.exportName;
+                        return new o.DynamicImportExpr(dep.importPath)
+                          .prop('then')
+                          .callFn([
+                            new o.ArrowFunctionExpr(
+                              [new o.FnParam('m', o.DYNAMIC_TYPE)],
+                              new o.ReadPropExpr(new o.ReadVarExpr('m'), prop),
+                            ),
+                          ]);
+                      }),
+                    ),
+                  ),
+                  deferredDeps.map((dep) => dep.symbolName),
+                )
+              : compileComponentClassMetadata(classMetaInput, deferredDeps)
             : compileClassMetadata(classMetaInput);
         const metadataStmt = new o.ExpressionStatement(classMetadataExpr);
         if (topLevelClasses.has(node)) {

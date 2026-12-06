@@ -458,17 +458,19 @@ function visitStatements(
   fileName: string,
   entries: RegistryEntry[],
 ) {
-  const localEntries: RegistryEntry[] = [];
   const directExports = new Set<string>();
   const exportAliases = new Map<string, string>();
 
   for (const stmt of stmts) {
+    if (stmt.type !== 'ExportNamedDeclaration') continue;
     if (
-      stmt.type === 'ExportNamedDeclaration' &&
-      !stmt.declaration &&
-      !stmt.source &&
-      stmt.exportKind !== 'type'
+      stmt.declaration?.type === 'ClassDeclaration' &&
+      stmt.declaration.id?.name
     ) {
+      directExports.add(stmt.declaration.id.name);
+      continue;
+    }
+    if (!stmt.declaration && !stmt.source && stmt.exportKind !== 'type') {
       for (const spec of stmt.specifiers || []) {
         if (spec.exportKind === 'type') continue;
         const localName = exportSpecifierName(spec.local);
@@ -480,9 +482,10 @@ function visitStatements(
           exportAliases.set(localName, exportedName);
         }
       }
-      continue;
     }
+  }
 
+  for (const stmt of stmts) {
     // Unwrap exports: `export declare class ...` / `export default class ...`
     const decl =
       stmt.type === 'ExportNamedDeclaration' ||
@@ -500,9 +503,9 @@ function visitStatements(
 
     if (decl.type !== 'ClassDeclaration' || !decl.id?.name) continue;
     const className: string = decl.id.name;
-    if (stmt.type === 'ExportNamedDeclaration') {
-      directExports.add(className);
-    }
+    const exportName = !directExports.has(className)
+      ? exportAliases.get(className)
+      : undefined;
     const members: any[] = decl.body?.body || [];
 
     for (const member of members) {
@@ -529,11 +532,12 @@ function visitStatements(
         const inputs = extractInputs(typeParams[3]);
         const outputs = extractOutputs(typeParams[4]);
 
-        localEntries.push({
+        entries.push({
           selector: selector.split(',')[0].trim(),
           kind: propName === 'ɵcmp' ? 'component' : 'directive',
           fileName,
           className,
+          ...(exportName ? { exportName } : {}),
           ...(Object.keys(inputs).length > 0 ? { inputs } : {}),
           ...(Object.keys(outputs).length > 0 ? { outputs } : {}),
         });
@@ -546,12 +550,13 @@ function visitStatements(
         const pipeName = literalString(typeParams[1]);
         if (!pipeName) continue;
 
-        localEntries.push({
+        entries.push({
           selector: pipeName,
           kind: 'pipe',
           pipeName,
           fileName,
           className,
+          ...(exportName ? { exportName } : {}),
         });
       } else if (
         propName === 'ɵmod' &&
@@ -582,25 +587,16 @@ function visitStatements(
             }
           }
         }
-        localEntries.push({
+        entries.push({
           selector: className,
           kind: 'ngmodule',
           exports: exportedNames,
           fileName,
           className,
+          ...(exportName ? { exportName } : {}),
         });
       }
     }
-  }
-
-  for (const entry of localEntries) {
-    if (!directExports.has(entry.className)) {
-      const alias = exportAliases.get(entry.className);
-      if (alias) {
-        entry.exportName = alias;
-      }
-    }
-    entries.push(entry);
   }
 }
 

@@ -887,4 +887,44 @@ export { NzSliderHandleComponent as ɵNzSliderHandleComponent };
     );
     expect(result).not.toContain('import { InnerComponent } from "./inner";');
   });
+
+  it('keeps @defer-only aliased imports lazy when registry indexes both className and exportName', () => {
+    const dts = `
+import * as i0 from "@angular/core";
+declare class HeavyWidget {
+  static ɵcmp: i0.ɵɵComponentDeclaration<HeavyWidget, "heavy-widget", never, {}, {}, never, never, true, never>;
+}
+export { HeavyWidget as ɵHeavyWidget };
+`;
+    const registry = new Map();
+    for (const entry of scanDtsFile(dts, 'heavy.d.ts')) {
+      entry.sourcePackage = 'fake-ui/heavy';
+      registry.set(entry.className, entry);
+      if (entry.exportName) {
+        registry.set(entry.exportName, entry);
+      }
+    }
+
+    const result = compile(
+      `
+      import { Component } from '@angular/core';
+      import { ɵHeavyWidget as HeavyWidget } from 'fake-ui/heavy';
+      @Component({
+        selector: 'app-root',
+        imports: [HeavyWidget],
+        template: '@defer { <heavy-widget /> }',
+      })
+      export class Root {}
+    `,
+      'main.ts',
+      registry,
+    );
+
+    expectCompiles(result);
+    expect(result).toContain('import("fake-ui/heavy")');
+    expect(result).toContain('m.ɵHeavyWidget');
+    expect(result).not.toMatch(
+      /dependencies:\s*\(\)\s*=>\s*\[[^\]]*HeavyWidget/,
+    );
+  });
 });
