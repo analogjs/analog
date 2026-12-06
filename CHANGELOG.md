@@ -1,3 +1,10 @@
+# [3.1.0-beta.22](https://github.com/analogjs/analog/compare/v3.1.0-beta.21...v3.1.0-beta.22) (2026-12-06)
+
+### Bug Fixes
+
+- **platform:** register and fix i18n message extraction ([#2948](https://github.com/analogjs/analog/issues/2948)) ([480e211](https://github.com/analogjs/analog/commit/480e21165f5d8016f8e07634373fd2d6dcf06311))
+- **vite-plugin-angular:** use unique synthetic paths for inline component styles ([#2949](https://github.com/analogjs/analog/issues/2949)) ([d765c8b](https://github.com/analogjs/analog/commit/d765c8bd4a7267d75a69346d49de1b5ed0e2a405))
+
 # [3.1.0-beta.21](https://github.com/analogjs/analog/compare/v3.1.0-beta.20...v3.1.0-beta.21) (2026-12-06)
 
 ### Bug Fixes
