@@ -1,4 +1,10 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { getProxyRequestHeaders } from 'h3';
@@ -716,5 +722,64 @@ describe('analogNitroPlugin', () => {
       'x-analog-no-ssr': 'true',
     });
     expect(nitroMock.options.routeRules['/default'].headers).toBeUndefined();
+  });
+
+  it('writes hreflang alternates into sitemap.xml when i18n is configured', async () => {
+    const plugin = analogNitroPlugin({
+      workspaceRoot,
+      i18n: { defaultLocale: 'en', locales: ['en', 'fr'] },
+      prerender: {
+        routes: ['/about'],
+        sitemap: { host: 'https://example.com' },
+      },
+    });
+    callConfig(plugin, projectRoot);
+
+    const hookFn = vi.fn();
+    const nitroMock: any = {
+      options: {
+        rootDir: projectRoot,
+        buildDir: join(projectRoot, '.nitro'),
+        handlers: [],
+        scanDirs: [],
+        publicAssets: [],
+        virtual: {},
+        renderer: {},
+        output: { publicDir: join(projectRoot, 'dist/public') },
+        dev: false,
+      },
+      hooks: { hook: hookFn },
+    };
+
+    await (plugin as any).nitro.setup(nitroMock);
+
+    const prerenderDoneHooks = hookFn.mock.calls
+      .filter((call) => call[0] === 'prerender:done')
+      .map((call) => call[1]);
+    expect(prerenderDoneHooks).toHaveLength(1);
+
+    await prerenderDoneHooks[0]({
+      prerenderedRoutes: [
+        { route: '/en/about' },
+        { route: '/fr/about' },
+        { route: '/en/only-en' },
+      ],
+    });
+
+    const xml = readFileSync(
+      join(nitroMock.options.output.publicDir, 'sitemap.xml'),
+      'utf8',
+    );
+    expect(xml).toContain('xmlns:xhtml="http://www.w3.org/1999/xhtml"');
+    expect(xml).toContain(
+      '<xhtml:link rel="alternate" hreflang="en" href="https://example.com/en/about" />',
+    );
+    expect(xml).toContain(
+      '<xhtml:link rel="alternate" hreflang="fr" href="https://example.com/fr/about" />',
+    );
+    expect(xml).toContain(
+      '<xhtml:link rel="alternate" hreflang="x-default" href="https://example.com/en/about" />',
+    );
+    expect(xml).not.toContain('https://example.com/fr/only-en');
   });
 });

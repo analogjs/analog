@@ -1110,15 +1110,15 @@ async function wirePrerender(
     routeSourceFiles,
   } = await collectRoutes(prerender?.routes, context, apiPrefix);
 
-  const expanded = options.i18n
-    ? expandRoutesWithLocales(
-        collected,
-        {
-          defaultLocale: options.i18n.defaultLocale,
-          locales: options.i18n.locales,
-        },
-        apiPrefix,
-      )
+  const i18nPrerender = options.i18n
+    ? {
+        defaultLocale: options.i18n.defaultLocale,
+        locales: options.i18n.locales,
+      }
+    : undefined;
+
+  const expanded = i18nPrerender
+    ? expandRoutesWithLocales(collected, i18nPrerender, apiPrefix)
     : collected;
 
   const nitroPrerender = (nitro.options.prerender ??= {}) as Record<
@@ -1166,7 +1166,10 @@ async function wirePrerender(
         prerenderedRoutes,
         publicDir,
         routeSitemaps,
-        { apiPrefix },
+        {
+          apiPrefix,
+          i18n: i18nPrerender,
+        },
       );
     });
   }

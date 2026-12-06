@@ -224,6 +224,209 @@ describe('build sitemap', () => {
     );
   });
 
+  function getUrlBlock(xml: string, loc: string): string {
+    const block = xml
+      .match(/<url>[\s\S]*?<\/url>/g)
+      ?.find((entry) => entry.includes(`<loc>${loc}</loc>`));
+    expect(block).toBeDefined();
+    return block as string;
+  }
+
+  it('should emit reciprocal hreflang alternates for localized entries and skip bare routes', async () => {
+    existsSyncMock.mockReturnValue(true);
+
+    await buildSitemap(
+      config,
+      { host: 'https://host.com' },
+      ['/en/about', '/fr/about', '/about'],
+      '/tmp/analog/public',
+      {},
+      { i18n: { defaultLocale: 'en', locales: ['en', 'fr'] } },
+    );
+
+    const xml = String(writeFileSyncMock.mock.calls[0]?.[1]);
+    expect(xml).toContain('xmlns:xhtml="http://www.w3.org/1999/xhtml"');
+
+    for (const loc of [
+      'https://host.com/en/about',
+      'https://host.com/fr/about',
+    ]) {
+      const block = getUrlBlock(xml, loc);
+      expect(block).toContain(
+        '<xhtml:link rel="alternate" hreflang="en" href="https://host.com/en/about" />',
+      );
+      expect(block).toContain(
+        '<xhtml:link rel="alternate" hreflang="fr" href="https://host.com/fr/about" />',
+      );
+      expect(block).toContain(
+        '<xhtml:link rel="alternate" hreflang="x-default" href="https://host.com/en/about" />',
+      );
+    }
+
+    const bareBlock = getUrlBlock(xml, 'https://host.com/about');
+    expect(bareBlock).not.toContain('xhtml:link');
+  });
+
+  it('should not emit hreflang alternates or xhtml namespace for a single locale', async () => {
+    existsSyncMock.mockReturnValue(true);
+
+    await buildSitemap(
+      config,
+      { host: 'https://host.com' },
+      ['/en/about'],
+      '/tmp/analog/public',
+      {},
+      { i18n: { defaultLocale: 'en', locales: ['en'] } },
+    );
+
+    const xml = String(writeFileSyncMock.mock.calls[0]?.[1]);
+    expect(xml).not.toContain('xmlns:xhtml');
+    expect(xml).not.toContain('xhtml:link');
+  });
+
+  it('should filter hreflang alternates to published sitemap URLs for partial and excluded locales', async () => {
+    existsSyncMock.mockReturnValue(true);
+
+    await buildSitemap(
+      config,
+      {
+        host: 'https://host.com',
+        exclude: ['/de/**'],
+      },
+      ['/en/about', '/fr/about', '/de/about', '/en/only-en', '/legal'],
+      '/tmp/analog/public',
+      {},
+      { i18n: { defaultLocale: 'en', locales: ['en', 'fr', 'de'] } },
+    );
+
+    const xml = String(writeFileSyncMock.mock.calls[0]?.[1]);
+    for (const loc of [
+      'https://host.com/en/about',
+      'https://host.com/fr/about',
+    ]) {
+      const block = getUrlBlock(xml, loc);
+      expect(block).toContain(
+        '<xhtml:link rel="alternate" hreflang="en" href="https://host.com/en/about" />',
+      );
+      expect(block).toContain(
+        '<xhtml:link rel="alternate" hreflang="fr" href="https://host.com/fr/about" />',
+      );
+      expect(block).toContain(
+        '<xhtml:link rel="alternate" hreflang="x-default" href="https://host.com/en/about" />',
+      );
+      expect(block).not.toContain('https://host.com/de/about');
+    }
+
+    const onlyEnBlock = getUrlBlock(xml, 'https://host.com/en/only-en');
+    expect(onlyEnBlock).toContain(
+      '<xhtml:link rel="alternate" hreflang="en" href="https://host.com/en/only-en" />',
+    );
+    expect(onlyEnBlock).not.toContain('https://host.com/fr/only-en');
+
+    const legalBlock = getUrlBlock(xml, 'https://host.com/legal');
+    expect(legalBlock).not.toContain('xhtml:link');
+    expect(xml).not.toContain('https://host.com/de/about');
+  });
+
+  it('should omit the xhtml namespace when no published routes have hreflang alternates', async () => {
+    existsSyncMock.mockReturnValue(true);
+
+    await buildSitemap(
+      config,
+      { host: 'https://host.com' },
+      ['/legal'],
+      '/tmp/analog/public',
+      {},
+      { i18n: { defaultLocale: 'en', locales: ['en', 'fr'] } },
+    );
+
+    const xml = String(writeFileSyncMock.mock.calls[0]?.[1]);
+    expect(xml).not.toContain('xmlns:xhtml');
+    expect(xml).not.toContain('xhtml:link');
+  });
+
+  it('should match trailing-slash routes and emit their published loc in hreflang alternates', async () => {
+    existsSyncMock.mockReturnValue(true);
+
+    await buildSitemap(
+      config,
+      { host: 'https://host.com' },
+      ['/en/', '/fr/', '/en/about/', '/fr/about/'],
+      '/tmp/analog/public',
+      {},
+      { i18n: { defaultLocale: 'en', locales: ['en', 'fr'] } },
+    );
+
+    const xml = String(writeFileSyncMock.mock.calls[0]?.[1]);
+    expect(xml).toContain('xmlns:xhtml="http://www.w3.org/1999/xhtml"');
+
+    for (const loc of ['https://host.com/en/', 'https://host.com/fr/']) {
+      const block = getUrlBlock(xml, loc);
+      expect(block).toContain(
+        '<xhtml:link rel="alternate" hreflang="en" href="https://host.com/en/" />',
+      );
+      expect(block).toContain(
+        '<xhtml:link rel="alternate" hreflang="fr" href="https://host.com/fr/" />',
+      );
+      expect(block).toContain(
+        '<xhtml:link rel="alternate" hreflang="x-default" href="https://host.com/en/" />',
+      );
+    }
+
+    for (const loc of [
+      'https://host.com/en/about/',
+      'https://host.com/fr/about/',
+    ]) {
+      const block = getUrlBlock(xml, loc);
+      expect(block).toContain(
+        '<xhtml:link rel="alternate" hreflang="en" href="https://host.com/en/about/" />',
+      );
+      expect(block).toContain(
+        '<xhtml:link rel="alternate" hreflang="fr" href="https://host.com/fr/about/" />',
+      );
+      expect(block).toContain(
+        '<xhtml:link rel="alternate" hreflang="x-default" href="https://host.com/en/about/" />',
+      );
+    }
+  });
+
+  it('should preserve query strings cleanly without mangling locale segments', async () => {
+    existsSyncMock.mockReturnValue(true);
+
+    await buildSitemap(
+      config,
+      { host: 'https://host.com' },
+      ['/en?page=2', '/fr?page=2', '/fr?page=3'],
+      '/tmp/analog/public',
+      {},
+      { i18n: { defaultLocale: 'en', locales: ['en', 'fr'] } },
+    );
+
+    const xml = String(writeFileSyncMock.mock.calls[0]?.[1]);
+    for (const loc of [
+      'https://host.com/en?page=2',
+      'https://host.com/fr?page=2',
+    ]) {
+      const block = getUrlBlock(xml, loc);
+      expect(block).toContain(
+        '<xhtml:link rel="alternate" hreflang="en" href="https://host.com/en?page=2" />',
+      );
+      expect(block).toContain(
+        '<xhtml:link rel="alternate" hreflang="fr" href="https://host.com/fr?page=2" />',
+      );
+      expect(block).toContain(
+        '<xhtml:link rel="alternate" hreflang="x-default" href="https://host.com/en?page=2" />',
+      );
+    }
+
+    const frPage3Block = getUrlBlock(xml, 'https://host.com/fr?page=3');
+    expect(frPage3Block).toContain(
+      '<xhtml:link rel="alternate" hreflang="fr" href="https://host.com/fr?page=3" />',
+    );
+    expect(frPage3Block).not.toContain('https://host.com/en?page=3');
+    expect(xml).not.toContain('/en/fr?page=');
+  });
+
   it('should reject invalid sitemap hosts before writing output', async () => {
     await expect(
       buildSitemap(
