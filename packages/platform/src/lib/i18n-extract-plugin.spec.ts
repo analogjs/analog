@@ -184,6 +184,32 @@ describe('extractWithLocalizeTools', { timeout: 20_000 }, () => {
     ]);
   });
 
+  it('extracts OXC-minified downleveled $localize calls with template-literal array elements', async () => {
+    const dir = makeTempDir();
+    const file = resolve(dir, 'minified.js');
+
+    writeFileSync(
+      file,
+      [
+        'const e=$localize(((e,t)=>(Object.defineProperty(e,"raw",{value:t}),e))([`:@@tpl:From "template"`],[`:@@tpl:From "template"`]));',
+        'const t=$localize(((e,t)=>(Object.defineProperty(e,"raw",{value:t}),e))([`:@@welcome:Welcome `,`!`],[`:@@welcome:Welcome `,`!`]),globalThis.name);',
+        'const n=$localize(((e,t)=>(Object.defineProperty(e,"raw",{value:t}),e))([`:@@multi:Line 1\nLine 2`],[`:@@multi:Line 1\\nLine 2`]));',
+      ].join('\n'),
+      'utf-8',
+    );
+
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const messages = await extractWithLocalizeTools([file], workspaceRoot);
+
+    expect(warnSpy).not.toHaveBeenCalled();
+    expect(messages).toEqual([
+      { id: 'tpl', text: 'From "template"', description: undefined },
+      { id: 'welcome', text: 'Welcome {$PH}!', description: undefined },
+      { id: 'multi', text: 'Line 1\nLine 2', description: undefined },
+    ]);
+  });
+
   it('warns and continues when a file cannot be parsed', async () => {
     const dir = makeTempDir();
     const brokenFile = resolve(dir, 'broken.js');

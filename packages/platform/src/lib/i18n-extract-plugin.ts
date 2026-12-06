@@ -9,6 +9,8 @@ import {
   readdirSync,
   statSync,
 } from 'node:fs';
+import MagicString from 'magic-string';
+import { parseSync } from 'oxc-parser';
 
 import { I18nOptions } from './options.js';
 
@@ -158,7 +160,8 @@ export async function extractWithLocalizeTools(
   };
 
   const fs = {
-    readFile: (path: string) => readFileSync(path, 'utf-8'),
+    readFile: (path: string) =>
+      normalizeLocalizeTemplateArrays(path, readFileSync(path, 'utf-8')),
     readFileBuffer: (path: string) => readFileSync(path),
     relative: (from: string, to: string) => relative(from, to),
     resolve: (...paths: string[]) => resolve(...paths),
@@ -218,6 +221,115 @@ export async function extractWithLocalizeTools(
   }
 
   return messages;
+}
+
+/**
+ * Rewrites no-substitution template literal elements inside downleveled
+ * `$localize(...)` message-parts arrays back to string literals.
+ *
+ * Vite 8 / Rolldown's OXC minifier rewrites `[":@@id:text"]` inside template
+ * helper calls to ``[`:@@id:text`]``, which Angular's `MessageExtractor`
+ * rejects because it only accepts `StringLiteral` array elements.
+ */
+function normalizeLocalizeTemplateArrays(
+  filename: string,
+  code: string,
+): string {
+  if (!code.includes('$localize') || !code.includes('`')) {
+    return code;
+  }
+
+  const parsed = parseSync(filename, code, { lang: 'js' });
+  if (parsed.errors.length > 0) {
+    return code;
+  }
+
+  let magic: MagicString | undefined;
+  const rewritten = new Set<number>();
+  const localizeArgs: unknown[] = [];
+  const stack: unknown[] = [parsed.program];
+
+  const pushChildren = (record: Record<string, unknown>, target: unknown[]) => {
+    for (const value of Object.values(record)) {
+      if (Array.isArray(value)) {
+        for (const item of value) {
+          if (item && typeof item === 'object' && 'type' in item) {
+            target.push(item);
+          }
+        }
+      } else if (value && typeof value === 'object' && 'type' in value) {
+        target.push(value);
+      }
+    }
+  };
+
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (!node || typeof node !== 'object') {
+      continue;
+    }
+
+    const record = node as Record<string, unknown>;
+    if (
+      record['type'] === 'CallExpression' &&
+      (record['callee'] as Record<string, unknown> | undefined)?.['type'] ===
+        'Identifier' &&
+      (record['callee'] as Record<string, unknown>)['name'] === '$localize' &&
+      Array.isArray(record['arguments']) &&
+      record['arguments'].length > 0
+    ) {
+      localizeArgs.push(record['arguments'][0]);
+    }
+
+    pushChildren(record, stack);
+  }
+
+  while (localizeArgs.length > 0) {
+    const node = localizeArgs.pop();
+    if (!node || typeof node !== 'object') {
+      continue;
+    }
+
+    const record = node as Record<string, unknown>;
+    if (
+      record['type'] === 'ArrayExpression' &&
+      Array.isArray(record['elements'])
+    ) {
+      for (const element of record['elements']) {
+        if (!element || typeof element !== 'object') {
+          continue;
+        }
+        const el = element as Record<string, unknown>;
+        if (
+          el['type'] === 'TemplateLiteral' &&
+          Array.isArray(el['expressions']) &&
+          el['expressions'].length === 0 &&
+          Array.isArray(el['quasis']) &&
+          el['quasis'].length === 1
+        ) {
+          const quasi = el['quasis'][0] as {
+            value?: { cooked?: string | null };
+          };
+          const cooked = quasi?.value?.cooked;
+          if (
+            typeof cooked === 'string' &&
+            typeof el['start'] === 'number' &&
+            typeof el['end'] === 'number' &&
+            !rewritten.has(el['start'])
+          ) {
+            rewritten.add(el['start']);
+            magic ??= new MagicString(code);
+            magic.overwrite(el['start'], el['end'], JSON.stringify(cooked));
+          }
+        }
+      }
+      continue;
+    }
+
+    pushChildren(record, localizeArgs);
+  }
+
+  return magic ? magic.toString() : code;
 }
 
 /**
