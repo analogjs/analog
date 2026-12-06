@@ -15,6 +15,7 @@ import {
   ssrBuildPlugin,
 } from './ssr/ssr-build-plugin.js';
 import { contentPlugin } from './content-plugin.js';
+import { i18nExtractPlugin } from './i18n-extract-plugin.js';
 import { clearClientPageEndpointsPlugin } from './clear-client-page-endpoint.js';
 import { depsPlugin } from './deps-plugin.js';
 import { injectHTMLPlugin } from './ssr/inject-html-plugin.js';
@@ -118,6 +119,9 @@ export function platformPlugin(opts: Options = {}): Plugin[] {
     analogIntegrationPlugin(platformOptions),
     ...contentPlugin(platformOptions?.content, platformOptions),
     ...(platformOptions.i18n ? [i18nDefRegistryPlugin()] : []),
+    ...(platformOptions.i18n?.extract
+      ? [i18nExtractPlugin(platformOptions.i18n)]
+      : []),
     ...serverModePlugin(platformOptions.entryServer),
     clearClientPageEndpointsPlugin(),
   ];

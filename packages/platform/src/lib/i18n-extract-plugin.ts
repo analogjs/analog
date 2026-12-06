@@ -1,5 +1,7 @@
 import { Plugin, ResolvedConfig } from 'vite';
-import { resolve, dirname, extname } from 'node:path';
+import { createRequire } from 'node:module';
+import { resolve, relative, dirname, extname } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import {
   readFileSync,
   writeFileSync,
@@ -49,12 +51,27 @@ export function i18nExtractPlugin(i18nOptions: I18nOptions): Plugin {
     },
 
     async closeBundle() {
-      // Only run on the client build, not SSR
-      if (isSSRBuild) {
+      // Only run on the client build, not SSR. With the Vite Environment API,
+      // closeBundle also runs for server/nitro environments where top-level
+      // config.build.ssr is false.
+      const environment = (
+        this as {
+          environment?: {
+            config: { consumer?: string; build: { outDir: string } };
+          };
+        }
+      ).environment;
+      if (
+        isSSRBuild ||
+        (environment && environment.config.consumer !== 'client')
+      ) {
         return;
       }
 
-      const outDir = resolve(config.root, config.build.outDir);
+      const outDir = resolve(
+        config.root,
+        environment?.config.build.outDir ?? config.build.outDir,
+      );
       const jsFiles = collectJsFiles(outDir);
       const filesWithLocalize = jsFiles.filter((file) => {
         const content = readFileSync(file, 'utf-8');
@@ -112,24 +129,38 @@ export interface ExtractedMessage {
 
 /**
  * Extracts messages using @angular/localize/tools MessageExtractor.
- * Throws if the package is not installed.
+ * Throws if the package cannot be resolved from the application root.
+ *
+ * `@angular/localize` is not a dependency of `@analogjs/platform`, so it is
+ * resolved from `basePath` rather than via a bare import from this package
+ * (which fails under strict pnpm node_modules layouts).
  */
-async function extractWithLocalizeTools(
+export async function extractWithLocalizeTools(
   files: string[],
   basePath: string,
 ): Promise<ExtractedMessage[]> {
-  // @ts-expect-error - @angular/localize/tools is an optional dependency
-  const localizeToolsPkg = '@angular/localize/tools';
-  const localizeTools = await import(/* @vite-ignore */ localizeToolsPkg);
-  const { MessageExtractor, ɵParsedMessage } = localizeTools as any;
+  const appRequire = createRequire(resolve(basePath, 'package.json'));
+  const localizeTools = await import(
+    /* @vite-ignore */ pathToFileURL(
+      appRequire.resolve('@angular/localize/tools'),
+    ).href
+  );
+  const { MessageExtractor } = localizeTools as {
+    MessageExtractor: new (
+      fs: unknown,
+      logger: unknown,
+      config: { basePath: string; useSourceMaps: boolean },
+    ) => {
+      extractMessages(
+        filename: string,
+      ): Array<{ id: string; text: string; description?: string }>;
+    };
+  };
 
   const fs = {
     readFile: (path: string) => readFileSync(path, 'utf-8'),
     readFileBuffer: (path: string) => readFileSync(path),
-    relative: (from: string, to: string) => {
-      const { relative } = require('node:path');
-      return relative(from, to);
-    },
+    relative: (from: string, to: string) => relative(from, to),
     resolve: (...paths: string[]) => resolve(...paths),
     exists: (path: string) => {
       try {
@@ -160,21 +191,29 @@ async function extractWithLocalizeTools(
   });
 
   const messages: ExtractedMessage[] = [];
+  const seen = new Set<string>();
 
   for (const file of files) {
+    let parsed: Array<{ id: string; text: string; description?: string }>;
     try {
-      const extracted = extractor.extractMessages(file);
-      if (extracted?.messages) {
-        for (const msg of extracted.messages) {
-          messages.push({
-            id: msg.id || msg.customId || msg.messageString,
-            text: msg.messageString || msg.text || '',
-            description: msg.description,
-          });
-        }
+      parsed = extractor.extractMessages(file);
+    } catch (error) {
+      console.warn(
+        `[@analogjs/platform] Skipped i18n extraction for ${file}: ${error}`,
+      );
+      continue;
+    }
+
+    for (const msg of parsed) {
+      if (!msg.id || seen.has(msg.id)) {
+        continue;
       }
-    } catch {
-      // Skip files that can't be parsed
+      seen.add(msg.id);
+      messages.push({
+        id: msg.id,
+        text: msg.text,
+        description: msg.description || undefined,
+      });
     }
   }
 
