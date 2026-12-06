@@ -2,6 +2,14 @@ import { convertPathToPattern, globSync } from 'tinyglobby';
 import { isAbsolute, resolve } from 'node:path';
 import { normalizePath, searchForWorkspaceRoot } from 'vite';
 
+const pageGlobs = (dir: string): string[] => {
+  const base = convertPathToPattern(dir);
+  return [`${base}/**/*.page.ts`, `${base}/**/*.page.tsrx`];
+};
+const contentGlob = (dir: string) => `${convertPathToPattern(dir)}/**/*.md`;
+const serverGlob = (dir: string) =>
+  `${convertPathToPattern(dir)}/**/*.server.ts`;
+
 export interface RouteFileDiscoveryOptions {
   root: string;
   workspaceRoot: string;
@@ -160,10 +168,6 @@ export function createRouteFileDiscovery(
   }
 
   function scanRouteFiles(): string[] {
-    const pageGlobs = (dir: string) => {
-      const base = convertPathToPattern(dir);
-      return [`${base}/**/*.page.ts`, `${base}/**/*.page.tsrx`];
-    };
     const appLocalGlobs = pageGlobs(appLocalDir('src/app/pages'));
     const additionalGlobs = additionalPagesRoots.flatMap(pageGlobs);
 
@@ -187,7 +191,6 @@ export function createRouteFileDiscovery(
   }
 
   function scanContentFiles(): string[] {
-    const contentGlob = (dir: string) => `${convertPathToPattern(dir)}/**/*.md`;
     const appLocalGlobs = [
       contentGlob(appLocalDir('src/app/pages')),
       contentGlob(appLocalDir('src/content')),
@@ -280,3 +283,5 @@ export function createRouteFileDiscovery(
     },
   };
 }
+
+export { contentGlob, pageGlobs, serverGlob };

@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { basename, join, relative, resolve } from 'node:path';
+import { convertPathToPattern, globSync } from 'tinyglobby';
 import { normalizePath } from 'vite';
 import { createRequire } from 'node:module';
-import { globSync } from 'tinyglobby';
 
 import type { PrerenderContentFile } from './types.js';
 
@@ -29,18 +29,15 @@ export function getMatchingContentFilesWithFrontMatter(
   const fm = require('front-matter');
 
   const root = normalizePath(resolve(workspaceRoot, rootDir));
-  const resolvedDir = normalizePath(relative(root, join(root, glob)));
-
-  const pattern = recursive
-    ? `${root}/${resolvedDir}/**/*`
-    : `${root}/${resolvedDir}/*`;
+  const dirPrefix = normalizePath(join(root, glob));
+  const resolvedDir = normalizePath(relative(root, dirPrefix));
+  const base = convertPathToPattern(dirPrefix);
+  const pattern = recursive ? `${base}/**/*` : `${base}/*`;
   const contentFiles: string[] = globSync([pattern], {
     dot: true,
     absolute: true,
     onlyFiles: true,
   });
-
-  const dirPrefix = `${root}/${resolvedDir}`;
 
   const mappedFilesWithFm: PrerenderContentFile[] = contentFiles.map((f) => {
     const fileContents = readFileSync(f, 'utf8');

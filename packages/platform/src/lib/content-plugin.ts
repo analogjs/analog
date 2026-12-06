@@ -1,6 +1,7 @@
 import * as vite from 'vite';
 import { readFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
+import { contentGlob } from './route-file-discovery.js';
 import { globSync } from 'tinyglobby';
 
 import type { WithShikiHighlighterOptions } from './content/shiki/options.js';
@@ -89,10 +90,10 @@ export function contentPlugin(
     ];
   };
   const discoverContentFilesList = () => {
-    contentFilesListCache ??= globSync(
-      contentRootDirs.map((dir) => `${dir}/**/*.md`),
-      { dot: true, cwd: workspaceRoot },
-    );
+    contentFilesListCache ??= globSync(contentRootDirs.map(contentGlob), {
+      dot: true,
+      cwd: workspaceRoot,
+    });
 
     return contentFilesListCache;
   };

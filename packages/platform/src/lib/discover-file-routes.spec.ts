@@ -9,8 +9,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { contentPlugin } from './content-plugin.js';
 import { discoverFileRoutes } from './discover-file-routes.js';
 import { discoverLibraryRoutes } from './discover-library-routes.js';
+import { getMatchingContentFilesWithFrontMatter } from './nitro/get-content-files.js';
+import { getPageEndpoints } from './get-page-endpoints.js';
+import { getServerFnHandlers } from './nitro/get-server-fn-handlers.js';
+import { routerPlugin } from './router-plugin.js';
 import { typedRoutes } from './typed-routes-plugin.js';
 
 function writeFile(filePath: string, content = ''): void {
@@ -58,6 +63,7 @@ describe('discoverFileRoutes', () => {
     writeFile(join(root, 'src/app/pages/[id].page.ts'));
     writeFile(join(root, 'src/app/pages/about.md'));
     writeFile(join(root, 'src/content/help.md'));
+    writeFile(join(workspaceRoot, 'appqa/src/app/pages/leaked.page.ts'));
     writeFile(join(workspaceRoot, 'shared(qa)/src/pages/view.page.tsrx'));
     writeFile(join(workspaceRoot, 'shared(qa)/src/content/faq.md'));
 
@@ -75,6 +81,101 @@ describe('discoverFileRoutes', () => {
       '/help',
       '/view',
     ]);
+  });
+
+  it('populates runtime imports from directories with parentheses', () => {
+    const workspaceRoot = createWorkspace();
+    const root = join(workspaceRoot, 'app(qa)');
+    writeFile(join(root, 'src/app/pages/[id].page.ts'));
+    writeFile(join(root, 'src/app/pages/[id].server.ts'));
+    writeFile(join(root, 'src/content/about.md'));
+    writeFile(join(workspaceRoot, 'appqa/src/app/pages/leaked.page.ts'));
+    writeFile(join(workspaceRoot, 'shared(qa)/pages/view.page.tsrx'));
+    writeFile(join(workspaceRoot, 'shared(qa)/content/help.md'));
+
+    const options = {
+      additionalContentDirs: ['/shared(qa)/content'],
+      additionalPagesDirs: ['/shared(qa)/pages'],
+      workspaceRoot,
+    };
+    const plugins = [...routerPlugin(options), ...contentPlugin({}, options)];
+    const transform = (name: string, code: string): string => {
+      const plugin = plugins.find((plugin) => plugin.name === name);
+      if (!plugin) {
+        throw new Error(`Missing plugin ${name}`);
+      }
+      if (typeof plugin.config === 'function') {
+        plugin.config.call(
+          {} as never,
+          { root },
+          { command: 'build', mode: 'production' },
+        );
+      }
+      const hook = plugin.transform as {
+        handler(code: string): { code: string };
+      };
+      return hook.handler(code).code;
+    };
+
+    const routes = transform(
+      'analog-glob-routes',
+      'const ANALOG_ROUTE_FILES = {}; const ANALOG_CONTENT_ROUTE_FILES = {};',
+    );
+    expect(routes).toContain('/src/app/pages/[id].page.ts');
+    expect(routes).toContain('/shared(qa)/pages/view.page.tsrx');
+    expect(routes).toContain('about.md?analog-content-file');
+    expect(routes).toContain('help.md?analog-content-file');
+    expect(routes).not.toContain('leaked.page.ts');
+    const endpoints = transform(
+      'analog-glob-endpoints',
+      'const ANALOG_PAGE_ENDPOINTS = {};',
+    );
+    expect(endpoints).toContain('[id].server.ts');
+    const content = transform(
+      'analog-content-glob-routes',
+      'const ANALOG_CONTENT_FILE_LIST = {};',
+    );
+    expect(content).toContain('about.md?analog-content-list');
+    expect(content).toContain('help.md?analog-content-list');
+  });
+
+  it('discovers server modules and prerendered content in directories with parentheses', () => {
+    const workspaceRoot = createWorkspace();
+    const rootDir = 'app(qa)';
+    const root = join(workspaceRoot, rootDir);
+    const additionalDirs = ['/shared(qa)/pages'];
+    const args = {
+      additionalPagesDirs: additionalDirs,
+      additionalServerFnDirs: additionalDirs,
+      rootDir,
+      sourceRoot: 'src',
+      workspaceRoot,
+    };
+    writeFile(
+      join(workspaceRoot, 'shared(qa)/pages/other.server.ts'),
+      'export const get = serverFn(() => 2);',
+    );
+    writeFile(
+      join(root, 'src/app/pages/[id].server.ts'),
+      'export const get = serverFn(() => 1);',
+    );
+    writeFile(join(root, 'src/content/docs(v2)/about.md'), '# About');
+
+    const endpoints = getPageEndpoints(args);
+    expect(endpoints.map(({ route }) => route).sort()).toEqual([
+      '/pages/:id',
+      '/pages/other',
+    ]);
+    expect(getServerFnHandlers(args).map(({ file }) => file)).toEqual(
+      endpoints.map(({ file }) => file).sort(),
+    );
+    expect(
+      getMatchingContentFilesWithFrontMatter(
+        workspaceRoot,
+        rootDir,
+        'src/content/docs(v2)',
+      ).map(({ name }) => name),
+    ).toEqual(['about']);
   });
 
   it('prefers app-local routes over additional dirs with matching substrings and agrees with typedRoutes', () => {

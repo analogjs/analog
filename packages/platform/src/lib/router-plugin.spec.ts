@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('tinyglobby', () => ({
+  convertPathToPattern: (path: string) => path,
   globSync: vi.fn(() => []),
 }));
 
