@@ -334,6 +334,10 @@ function collectPublishedAlternates(
 
   const alternatesByLoc = new Map<string, { locale: string; href: string }[]>();
   for (const item of sitemapData) {
+    if (!hasLocalePrefix(item.loc, i18n.locales)) {
+      continue;
+    }
+
     const publishedAlternates: { locale: string; href: string }[] = [];
     for (const alt of getHreflangAlternates(item.loc, origin, i18n)) {
       const publishedHref = publishedUrls.get(
@@ -349,6 +353,11 @@ function collectPublishedAlternates(
   }
 
   return alternatesByLoc;
+}
+
+function hasLocalePrefix(url: string, locales: string[]): boolean {
+  const firstSegment = new URL(url).pathname.split('/').filter(Boolean)[0];
+  return Boolean(firstSegment && locales.includes(firstSegment));
 }
 
 function normalizePublishedUrlKey(url: string): string {
