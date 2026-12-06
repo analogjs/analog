@@ -398,12 +398,18 @@ export function createAngularHmrStore(
   // The Angular compiler canonicalizes the component id baked into the
   // compiled output through getCanonicalFileName(), which lowercases the
   // path on case-insensitive file systems. Build update ids the same way
-  // so the runtime can match them.
+  // so the runtime can match them. Mirror TypeScript's toFileNameLowerCase
+  // (not part of its public types): it preserves İ, ı and ß, which plain
+  // toLowerCase() would change.
+  const toCanonicalFileName = (fileName: string): string =>
+    fileName.replace(/[^\u0130\u0131\u00DFa-z0-9\\\/:\-_. ]+/g, (match) =>
+      match.toLowerCase(),
+    );
   const toRelativeId = (fileId: string): string => {
     const relativeFile = normalizePath(relative(rootDir, fileId));
     return useCaseSensitiveFileNames
       ? relativeFile
-      : relativeFile.toLowerCase();
+      : toCanonicalFileName(relativeFile);
   };
 
   return {
@@ -442,7 +448,11 @@ export function createAngularHmrStore(
     },
     resolveComponentFileId(fileId: string, className?: string): string {
       const resolvedId = normalizePath(resolve(rootDir, fileId));
-      if (useCaseSensitiveFileNames || classNames.has(resolvedId)) {
+      if (
+        useCaseSensitiveFileNames ||
+        (classNames.has(resolvedId) &&
+          (!className || classNames.get(resolvedId)?.has(className)))
+      ) {
         return resolvedId;
       }
       // The incoming id is canonical (lowercase) on case-insensitive file
@@ -450,7 +460,7 @@ export function createAngularHmrStore(
       // under.
       for (const [knownFile, names] of classNames) {
         if (
-          knownFile.toLowerCase() === resolvedId.toLowerCase() &&
+          toCanonicalFileName(knownFile) === toCanonicalFileName(resolvedId) &&
           (!className || names.has(className))
         ) {
           return knownFile;
