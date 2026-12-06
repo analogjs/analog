@@ -1,5 +1,5 @@
 import * as o from '@angular/compiler';
-import { unwrapForwardRefOxc } from './utils.js';
+import { unwrapConstructorParam, unwrapForwardRefOxc } from './utils.js';
 import { FIELD_DECORATORS, SIGNAL_APIS } from './constants.js';
 
 function getCallApi(call: any): { api: string; required: boolean } | null {
@@ -991,9 +991,8 @@ export function extractConstructorDeps(
       self = false,
       skipSelf = false;
 
-    // Handle TSParameterProperty (e.g., constructor(private foo: Bar))
-    const actualParam =
-      param.type === 'TSParameterProperty' ? param.parameter : param;
+    // Handle TSParameterProperty and AssignmentPattern (e.g., constructor(private foo: Bar = null))
+    const actualParam = unwrapConstructorParam(param);
     const typeAnn =
       actualParam?.typeAnnotation?.typeAnnotation ??
       param?.typeAnnotation?.typeAnnotation;
@@ -1049,8 +1048,8 @@ export function extractConstructorDeps(
     // Process parameter decorators (may live on TSParameterProperty or inner param)
     const paramDecs: any[] = [
       ...(param.decorators || []),
-      ...(param.type === 'TSParameterProperty' && actualParam?.decorators
-        ? actualParam.decorators
+      ...(param.type === 'TSParameterProperty' && param.parameter?.decorators
+        ? param.parameter.decorators
         : []),
     ];
     for (const dec of paramDecs) {

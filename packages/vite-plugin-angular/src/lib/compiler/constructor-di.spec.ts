@@ -218,4 +218,37 @@ describe('Constructor DI', () => {
     expect(result).toContain('Dep');
     expect(result).toMatch(/ɵɵinject\(\s*OptDep\s*,\s*8\s*\)/);
   });
+
+  it('resolves DI tokens for constructor params with default values', () => {
+    const result = compile(
+      `
+      import { Component, Injectable, Optional } from '@angular/core';
+      import { DepA } from './dep-a';
+      import { DepB } from './dep-b';
+
+      @Injectable({ providedIn: 'root' })
+      export class DefaultedService {
+        readonly b: DepB | null;
+        constructor(
+          public a: DepA = null as any,
+          @Optional() b: DepB | null = null,
+        ) {
+          this.b = b;
+        }
+      }
+
+      @Component({ selector: 'x', template: '' })
+      export class DefaultedComponent {
+        constructor(public a: DepA = null as any) {}
+      }
+    `,
+      'test.ts',
+    );
+
+    expectCompiles(result);
+    expect(result).not.toContain('ɵɵinvalidFactory');
+    expect(result).toMatch(/ɵɵinject\(\s*DepA\s*\)/);
+    expect(result).toMatch(/ɵɵinject\(\s*DepB\s*,\s*8\s*\)/);
+    expect(result).toMatch(/ɵɵdirectiveInject\(\s*DepA\s*\)/);
+  });
 });
