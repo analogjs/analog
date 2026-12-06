@@ -1,4 +1,5 @@
 import {
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
@@ -519,6 +520,69 @@ describe.each<TypeCheckerOption>(['tsgo', 'tsrs'])(
         rmSync(dir, { recursive: true, force: true });
       }
     });
+
+    it.each([
+      {
+        name: 'parent tsconfig.json with no local tsconfig.json',
+        appDir: 'app',
+        extendsPath: '../tsconfig.json',
+      },
+      {
+        name: 'sibling non-solution tsconfig.json',
+        appDir: '.',
+        extendsPath: './tsconfig.json',
+      },
+    ])(
+      'uses the configured tsconfig over a $name',
+      async ({ appDir, extendsPath }) => {
+        const dir = realpathSync(
+          mkdtempSync(resolve(tmpdir(), 'lsp-checker-')),
+        );
+        try {
+          writeFileSync(
+            resolve(dir, 'tsconfig.json'),
+            JSON.stringify({ compilerOptions: { strict: true, noEmit: true } }),
+          );
+          const rootDir = resolve(dir, appDir);
+          const srcDir = resolve(rootDir, 'src');
+          mkdirSync(srcDir, { recursive: true });
+          const appConfig = resolve(rootDir, 'tsconfig.app.json');
+          writeFileSync(
+            appConfig,
+            JSON.stringify({
+              extends: extendsPath,
+              compilerOptions: {
+                paths: { '#fixture/barrier': ['./src/barrier.ts'] },
+              },
+              include: ['src/**/*.ts'],
+            }),
+          );
+          writeFileSync(
+            resolve(srcDir, 'barrier.ts'),
+            "export function controlBarrier(action: 'wait' | 'release') {\n  return action;\n}\n",
+          );
+          const page = resolve(srcDir, 'page.ts');
+          const validSource =
+            "import { controlBarrier } from '#fixture/barrier';\ncontrolBarrier('wait');\n";
+          writeFileSync(page, validSource);
+
+          checker = new NgpTypeChecker(appConfig, option);
+          checker.queueFile(page, validSource);
+          expect(await checker.flushQueue(true)).toEqual([]);
+
+          const invalidSource =
+            "import { controlBarrier } from '#fixture/barrier';\ncontrolBarrier('hold');\n";
+          checker.queueFile(page, invalidSource);
+          expect(await checker.flushQueue(true)).toEqual([
+            expect.stringContaining('TS2345'),
+          ]);
+        } finally {
+          await checker?.close();
+          checker = undefined;
+          rmSync(dir, { recursive: true, force: true });
+        }
+      },
+    );
   },
 );
 
