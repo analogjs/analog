@@ -23,6 +23,7 @@ export type PagesJson = SitemapEntry;
 
 export interface BuildSitemapOptions {
   apiPrefix?: string;
+  i18n?: I18nPrerenderOptions;
 }
 
 export async function buildSitemap(
@@ -47,7 +48,14 @@ export async function buildSitemap(
     return;
   }
 
-  const sitemap = createXml('urlset');
+  const i18n =
+    buildOptions.i18n && buildOptions.i18n.locales.length > 1
+      ? buildOptions.i18n
+      : undefined;
+  const alternatesByLoc = i18n
+    ? collectPublishedAlternates(sitemapData, new URL(host).origin, i18n)
+    : undefined;
+  const sitemap = createXml('urlset', (alternatesByLoc?.size ?? 0) > 0);
 
   for (const item of sitemapData) {
     const page = sitemap.ele('url');
@@ -63,6 +71,14 @@ export async function buildSitemap(
 
     if (item.priority !== undefined) {
       page.ele('priority').txt(String(item.priority));
+    }
+
+    for (const alt of alternatesByLoc?.get(item.loc) ?? []) {
+      page
+        .ele('xhtml:link')
+        .att('rel', 'alternate')
+        .att('hreflang', alt.locale)
+        .att('href', alt.href);
     }
   }
 
@@ -303,6 +319,53 @@ async function resolveRouteInputs(
   return routeList.filter(Boolean);
 }
 
+function collectPublishedAlternates(
+  sitemapData: SitemapEntry[],
+  origin: string,
+  i18n: I18nPrerenderOptions,
+): Map<string, { locale: string; href: string }[]> {
+  const publishedUrls = new Map<string, string>();
+  for (const item of sitemapData) {
+    const key = normalizePublishedUrlKey(item.loc);
+    if (!publishedUrls.has(key)) {
+      publishedUrls.set(key, item.loc);
+    }
+  }
+
+  const alternatesByLoc = new Map<string, { locale: string; href: string }[]>();
+  for (const item of sitemapData) {
+    const publishedAlternates: { locale: string; href: string }[] = [];
+    for (const alt of getHreflangAlternates(item.loc, origin, i18n)) {
+      const publishedHref = publishedUrls.get(
+        normalizePublishedUrlKey(alt.href),
+      );
+      if (publishedHref) {
+        publishedAlternates.push({ locale: alt.locale, href: publishedHref });
+      }
+    }
+    if (publishedAlternates.length > 0) {
+      alternatesByLoc.set(item.loc, publishedAlternates);
+    }
+  }
+
+  return alternatesByLoc;
+}
+
+function normalizePublishedUrlKey(url: string): string {
+  const parsed = new URL(url);
+  if (parsed.pathname.length > 1) {
+    parsed.pathname = parsed.pathname.replace(/\/+$/, '');
+  }
+  return parsed.toString();
+}
+
+function splitPathAndSearch(path: string): [pathname: string, search: string] {
+  const queryIndex = path.indexOf('?');
+  return queryIndex === -1
+    ? [path, '']
+    : [path.slice(0, queryIndex), path.slice(queryIndex)];
+}
+
 /**
  * Generates hreflang alternate URLs for a given page URL.
  * For a URL like `https://example.com/fr/about`, it produces alternates
@@ -316,8 +379,11 @@ export function getHreflangAlternates(
   const alternates: { locale: string; href: string }[] = [];
   const normalizedHost = host.replace(/\/+$/, '');
 
-  const path = pageUrl.replace(normalizedHost, '');
-  const basePath = stripLocalePrefix(path, i18n.locales);
+  const rawPath = pageUrl.startsWith(normalizedHost)
+    ? pageUrl.slice(normalizedHost.length)
+    : pageUrl.replace(normalizedHost, '');
+  const [pathname, search] = splitPathAndSearch(rawPath);
+  const basePath = stripLocalePrefix(pathname, i18n.locales);
 
   for (const locale of i18n.locales) {
     const localizedPath =
@@ -326,7 +392,7 @@ export function getHreflangAlternates(
         : `/${locale}${basePath}`;
     alternates.push({
       locale,
-      href: `${normalizedHost}${localizedPath}`,
+      href: `${normalizedHost}${localizedPath}${search}`,
     });
   }
 
@@ -336,7 +402,7 @@ export function getHreflangAlternates(
       : `/${i18n.defaultLocale}${basePath}`;
   alternates.push({
     locale: 'x-default',
-    href: `${normalizedHost}${defaultPath}`,
+    href: `${normalizedHost}${defaultPath}${search}`,
   });
 
   return alternates;
@@ -347,10 +413,11 @@ export function getHreflangAlternates(
  * E.g., '/fr/about' -> '/about', '/en' -> '/'
  */
 export function stripLocalePrefix(path: string, locales: string[]): string {
-  const segments = path.split('/').filter(Boolean);
+  const [pathname, search] = splitPathAndSearch(path);
+  const segments = pathname.split('/').filter(Boolean);
   if (segments.length > 0 && locales.includes(segments[0])) {
     const rest = segments.slice(1).join('/');
-    return rest ? `/${rest}` : '/';
+    return rest ? `/${rest}${search}` : `/${search}`;
   }
   return path || '/';
 }

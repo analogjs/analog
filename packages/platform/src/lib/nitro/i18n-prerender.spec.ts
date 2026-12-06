@@ -190,6 +190,21 @@ describe('getHreflangAlternates', () => {
       href: 'https://example.com/en/about',
     });
   });
+
+  it('should preserve query strings on locale-root URLs', () => {
+    const alternates = getHreflangAlternates(
+      'https://example.com/fr?page=2',
+      'https://example.com',
+      i18n,
+    );
+
+    expect(alternates).toEqual([
+      { locale: 'en', href: 'https://example.com/en?page=2' },
+      { locale: 'fr', href: 'https://example.com/fr?page=2' },
+      { locale: 'de', href: 'https://example.com/de?page=2' },
+      { locale: 'x-default', href: 'https://example.com/en?page=2' },
+    ]);
+  });
 });
 
 describe('stripLocalePrefix', () => {
@@ -202,6 +217,13 @@ describe('stripLocalePrefix', () => {
 
   it('should return root for locale-only path', () => {
     expect(stripLocalePrefix('/fr', ['en', 'fr'])).toBe('/');
+  });
+
+  it('should strip locale while preserving query strings', () => {
+    expect(stripLocalePrefix('/fr?page=2', ['en', 'fr'])).toBe('/?page=2');
+    expect(stripLocalePrefix('/fr/about?page=2', ['en', 'fr'])).toBe(
+      '/about?page=2',
+    );
   });
 
   it('should return path unchanged if no locale prefix', () => {
