@@ -1166,7 +1166,7 @@ async function wirePrerender(
         prerenderedRoutes,
         publicDir,
         routeSitemaps,
-        { apiPrefix },
+        { apiPrefix, i18n: options.i18n },
       );
     });
   }

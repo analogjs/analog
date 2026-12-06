@@ -23,6 +23,8 @@ export type PagesJson = SitemapEntry;
 
 export interface BuildSitemapOptions {
   apiPrefix?: string;
+  /** With more than one locale, each URL gets hreflang alternates. */
+  i18n?: I18nPrerenderOptions;
 }
 
 export async function buildSitemap(
@@ -47,7 +49,9 @@ export async function buildSitemap(
     return;
   }
 
-  const sitemap = createXml('urlset');
+  const i18n = buildOptions.i18n;
+  const hasI18n = !!i18n && i18n.locales.length > 1;
+  const sitemap = createXml('urlset', hasI18n);
 
   for (const item of sitemapData) {
     const page = sitemap.ele('url');
@@ -63,6 +67,16 @@ export async function buildSitemap(
 
     if (item.priority !== undefined) {
       page.ele('priority').txt(String(item.priority));
+    }
+
+    if (hasI18n) {
+      for (const alt of getHreflangAlternates(item.loc, host, i18n)) {
+        page
+          .ele('xhtml:link')
+          .att('rel', 'alternate')
+          .att('hreflang', alt.locale)
+          .att('href', alt.href);
+      }
     }
   }
 
