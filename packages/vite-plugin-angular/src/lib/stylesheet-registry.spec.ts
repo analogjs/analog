@@ -319,6 +319,71 @@ describe('stylesheet-registry', () => {
     ).toBe('/work/my.tsapp/src/demo.component.ts.inline-0.css');
   });
 
+  it('resolves and loads inline stylesheets for Unicode component class names', () => {
+    const registry = new AnalogStylesheetRegistry();
+
+    const inlineId = registerStylesheetContent(registry, {
+      code: '.unicode { color: purple; }',
+      containingFile: '/project/src/app/demo.component.ts',
+      className: 'DémoComponent',
+      order: 0,
+      inlineStylesExtension: 'css',
+    });
+
+    const resolved = resolveComponentStyleId(
+      `/${inlineId}?direct&ngcomp=ng-c1&e=0`,
+      registry,
+    );
+    expect(resolved).toBe(
+      '/project/src/app/demo.component.ts.D%C3%A9moComponent-0.css?direct&ngcomp=ng-c1&e=0',
+    );
+    expect(loadComponentStyle(resolved!, registry)).toBe(
+      '.unicode { color: purple; }',
+    );
+  });
+
+  it('resolves and loads drive-qualified Windows stylesheet paths', () => {
+    const registry = new AnalogStylesheetRegistry();
+    const containingFile = 'C:/work/app/src/demo.component.ts';
+    const externalFile = 'C:/work/app/src/demo.component.css';
+
+    const externalId = registerStylesheetContent(registry, {
+      code: '.external { color: red; }',
+      containingFile,
+      className: 'DemoComponent',
+      order: 1,
+      inlineStylesExtension: 'css',
+      resourceFile: externalFile,
+    });
+    const inlineId = registerStylesheetContent(registry, {
+      code: '.inline { color: blue; }',
+      containingFile,
+      className: 'DemoComponent',
+      order: 0,
+      inlineStylesExtension: 'css',
+    });
+
+    const resolvedExternal = resolveComponentStyleId(
+      `/${externalId}?direct&ngcomp=ng-c1&e=0`,
+      registry,
+    );
+    const resolvedInline = resolveComponentStyleId(
+      `/${inlineId}?direct&ngcomp=ng-c1&e=0`,
+      registry,
+    );
+
+    expect(resolvedExternal).toBe(`${externalFile}?direct&ngcomp=ng-c1&e=0`);
+    expect(resolvedInline).toBe(
+      `${containingFile}.DemoComponent-0.css?direct&ngcomp=ng-c1&e=0`,
+    );
+    expect(loadComponentStyle(resolvedExternal!, registry)).toBe(
+      '.external { color: red; }',
+    );
+    expect(loadComponentStyle(resolvedInline!, registry)).toBe(
+      '.inline { color: blue; }',
+    );
+  });
+
   it('keeps structured transform metadata on the source stylesheet', () => {
     const registry = new AnalogStylesheetRegistry();
 

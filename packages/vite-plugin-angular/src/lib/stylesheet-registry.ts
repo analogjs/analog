@@ -290,7 +290,8 @@ export function getInlineStylesheetPath({
   inlineStylesExtension?: string;
 }): string {
   const extension = normalizeInlineStylesExtension(inlineStylesExtension);
-  return `${containingFile}.${className || 'inline'}-${order ?? 0}.${extension}`;
+  const classToken = encodeURIComponent(className || 'inline');
+  return `${containingFile}.${classToken}-${order ?? 0}.${extension}`;
 }
 
 export function registerStylesheetContent(
