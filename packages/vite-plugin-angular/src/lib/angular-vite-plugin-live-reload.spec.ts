@@ -248,9 +248,9 @@ describe('angular hmr style preprocessing', () => {
 
       expect(stylePreprocessor).toHaveBeenCalledWith(
         '.demo { display: grid; }',
-        '/project/src/app/demo.component.css',
+        '/project/src/app/demo.component.ts.DemoComponent-1.css',
         {
-          filename: '/project/src/app/demo.component.css',
+          filename: '/project/src/app/demo.component.ts.DemoComponent-1.css',
           containingFile: '/project/src/app/demo.component.ts',
           resourceFile: undefined,
           className: 'DemoComponent',
@@ -259,7 +259,7 @@ describe('angular hmr style preprocessing', () => {
         },
       );
       expect(await plugin.load(`${inlineId}?ngcomp=ng-c123&e=0`)).toBe(
-        '/* /project/src/app/demo.component.css */\n.demo { display: grid; }',
+        '/* /project/src/app/demo.component.ts.DemoComponent-1.css */\n.demo { display: grid; }',
       );
 
       // preprocessCSS is NOT called during compilation; Vite processes
@@ -330,9 +330,9 @@ describe('angular hmr style preprocessing', () => {
 
       expect(preprocessStylesheet).toHaveBeenCalledWith(
         '.demo { color: red; }',
-        '/project/src/app/demo.component.css',
+        '/project/src/app/demo.component.ts.DemoComponent-1.css',
         {
-          filename: '/project/src/app/demo.component.css',
+          filename: '/project/src/app/demo.component.ts.DemoComponent-1.css',
           containingFile: '/project/src/app/demo.component.ts',
           resourceFile: undefined,
           className: 'DemoComponent',
@@ -341,7 +341,7 @@ describe('angular hmr style preprocessing', () => {
         },
       );
       expect(await plugin.load(`${initialId}?ngcomp=ng-c123&e=0`)).toBe(
-        '/* /project/src/app/demo.component.css DemoComponent 1 */\n.demo { color: red; }',
+        '/* /project/src/app/demo.component.ts.DemoComponent-1.css DemoComponent 1 */\n.demo { color: red; }',
       );
 
       preprocessStylesheet.mockClear();
@@ -356,9 +356,9 @@ describe('angular hmr style preprocessing', () => {
 
       expect(preprocessStylesheet).toHaveBeenCalledWith(
         '.demo { color: blue; }',
-        '/project/src/app/demo.component.css',
+        '/project/src/app/demo.component.ts.DemoComponent-1.css',
         {
-          filename: '/project/src/app/demo.component.css',
+          filename: '/project/src/app/demo.component.ts.DemoComponent-1.css',
           containingFile: '/project/src/app/demo.component.ts',
           resourceFile: undefined,
           className: 'DemoComponent',
@@ -367,7 +367,7 @@ describe('angular hmr style preprocessing', () => {
         },
       );
       expect(await plugin.load(`${updatedId}?ngcomp=ng-c123&e=0`)).toBe(
-        '/* /project/src/app/demo.component.css DemoComponent 1 */\n.demo { color: blue; }',
+        '/* /project/src/app/demo.component.ts.DemoComponent-1.css DemoComponent 1 */\n.demo { color: blue; }',
       );
     },
   );
