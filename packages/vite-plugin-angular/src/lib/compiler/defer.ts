@@ -88,6 +88,8 @@ export interface ImportInfo {
    * runtime.
    */
   exportName: string;
+  /** Local identifier bound by the import statement in this file. */
+  localName: string;
 }
 
 /**
@@ -109,11 +111,17 @@ export function buildImportMap(program: any): Map<string, ImportInfo> {
           path,
           isDefault: true,
           exportName: 'default',
+          localName: spec.local.name,
         });
       } else if (spec.type === 'ImportSpecifier') {
         // `import { Foo as Bar }` → imported is `Foo`, local is `Bar`.
         const exportName: string = spec.imported.name ?? spec.imported.value;
-        const info: ImportInfo = { path, isDefault: false, exportName };
+        const info: ImportInfo = {
+          path,
+          isDefault: false,
+          exportName,
+          localName: spec.local.name,
+        };
         // Key the map by BOTH the local binding and the original export
         // name. The defer-dep lookup uses the className from the
         // registry — which is always the original class name from the
@@ -164,19 +172,24 @@ export function buildDeferDependencyMap(
   // its lazy-load dependency function.
   const eagerElements = collectElementNames(parsedTemplate.nodes, true);
 
-  // Build selector → className map from registry + local selectors
+  // Build className → importPath map
+  const importMap = buildImportMap(program);
+
+  // Build selector → className map from registry + local selectors.
+  // Prefer keys actually imported in this file so alias keys (e.g. `ɵHeavy`)
+  // do not shadow the local binding used in `declarations` (and vice versa).
   const selectorToClass = new Map<string, string>();
   if (registry) {
     for (const [className, entry] of registry) {
-      if (entry.selector) selectorToClass.set(entry.selector, className);
+      if (!entry.selector) continue;
+      if (!selectorToClass.has(entry.selector) || importMap.has(className)) {
+        selectorToClass.set(entry.selector, className);
+      }
     }
   }
   for (const [className, selector] of localSelectors) {
     selectorToClass.set(selector, className);
   }
-
-  // Build className → importPath map
-  const importMap = buildImportMap(program);
 
   // Find defer-only component class names
   const deferredImports = new Set<string>();
@@ -187,8 +200,10 @@ export function buildDeferDependencyMap(
 
   for (const el of deferOnlyElements) {
     const className = selectorToClass.get(el);
-    if (className && importMap.has(className)) {
+    const info = className ? importMap.get(className) : undefined;
+    if (className && info) {
       deferredImports.add(className);
+      deferredImports.add(info.localName);
     }
   }
 

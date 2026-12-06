@@ -57,10 +57,11 @@ export function scanPackageDts(
   }
   if (!pkgDir) return [];
 
-  // Build a map from className → correct import path using package.json exports.
+  // Build a map from className → import path (and public export alias when
+  // re-exported as `export { Foo as ɵFoo }`) using package.json exports.
   // This handles packages with sub-entry points (e.g. @angular/material/tabs)
   // where re-exported classes must be imported from their origin entry point.
-  const classToImportPath = buildClassToImportMap(packageName, pkgDir);
+  const classToImportMap = buildClassToImportMap(packageName, pkgDir);
 
   // Check for a "types" directory first (Angular packages use this),
   // then fall back to the package root.
@@ -80,10 +81,23 @@ export function scanPackageDts(
       const code = fs.readFileSync(file, 'utf-8');
       const fileEntries = scanDtsFile(code, file);
       for (const entry of fileEntries) {
-        entry.sourcePackage =
-          classToImportPath.get(entry.className) ||
-          subEntryFromFilePath(packageName, pkgDir, file) ||
-          packageName;
+        const byClass = classToImportMap.get(entry.className);
+        const byAlias =
+          !byClass && entry.exportName
+            ? classToImportMap.get(entry.exportName)
+            : undefined;
+        const exportInfo = byClass ?? byAlias;
+        if (exportInfo) {
+          entry.sourcePackage = exportInfo.importPath;
+          if (byClass?.direct) {
+            delete entry.exportName;
+          } else if (exportInfo.exportName) {
+            entry.exportName = exportInfo.exportName;
+          }
+        } else {
+          entry.sourcePackage =
+            subEntryFromFilePath(packageName, pkgDir, file) || packageName;
+        }
       }
       entries.push(...fileEntries);
       // Only follow cross-package imports of declaration files that actually
@@ -114,9 +128,16 @@ export function scanPackageDts(
   return entries;
 }
 
+interface DtsExportInfo {
+  importPath: string;
+  exportName?: string;
+  direct: boolean;
+}
+
 /**
  * Read package.json exports to build a map from class name to the correct
- * sub-entry import path (e.g. "MatTabNav" → "@angular/material/tabs").
+ * sub-entry import path (e.g. "MatTabNav" → "@angular/material/tabs") and
+ * any aliased export name (e.g. "NzSliderHandleComponent" → "ɵNzSliderHandleComponent").
  *
  * For each sub-entry that has a "types" field, the corresponding .d.ts file
  * is read to collect declared class names and re-exported names.
@@ -124,8 +145,8 @@ export function scanPackageDts(
 function buildClassToImportMap(
   packageName: string,
   pkgDir: string,
-): Map<string, string> {
-  const map = new Map<string, string>();
+): Map<string, DtsExportInfo> {
+  const map = new Map<string, DtsExportInfo>();
   try {
     const pkgJson = JSON.parse(
       fs.readFileSync(path.join(pkgDir, 'package.json'), 'utf-8'),
@@ -179,7 +200,7 @@ function buildClassToImportMap(
 function collectExportedClassesFromDts(
   filePath: string,
   importPath: string,
-  map: Map<string, string>,
+  map: Map<string, DtsExportInfo>,
   visited: Set<string> = new Set(),
 ): void {
   if (visited.has(filePath)) return;
@@ -200,32 +221,42 @@ function collectExportedClassesFromDts(
 
   const dir = path.dirname(filePath);
   for (const stmt of program.body || []) {
-    // `declare class Foo` (top-level)
+    // `declare class Foo` (top-level, unexported)
     if (stmt.type === 'ClassDeclaration' && stmt.id?.name) {
-      map.set(stmt.id.name, importPath);
+      if (!map.has(stmt.id.name)) {
+        map.set(stmt.id.name, { importPath, direct: false });
+      }
       continue;
     }
 
     // `export declare class Foo` / `export class Foo` /
     // `export { A, B as C } from '...'` / `export { A, B }`
     if (stmt.type === 'ExportNamedDeclaration') {
+      // OXC sets `exportKind: 'type'` on ambient `export declare class`,
+      // so check the declaration before filtering type-only specifier lists.
       if (
         stmt.declaration?.type === 'ClassDeclaration' &&
         stmt.declaration.id?.name
       ) {
-        map.set(stmt.declaration.id.name, importPath);
+        map.set(stmt.declaration.id.name, { importPath, direct: true });
       }
+      if (stmt.exportKind === 'type') continue;
       for (const spec of stmt.specifiers || []) {
+        if (spec.exportKind === 'type') continue;
         // ExportSpecifier: { local, exported }
-        const exportedNode = spec.exported;
-        const exportedName =
-          exportedNode?.type === 'Identifier'
-            ? exportedNode.name
-            : exportedNode?.type === 'Literal'
-              ? exportedNode.value
-              : undefined;
-        if (typeof exportedName === 'string') {
-          map.set(exportedName, importPath);
+        const exportedName = exportSpecifierName(spec.exported);
+        const localName = exportSpecifierName(spec.local);
+        if (!exportedName || exportedName === 'default') continue;
+        map.set(exportedName, { importPath, direct: true });
+        if (localName && localName !== exportedName) {
+          const existing = map.get(localName);
+          if (!existing || !existing.direct) {
+            map.set(localName, {
+              importPath,
+              exportName: exportedName,
+              direct: false,
+            });
+          }
         }
       }
       continue;
@@ -233,6 +264,7 @@ function collectExportedClassesFromDts(
 
     // `export * from './rel'` and `export * as Ns from './rel'`
     if (stmt.type === 'ExportAllDeclaration') {
+      if (stmt.exportKind === 'type') continue;
       const rel: string | undefined = stmt.source?.value;
       if (!rel || !rel.startsWith('.')) continue;
       // TypeScript preserves the original specifier text in emitted
@@ -413,11 +445,46 @@ function isTypeOnly(stmt: any): boolean {
 // Internal helpers
 // ---------------------------------------------------------------------------
 
+function exportSpecifierName(node: any): string | undefined {
+  if (node?.type === 'Identifier') return node.name;
+  if (node?.type === 'Literal' && typeof node.value === 'string') {
+    return node.value;
+  }
+  return undefined;
+}
+
 function visitStatements(
   stmts: any[],
   fileName: string,
   entries: RegistryEntry[],
 ) {
+  const directExports = new Set<string>();
+  const exportAliases = new Map<string, string>();
+
+  for (const stmt of stmts) {
+    if (stmt.type !== 'ExportNamedDeclaration') continue;
+    if (
+      stmt.declaration?.type === 'ClassDeclaration' &&
+      stmt.declaration.id?.name
+    ) {
+      directExports.add(stmt.declaration.id.name);
+      continue;
+    }
+    if (!stmt.declaration && !stmt.source && stmt.exportKind !== 'type') {
+      for (const spec of stmt.specifiers || []) {
+        if (spec.exportKind === 'type') continue;
+        const localName = exportSpecifierName(spec.local);
+        const exportedName = exportSpecifierName(spec.exported);
+        if (!localName || !exportedName || exportedName === 'default') continue;
+        if (localName === exportedName) {
+          directExports.add(localName);
+        } else if (!exportAliases.has(localName)) {
+          exportAliases.set(localName, exportedName);
+        }
+      }
+    }
+  }
+
   for (const stmt of stmts) {
     // Unwrap exports: `export declare class ...` / `export default class ...`
     const decl =
@@ -436,6 +503,9 @@ function visitStatements(
 
     if (decl.type !== 'ClassDeclaration' || !decl.id?.name) continue;
     const className: string = decl.id.name;
+    const exportName = !directExports.has(className)
+      ? exportAliases.get(className)
+      : undefined;
     const members: any[] = decl.body?.body || [];
 
     for (const member of members) {
@@ -467,6 +537,7 @@ function visitStatements(
           kind: propName === 'ɵcmp' ? 'component' : 'directive',
           fileName,
           className,
+          ...(exportName ? { exportName } : {}),
           ...(Object.keys(inputs).length > 0 ? { inputs } : {}),
           ...(Object.keys(outputs).length > 0 ? { outputs } : {}),
         });
@@ -485,6 +556,7 @@ function visitStatements(
           pipeName,
           fileName,
           className,
+          ...(exportName ? { exportName } : {}),
         });
       } else if (
         propName === 'ɵmod' &&
@@ -521,6 +593,7 @@ function visitStatements(
           exports: exportedNames,
           fileName,
           className,
+          ...(exportName ? { exportName } : {}),
         });
       }
     }
