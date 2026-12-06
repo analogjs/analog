@@ -1,3 +1,9 @@
+# [3.1.0-beta.17](https://github.com/analogjs/analog/compare/v3.1.0-beta.16...v3.1.0-beta.17) (2026-12-06)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** resolve local arrays in fastCompile NgModule metadata ([#2929](https://github.com/analogjs/analog/issues/2929)) ([167a1f0](https://github.com/analogjs/analog/commit/167a1f0b8b918b82f52298d28b02f4fa725c3fa3))
+
 # [3.1.0-beta.16](https://github.com/analogjs/analog/compare/v3.1.0-beta.15...v3.1.0-beta.16) (2026-12-05)
 
 ### Features
