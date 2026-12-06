@@ -1,3 +1,9 @@
+# [3.1.0-beta.21](https://github.com/analogjs/analog/compare/v3.1.0-beta.20...v3.1.0-beta.21) (2026-12-06)
+
+### Bug Fixes
+
+- **platform:** emit hreflang alternate links in Nitro v3 localized sitemaps ([#2945](https://github.com/analogjs/analog/issues/2945)) ([116298f](https://github.com/analogjs/analog/commit/116298f5690da4107a1914fff3f513540f87c1b3))
+
 # [3.1.0-beta.20](https://github.com/analogjs/analog/compare/v3.1.0-beta.19...v3.1.0-beta.20) (2026-12-06)
 
 ### Bug Fixes
