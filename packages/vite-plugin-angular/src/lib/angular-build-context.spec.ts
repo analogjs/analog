@@ -19,6 +19,19 @@ describe('createAngularHmrStore component update ids', () => {
     expect(hmr.toComponentUpdateIds(appFile)).toEqual(['src/app.ts@App']);
   });
 
+  it('preserves İ like the compiler canonicalization on case-insensitive file systems', () => {
+    // TypeScript's toFileNameLowerCase keeps İ (U+0130) as is, while plain
+    // toLowerCase() turns it into i plus a combining dot, which would not
+    // match the id baked into the compiled component.
+    const hmr = createAngularHmrStore(rootDir, false);
+    const dottedFile = normalizePath(resolve(rootDir, 'src/İ.ts'));
+    hmr.addClassName(dottedFile, 'App');
+
+    expect(hmr.toComponentUpdateId(dottedFile)).toBe('src/İ.ts@App');
+    expect(hmr.toComponentUpdateIds(dottedFile)).toEqual(['src/İ.ts@App']);
+    expect(hmr.resolveComponentFileId('src/İ.ts', 'App')).toBe(dottedFile);
+  });
+
   it('maps a canonical id back to the real file on case-insensitive file systems', () => {
     const hmr = createAngularHmrStore(rootDir, false);
     hmr.addClassName(appFile, 'App');
@@ -27,6 +40,20 @@ describe('createAngularHmrStore component update ids', () => {
     expect(hmr.resolveComponentFileId('src/unknown.ts', 'Unknown')).toBe(
       normalizePath(resolve(rootDir, 'src/unknown.ts')),
     );
+  });
+
+  it('does not accept a stale exact key for a different class on case-insensitive file systems', () => {
+    // After a case-only rename that also renames the class, the old
+    // lowercase key can still be registered with the old class name. The
+    // requested class has to decide which file the id resolves to.
+    const hmr = createAngularHmrStore(rootDir, false);
+    const staleFile = normalizePath(resolve(rootDir, 'src/app.ts'));
+    hmr.addClassName(staleFile, 'OldApp');
+    hmr.addClassName(appFile, 'App');
+
+    expect(hmr.resolveComponentFileId('src/app.ts', 'App')).toBe(appFile);
+    expect(hmr.resolveComponentFileId('src/app.ts', 'OldApp')).toBe(staleFile);
+    expect(hmr.resolveComponentFileId('src/app.ts')).toBe(staleFile);
   });
 
   it('keeps the original case on case-sensitive file systems', () => {
