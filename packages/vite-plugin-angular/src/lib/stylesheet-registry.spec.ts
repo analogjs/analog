@@ -244,6 +244,49 @@ describe('stylesheet-registry', () => {
     );
   });
 
+  it('serves empty inline and external component styles instead of treating them as missing', () => {
+    const registry = new AnalogStylesheetRegistry();
+
+    const inlineId = registerStylesheetContent(registry, {
+      code: '',
+      containingFile: '/project/src/app/app.ts',
+      className: 'App',
+      order: 0,
+      inlineStylesExtension: 'css',
+    });
+    const externalFile = '/project/src/app/empty.component.css';
+    const externalId = registerStylesheetContent(registry, {
+      code: '',
+      containingFile: '/project/src/app/empty.component.ts',
+      resourceFile: externalFile,
+      className: 'EmptyComponent',
+      order: 0,
+      inlineStylesExtension: 'css',
+    });
+
+    const resolvedInline = resolveComponentStyleId(
+      `/${inlineId}?ngcomp=ng-c1&e=0`,
+      registry,
+    );
+    const resolvedExternal = resolveComponentStyleId(
+      `/${externalId}?direct&ngcomp=ng-c2&e=0`,
+      registry,
+    );
+
+    expect(resolvedInline).toBe(
+      '/project/src/app/app.ts.App-0.css?ngcomp=ng-c1&e=0',
+    );
+    expect(loadComponentStyle(resolvedInline!, registry)).toBe('');
+    expect(loadComponentStyle(resolvedExternal!, registry)).toBe('');
+    expect(registry.getRequestIdsForSource(externalFile)).toEqual([
+      'project/src/app/empty.component.css?direct&ngcomp=ng-c2&e=0',
+      'project/src/app/empty.component.css?ngcomp=ng-c2&e=0',
+    ]);
+    expect(
+      loadComponentStyle('/missing-hash.css?ngcomp=ng-c3&e=0', registry),
+    ).toBeUndefined();
+  });
+
   it('gives multiple inline-styled components in one file distinct synthetic paths and handles empty className', () => {
     const registry = new AnalogStylesheetRegistry();
 
