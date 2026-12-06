@@ -1,3 +1,9 @@
+# [3.1.0-beta.23](https://github.com/analogjs/analog/compare/v3.1.0-beta.22...v3.1.0-beta.23) (2026-12-06)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** serve empty externalized component styles ([#2952](https://github.com/analogjs/analog/issues/2952)) ([ff4a6a7](https://github.com/analogjs/analog/commit/ff4a6a76715ee1682142767935e4c2f923436f96))
+
 # [3.1.0-beta.22](https://github.com/analogjs/analog/compare/v3.1.0-beta.21...v3.1.0-beta.22) (2026-12-06)
 
 ### Bug Fixes
