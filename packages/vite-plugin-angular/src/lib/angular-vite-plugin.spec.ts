@@ -820,6 +820,34 @@ describe('diagnoseComponentStylesheetPipeline', () => {
     expect(anomalies).toContain('tracked_wrapper_missing_from_module_graph');
     expect(anomalies).not.toContain('wrapper_not_yet_tracked');
   });
+
+  it('does not report registry_content_missing for an empty served stylesheet', () => {
+    const file = '/workspace/src/app/empty.component.css';
+    const registry = new AnalogStylesheetRegistry();
+    registry.registerExternalRequest('empty123.css', file);
+    registry.registerServedStylesheet({
+      publicId: 'empty123.css',
+      sourcePath: file,
+      normalizedCode: '',
+    });
+    const directModule = {
+      id: '/empty123.css?direct&ngcomp=ng-c1&e=0',
+      file,
+      url: '/empty123.css?direct&ngcomp=ng-c1&e=0',
+      type: 'css',
+    } as any;
+
+    const diagnosis = diagnoseComponentStylesheetPipeline(
+      file,
+      directModule,
+      registry,
+      [],
+    );
+
+    expect(diagnosis.anomalies).not.toContain('registry_content_missing');
+    expect(diagnosis.registry).toBeDefined();
+    expect(diagnosis.registry?.length).toBe(0);
+  });
 });
 
 describe('refreshStylesheetRegistryForFile', () => {

@@ -359,7 +359,7 @@ export function loadComponentStyle(
 
   const filename = getFilenameFromPath(id);
   const componentStyles = stylesheetRegistry?.getServedContent(filename);
-  if (!componentStyles) {
+  if (componentStyles === undefined) {
     return undefined;
   }
 

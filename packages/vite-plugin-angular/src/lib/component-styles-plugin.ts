@@ -264,16 +264,17 @@ export function diagnoseComponentStylesheetPipeline(
     );
   }
 
-  if (!registryCode) {
+  if (registryCode === undefined) {
     anomalies.push('registry_content_missing');
     hints.push(
       'The stylesheet registry has no served content for the direct module request path.',
     );
   }
 
-  const registryDescription = registryCode
-    ? describeStylesheetContent(registryCode)
-    : undefined;
+  const registryDescription =
+    registryCode !== undefined
+      ? describeStylesheetContent(registryCode)
+      : undefined;
   let sourceDescription:
     | ReturnType<typeof describeStylesheetContent>
     | undefined;
