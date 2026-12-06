@@ -1,4 +1,12 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdtempSync,
+  realpathSync,
+  mkdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import type { AddressInfo } from 'node:net';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -9,7 +17,10 @@ import {
   type ViteDevServer,
 } from 'vite';
 
-import { createAngularBuildContext } from './angular-build-context.js';
+import {
+  createAngularBuildContext,
+  createAngularHmrStore,
+} from './angular-build-context.js';
 import { composeAngularPlugins } from './compose-angular-plugins.js';
 import {
   liveReloadPlugin,
@@ -88,6 +99,51 @@ describe('liveReloadPlugin middleware', () => {
   const localFile = normalizePath(
     resolve(rootDir, 'src/app/local.component.ts'),
   );
+
+  it('serves the original Vite module for a case-insensitive Angular update ID', async () => {
+    const updates = createAngularHmrStore(rootDir);
+    updates.getCanonicalFileName = (file) => file.toLowerCase();
+    const file = normalizePath(resolve(rootDir, 'src/Pages/Home.ts'));
+    updates.addClassName(file, 'HomePage');
+    updates.registerComponentPath(file);
+    updates.setFileEmitter((id, name) =>
+      id === file && name === 'HomePage'
+        ? { hmrUpdateCode: 'export default 1' }
+        : undefined,
+    );
+
+    const [id] = updates.toComponentUpdateIds(file);
+    expect(id).toBe('src/pages/home.ts@HomePage');
+    const middleware = mountMiddleware(updates, {
+      moduleGraph: new Map([[file, { lastInvalidationTimestamp: 1 }]]),
+    });
+    const { res, getBody } = createMockResponse();
+    await middleware(
+      {
+        url: `/@ng/component?c=${encodeURIComponent(id)}`,
+      } as Connect.IncomingMessage,
+      res as any,
+      vi.fn(),
+    );
+    expect(getBody()).toBe('export default 1');
+
+    updates.removeComponentPath(file);
+    expect(updates.resolveComponentFileId('src/pages/home.ts')).not.toBe(file);
+  });
+
+  it('keeps differently cased component files distinct on a case-sensitive host', () => {
+    const updates = createAngularHmrStore(rootDir);
+    updates.getCanonicalFileName = (file) => file;
+    for (const path of ['src/App.ts', 'src/app.ts']) {
+      updates.addClassName(normalizePath(resolve(rootDir, path)), 'App');
+      updates.registerComponentPath(normalizePath(resolve(rootDir, path)));
+    }
+    for (const path of ['src/App.ts', 'src/app.ts']) {
+      const file = normalizePath(resolve(rootDir, path));
+      expect(updates.toComponentUpdateIds(file)).toEqual([`${path}@App`]);
+      expect(updates.resolveComponentFileId(path)).toBe(file);
+    }
+  });
 
   it('calls next() for @ng/component requests whose file is unknown to this server', async () => {
     const updates: ComponentUpdates = {
@@ -226,7 +282,7 @@ describe('liveReloadPlugin middleware', () => {
   });
 });
 
-describe('liveReload ngtsc integration', () => {
+describe('liveReload compiler integration', () => {
   const originalNodeEnv = process.env['NODE_ENV'];
   const originalVitest = process.env['VITEST'];
   const originalCwd = process.cwd();
@@ -254,10 +310,15 @@ describe('liveReload ngtsc integration', () => {
   });
 
   function createFixture(files: Record<string, string>): string {
-    const tmpBase = resolve(import.meta.dirname, '../../../../tmp');
-    mkdirSync(tmpBase, { recursive: true });
-    const dir = mkdtempSync(join(tmpBase, 'analog-live-reload-it-'));
+    const dir = mkdtempSync(
+      join(realpathSync(tmpdir()), 'analog-live-reload-it-'),
+    );
     tempDirs.push(dir);
+    symlinkSync(
+      resolve(import.meta.dirname, '../../../../node_modules'),
+      join(dir, 'node_modules'),
+      'junction',
+    );
     mkdirSync(join(dir, 'src'), { recursive: true });
     writeFileSync(
       join(dir, 'tsconfig.app.json'),
@@ -280,9 +341,10 @@ describe('liveReload ngtsc integration', () => {
     return dir;
   }
 
-  async function startNgtscServer(
+  async function startServer(
     root: string,
     extra: {
+      compilationBackend?: 'ngtsc' | 'compilation-api';
       base?: string;
       proxy?: ViteDevServer['config']['server']['proxy'];
     } = {},
@@ -292,6 +354,7 @@ describe('liveReload ngtsc integration', () => {
     process.chdir(root);
 
     const ctx = createAngularBuildContext({
+      compilationBackend: extra.compilationBackend,
       workspaceRoot: root,
       tsconfig: join(root, 'tsconfig.app.json'),
       jit: false,
@@ -299,6 +362,7 @@ describe('liveReload ngtsc integration', () => {
     });
     const server = await createServer({
       root,
+      cacheDir: join(root, '.vite'),
       base: extra.base,
       configFile: false,
       logLevel: 'silent',
@@ -313,6 +377,42 @@ describe('liveReload ngtsc integration', () => {
     }
     return { server, origin: originOf(addr) };
   }
+
+  it.each(['ngtsc', 'compilation-api'] as const)(
+    'serves edits to App.ts using the component ID emitted by %s',
+    async (compilationBackend) => {
+      const source = `
+        import { Component } from '@angular/core';
+        @Component({ selector: 'app-root', template: '<p>Before edit</p>' })
+        export class App {}
+      `;
+      const root = createFixture({ 'src/App.ts': source });
+      const { server, origin } = await startServer(root, {
+        compilationBackend,
+      });
+      const compiled = await server.transformRequest('/src/App.ts');
+      const id = compiled?.code.match(/src%2F[Aa]pp\.ts%40App/)?.[0];
+      expect(id).toBeDefined();
+
+      const send = vi.spyOn(server.ws, 'send');
+      const file = join(root, 'src/App.ts');
+      writeFileSync(file, source.replace('Before edit', 'After edit'));
+      server.watcher.emit('change', file);
+      await vi.waitFor(
+        () => {
+          expect(send).toHaveBeenCalledWith(
+            'angular:component-update',
+            expect.objectContaining({ id }),
+          );
+        },
+        { timeout: 3000 },
+      );
+
+      const response = await fetch(`${origin}/src/@ng/component?c=${id}&t=1`);
+      expect(response.status).toBe(200);
+      expect(await response.text()).toContain('After edit');
+    },
+  );
 
   it('serves per-component HMR updates and broadcasts updates for every component in a multi-component file', async () => {
     const root = createFixture({
@@ -357,7 +457,7 @@ describe('liveReload ngtsc integration', () => {
       `,
     });
 
-    const { server, origin } = await startNgtscServer(root);
+    const { server, origin } = await startServer(root);
     const sentComponentIds = new Set<string>();
     const origSend = server.ws.send.bind(server.ws);
     server.ws.send = ((...args: Parameters<typeof server.ws.send>) => {
@@ -475,8 +575,8 @@ describe('liveReload ngtsc integration', () => {
       `,
     });
 
-    const remote = await startNgtscServer(remoteRoot, { base: '/remote/' });
-    const host = await startNgtscServer(hostRoot, {
+    const remote = await startServer(remoteRoot, { base: '/remote/' });
+    const host = await startServer(hostRoot, {
       proxy: {
         '^/remote/': {
           target: remote.origin,

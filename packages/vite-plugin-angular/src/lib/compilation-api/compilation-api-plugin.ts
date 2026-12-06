@@ -429,7 +429,8 @@ export function compilationApiPlugin(
 
     for (const file of affectedFiles) {
       const normalizedFilename = normalizePath(file.filename);
-      const fileUpdates = templateUpdates.get(normalizedFilename);
+      const updateFile = ctx.hmr.registerComponentPath(normalizedFilename);
+      const fileUpdates = templateUpdates.get(updateFile);
       const existingUpdates =
         outputFiles.get(normalizedFilename)?.hmrUpdateCodes;
       const mergedUpdates = fileUpdates?.size
@@ -524,6 +525,11 @@ export function compilationApiPlugin(
     },
     configureServer(server) {
       viteServer = server;
+      if (ctx.shouldEnableLiveReload() && !ts.sys.useCaseSensitiveFileNames) {
+        ctx.hmr.getCanonicalFileName = ts.createCompilerHost(
+          {},
+        ).getCanonicalFileName;
+      }
       hotUpdates.configureServer(server);
 
       const invalidateCompilation = async (): Promise<void> => {
@@ -531,7 +537,12 @@ export function compilationApiPlugin(
         await performCompilation(ctx.resolvedConfig!);
       };
       server.watcher.on('add', invalidateCompilation);
-      server.watcher.on('unlink', invalidateCompilation);
+      server.watcher.on('unlink', (file) => {
+        const id = normalizePath(file);
+        ctx.hmr.classNames.delete(id);
+        ctx.hmr.removeComponentPath(id);
+        return invalidateCompilation();
+      });
       server.watcher.on('change', (file) => {
         if (file.includes('tsconfig')) {
           ctx.tsconfigResolver.invalidateTsconfigCaches();
