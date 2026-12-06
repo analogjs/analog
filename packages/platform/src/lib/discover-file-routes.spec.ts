@@ -13,6 +13,11 @@ import { discoverFileRoutes } from './discover-file-routes.js';
 import { discoverLibraryRoutes } from './discover-library-routes.js';
 import { typedRoutes } from './typed-routes-plugin.js';
 
+function writeFile(filePath: string, content = ''): void {
+  mkdirSync(join(filePath, '..'), { recursive: true });
+  writeFileSync(filePath, content);
+}
+
 describe('discoverFileRoutes', () => {
   const roots: string[] = [];
 
@@ -26,11 +31,6 @@ describe('discoverFileRoutes', () => {
     const dir = mkdtempSync(join(tmpdir(), 'analog-discover-routes-'));
     roots.push(dir);
     return dir;
-  }
-
-  function writeFile(filePath: string, content = ''): void {
-    mkdirSync(join(filePath, '..'), { recursive: true });
-    writeFileSync(filePath, content);
   }
 
   function runTypedRoutesBuild(
@@ -51,6 +51,31 @@ describe('discoverFileRoutes', () => {
       );
     }
   }
+
+  it('treats parentheses in app and additional directory names literally', () => {
+    const workspaceRoot = createWorkspace();
+    const root = join(workspaceRoot, 'app(qa)');
+    writeFile(join(root, 'src/app/pages/[id].page.ts'));
+    writeFile(join(root, 'src/app/pages/about.md'));
+    writeFile(join(root, 'src/content/help.md'));
+    writeFile(join(workspaceRoot, 'shared(qa)/src/pages/view.page.tsrx'));
+    writeFile(join(workspaceRoot, 'shared(qa)/src/content/faq.md'));
+
+    const { routes } = discoverFileRoutes({
+      additionalContentDirs: ['shared(qa)/src/content'],
+      additionalPagesDirs: ['shared(qa)/src/pages'],
+      root,
+      workspaceRoot,
+    });
+
+    expect(routes.map((route) => route.fullPath).sort()).toEqual([
+      '/[id]',
+      '/about',
+      '/faq',
+      '/help',
+      '/view',
+    ]);
+  });
 
   it('prefers app-local routes over additional dirs with matching substrings and agrees with typedRoutes', () => {
     const workspaceRoot = createWorkspace();
