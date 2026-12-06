@@ -187,6 +187,33 @@ export class AnalogStylesheetRegistry {
     }
   }
 
+  removeSource(sourcePath: string): void {
+    const normalizedSource = normalizePath(sourcePath.split('?')[0]);
+    const publicIds = this.sourceToPublicIds.get(normalizedSource);
+    if (publicIds) {
+      for (const publicId of publicIds) {
+        this.servedById.delete(publicId);
+        for (const [alias, id] of this.servedAliasToId) {
+          if (id === publicId) {
+            this.servedAliasToId.delete(alias);
+          }
+        }
+      }
+      this.sourceToPublicIds.delete(normalizedSource);
+    }
+
+    for (const [requestId, mappedSource] of this.externalRequestToSource) {
+      if (normalizePath(mappedSource) === normalizedSource) {
+        this.externalRequestToSource.delete(requestId);
+      }
+    }
+
+    this.sourceToRequestIds.delete(normalizedSource);
+    this.sourceToDependencies.delete(normalizedSource);
+    this.sourceToDiagnostics.delete(normalizedSource);
+    this.sourceToTags.delete(normalizedSource);
+  }
+
   private recomputeSourceMetadata(sourcePath: string): void {
     const dependencies = new Map<string, StylesheetDependency>();
     const diagnostics = new Map<string, StylesheetDiagnostic>();

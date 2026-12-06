@@ -7,7 +7,6 @@
  */
 
 import { NgtscProgram } from '@angular/compiler-cli';
-import assert from 'node:assert';
 import ts from 'typescript';
 
 /**
@@ -127,19 +126,19 @@ export function analyzeFileUpdates(
       const updatedModifiers = ts.getModifiers(updatedNode);
       const staleModifiers = ts.getModifiers(staleNode);
       if (
-        updatedModifiers?.length !== staleModifiers?.length ||
-        !updatedModifiers?.every((updatedModifier) =>
-          staleModifiers?.some(
-            (staleModifier) => updatedModifier.kind === staleModifier.kind,
-          ),
-        )
+        (updatedModifiers?.length ?? 0) !== (staleModifiers?.length ?? 0) ||
+        (updatedModifiers &&
+          !updatedModifiers.every((updatedModifier) =>
+            staleModifiers?.some(
+              (staleModifier) => updatedModifier.kind === staleModifier.kind,
+            ),
+          ))
       ) {
         return null;
       }
 
       // Check for component class nodes
       const meta = compiler?.getMeta(updatedNode);
-      console.log('meta', stale.fileName, meta);
       if (
         meta?.decorator &&
         (meta as { isComponent?: boolean }).isComponent === true
@@ -148,7 +147,8 @@ export function analyzeFileUpdates(
         const staleDecorators = ts.getDecorators(staleNode);
         if (
           !staleDecorators ||
-          staleDecorators.length !== updatedDecorators?.length
+          !updatedDecorators ||
+          staleDecorators.length !== updatedDecorators.length
         ) {
           return null;
         }
@@ -159,17 +159,17 @@ export function analyzeFileUpdates(
         }
 
         // Find index of component metadata decorator
-        const metaDecoratorIndex = updatedDecorators?.indexOf(meta.decorator);
-        assert(
-          metaDecoratorIndex !== undefined,
-          'Component metadata decorator should always be present on component class.',
-        );
+        const metaDecoratorIndex = updatedDecorators.indexOf(meta.decorator);
+        if (metaDecoratorIndex === -1) {
+          return null;
+        }
         const updatedDecoratorExpression = meta.decorator.expression;
-        assert(
-          ts.isCallExpression(updatedDecoratorExpression) &&
-            updatedDecoratorExpression.arguments.length === 1,
-          'Component metadata decorator should contain a call expression with a single argument.',
-        );
+        if (
+          !ts.isCallExpression(updatedDecoratorExpression) ||
+          updatedDecoratorExpression.arguments.length !== 1
+        ) {
+          return null;
+        }
 
         // Check the matching stale index for the component decorator
         const staleDecoratorExpression =
@@ -251,7 +251,7 @@ const SUPPORTED_FIELD_NAMES = new Set([
   'templateUrl',
   'styles',
   'styleUrl',
-  'stylesUrl',
+  'styleUrls',
 ]);
 
 enum MetaUpdateAnalysis {
@@ -287,7 +287,7 @@ function analyzeMetaUpdates(
   }
 
   const supportedFields = new Map<string, ts.Node>();
-  const unsupportedFields: ts.Node[] = [];
+  const unsupportedFields: Array<{ name: string; initializer: ts.Node }> = [];
 
   for (const property of staleObject.properties) {
     if (
@@ -304,7 +304,7 @@ function analyzeMetaUpdates(
       continue;
     }
 
-    unsupportedFields.push(property.initializer);
+    unsupportedFields.push({ name, initializer: property.initializer });
   }
 
   let i = 0;
@@ -338,11 +338,14 @@ function analyzeMetaUpdates(
     }
 
     // Compare in order
+    const staleField = unsupportedFields[i++];
     if (
+      !staleField ||
+      staleField.name !== name ||
       !equalRangeText(
         property.initializer,
         updatedSource,
-        unsupportedFields[i++],
+        staleField.initializer,
         staleSource,
       )
     ) {

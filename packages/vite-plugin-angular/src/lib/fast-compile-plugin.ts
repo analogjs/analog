@@ -39,6 +39,7 @@ import {
 } from './utils/plugin-config.js';
 import { isIgnoredHmrFile } from './utils/compilation-shared.js';
 import { releaseCssPreprocessorWorkers } from './utils/css-preprocessor-workers.js';
+import { findHmrComponentUpdates } from './utils/hmr-component-updates.js';
 import { isRolldown } from './utils/rolldown.js';
 import { TsconfigResolver } from './utils/tsconfig-resolver.js';
 import type { FastCompileApi } from './fast-compile-api.js';
@@ -137,10 +138,45 @@ export function fastCompilePlugin(
   // fast-compile plugin state
   const allowedVirtualRawPaths =
     sharedCtx?.virtualRawPaths ?? new Set<string>();
-  const resourceToSource = new Map<string, string>();
+  const resourceToSources = new Map<string, Set<string>>();
+  const sourceToResources = new Map<string, Set<string>>();
+  const lastSources = new Map<string, string>();
   const emittedMaps = new Map<string, string>();
   let useDefineForClassFields = true;
   let tsConfig: ReturnType<typeof compilerCli.readConfiguration>;
+
+  function replaceSourceResources(
+    sourceId: string,
+    deps: Iterable<string>,
+  ): void {
+    const normalizedSource = normalizePath(sourceId);
+    const previous = sourceToResources.get(normalizedSource);
+    if (previous) {
+      for (const dep of previous) {
+        const owners = resourceToSources.get(dep);
+        if (owners) {
+          owners.delete(normalizedSource);
+          if (owners.size === 0) resourceToSources.delete(dep);
+        }
+      }
+    }
+    const next = new Set<string>();
+    for (const dep of deps) {
+      const normalizedDep = normalizePath(dep);
+      next.add(normalizedDep);
+      let owners = resourceToSources.get(normalizedDep);
+      if (!owners) {
+        owners = new Set<string>();
+        resourceToSources.set(normalizedDep, owners);
+      }
+      owners.add(normalizedSource);
+    }
+    if (next.size > 0) {
+      sourceToResources.set(normalizedSource, next);
+    } else {
+      sourceToResources.delete(normalizedSource);
+    }
+  }
 
   // The one-time whole-project scan non-standalone components fall back to.
   let projectScan: Promise<void> | undefined;
@@ -543,6 +579,13 @@ export function fastCompilePlugin(
       return { code: stripped.code, map: stripped.map };
     }
 
+    // Save pre-inline source so handleHotUpdate can distinguish template/style-only
+    // edits (safe for in-place ɵɵreplaceMetadata) from class/logic edits (full reload).
+    const activeWatchMode = sharedCtx ? sharedCtx.watchMode : watchMode;
+    if (activeWatchMode && pluginOptions.liveReload) {
+      lastSources.set(normalizePath(id), code);
+    }
+
     // Inline external templateUrl/styleUrl(s) into the source before compilation.
     // `stylePaths` carries the source path of each inlined external style so
     // it is preprocessed as its own file (e.g. an external `.scss` styleUrl or
@@ -550,14 +593,6 @@ export function fastCompilePlugin(
     const inlined = await inlineResourceUrls(code, id);
     code = inlined.code;
     const { stylePaths } = inlined;
-
-    // Track inlined resources for HMR. `compile()` only reports resources it
-    // reads through its own fallback (a templateUrl/styleUrl the inliner did
-    // NOT already inline), so files inlined here must be recorded here or a
-    // later edit to them never invalidates the owning module.
-    for (const dep of inlined.resourceDependencies) {
-      resourceToSource.set(dep, id);
-    }
 
     // Single OXC parse of the post-inline source, shared by every AST
     // consumer below. `inlineResourceUrls` parsed the PRE-inline string,
@@ -652,10 +687,12 @@ export function fastCompilePlugin(
       oxcProgram,
     });
 
-    // Track resource dependencies for HMR
-    for (const dep of result.resourceDependencies) {
-      resourceToSource.set(dep, id);
-    }
+    // Track inlined and fallback resource dependencies for HMR so shared
+    // templates/styles invalidate every owning component module.
+    replaceSourceResources(id, [
+      ...inlined.resourceDependencies,
+      ...result.resourceDependencies,
+    ]);
 
     // Strip TypeScript-only syntax and compose the compiler map with the
     // final generated code so downstream breakpoints map back to the source.
@@ -679,7 +716,6 @@ export function fastCompilePlugin(
     let outputCode = stripped.code;
 
     // Append HMR code in dev mode
-    const activeWatchMode = sharedCtx ? sharedCtx.watchMode : watchMode;
     if (activeWatchMode && pluginOptions.liveReload) {
       const fileDeclarations = scanner.entriesOf(id);
       if (fileDeclarations.length > 0) {
@@ -814,6 +850,13 @@ export function fastCompilePlugin(
         tsconfigResolver.setIntegrationIncludes(integrations.include);
       }
     },
+    configureServer(server) {
+      server.watcher.on('unlink', (file) => {
+        const id = normalizePath(file);
+        lastSources.delete(id);
+        replaceSourceResources(id, []);
+      });
+    },
     async buildStart() {
       await initFastCompile();
     },
@@ -821,6 +864,9 @@ export function fastCompilePlugin(
       const activeWatchMode = sharedCtx ? sharedCtx.watchMode : watchMode;
       if (!activeWatchMode) {
         emittedMaps.clear();
+        lastSources.clear();
+        resourceToSources.clear();
+        sourceToResources.clear();
         releaseCssPreprocessorWorkers();
       }
     },
@@ -833,17 +879,33 @@ export function fastCompilePlugin(
         return [];
       }
 
-      // Resource file changes → invalidate parent .ts module
-      if (resourceToSource.has(ctx.file)) {
-        const parentSource = resourceToSource.get(ctx.file)!;
-        const parentModule = ctx.server.moduleGraph.getModuleById(parentSource);
-        if (parentModule) {
-          return [parentModule];
+      const normalizedFile = normalizePath(ctx.file.split('?')[0]);
+
+      // Resource file changes → invalidate all owning .ts modules
+      const parentSources = resourceToSources.get(normalizedFile);
+      if (parentSources?.size) {
+        const parentModules = new Map<string, vite.ModuleNode>();
+        for (const parentSource of parentSources) {
+          const byId = ctx.server.moduleGraph.getModuleById(parentSource);
+          if (byId?.id) {
+            parentModules.set(byId.id, byId);
+          }
+          ctx.server.moduleGraph
+            .getModulesByFile?.(parentSource)
+            ?.forEach((mod) => {
+              if (mod.id) {
+                parentModules.set(mod.id, mod);
+              }
+            });
+        }
+        if (parentModules.size > 0) {
+          return [...parentModules.values()];
         }
       }
 
       if (scanner.isCompiledSource(ctx.file)) {
         const [fileId] = ctx.file.split('?');
+        const normalizedFileId = normalizePath(fileId);
 
         // Remove old entries from this file. Cached scans that pulled in
         // this file may now be incomplete.
@@ -856,17 +918,62 @@ export function fastCompilePlugin(
         // entries from the previous scan.
         await scanBarrelExports(fileId, new Set(), true);
 
+        const newEntries = scanner.entriesOf(fileId);
         // Importers compiled the old selector/inputs/outputs into their
         // templates, so recompile them when this file's metadata changed.
         const metadataChanged =
-          JSON.stringify(oldEntries) !==
-          JSON.stringify(scanner.entriesOf(fileId));
+          JSON.stringify(oldEntries) !== JSON.stringify(newEntries);
+        const importerModules = metadataChanged
+          ? [...(scanner.importersByFile.get(fileId) ?? [])].flatMap(
+              (importer) => [
+                ...(ctx.server.moduleGraph.getModulesByFile(importer) ?? []),
+              ],
+            )
+          : [];
+
+        const activeWatchMode = sharedCtx ? sharedCtx.watchMode : watchMode;
+        const staleSource = lastSources.get(normalizedFileId);
+        const componentNames = new Set(
+          [...oldEntries, ...newEntries]
+            .filter((entry) => entry.kind === 'component')
+            .map((entry) => entry.className),
+        );
+
+        // Self-accepting component modules only patch ɵ* metadata via
+        // ɵɵreplaceMetadata. Gate TS edits with the Angular CLI rule so class
+        // logic, signal, method, or metadata edits trigger a full reload.
+        if (
+          activeWatchMode &&
+          pluginOptions.liveReload &&
+          staleSource !== undefined &&
+          componentNames.size > 0
+        ) {
+          const updatedText = ctx.read
+            ? await ctx.read()
+            : await fsPromises.readFile(fileId, 'utf-8');
+          const hmrComponents = findHmrComponentUpdates(
+            normalizedFileId,
+            staleSource,
+            updatedText,
+            componentNames,
+          );
+          lastSources.set(normalizedFileId, updatedText);
+
+          if (!hmrComponents || metadataChanged) {
+            for (const mod of [...ctx.modules, ...importerModules]) {
+              ctx.server.moduleGraph.invalidateModule?.(mod);
+            }
+            if (ctx.server.ws?.send) {
+              ctx.server.ws.send({
+                type: 'full-reload',
+                triggeredBy: fileId,
+              });
+              return [];
+            }
+          }
+        }
+
         if (metadataChanged) {
-          const importerModules = [
-            ...(scanner.importersByFile.get(fileId) ?? []),
-          ].flatMap((importer) => [
-            ...(ctx.server.moduleGraph.getModulesByFile(importer) ?? []),
-          ]);
           return [...ctx.modules, ...importerModules];
         }
       }

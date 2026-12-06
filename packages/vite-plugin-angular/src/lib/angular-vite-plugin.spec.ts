@@ -790,6 +790,105 @@ describe('handleDirectComponentStyleHmr', () => {
       expect.objectContaining({ type: 'update' }),
     );
   });
+
+  it('sends css-update entries for every ngcomp consumer of a shared stylesheet', async () => {
+    const file = '/workspace/src/app/shared.component.css';
+    const sourceModule = { id: file, file, url: file, type: 'css' } as any;
+    const directA = {
+      id: `${file}?direct&ngcomp=ng-c1&e=0`,
+      file,
+      url: `${file}?direct&ngcomp=ng-c1&e=0`,
+      type: 'css',
+    } as any;
+    const directB = {
+      id: `${file}?direct&ngcomp=ng-c2&e=0`,
+      file,
+      url: `${file}?direct&ngcomp=ng-c2&e=0`,
+      type: 'css',
+    } as any;
+    const server = {
+      ws: { send: vi.fn() },
+      moduleGraph: {
+        invalidateModule: vi.fn(),
+        getModuleByUrl: vi.fn(),
+        getModuleById: vi.fn(),
+      },
+    } as any;
+
+    await handleDirectComponentStyleHmr({
+      server,
+      file,
+      directModule: directA,
+      directModules: [directA, directB],
+      fileModules: [sourceModule, directA, directB],
+      stylesheetRegistry: new AnalogStylesheetRegistry(),
+    });
+
+    const payloads = server.ws.send.mock.calls.map(
+      ([payload]: unknown[]) => payload,
+    );
+    expect(payloads).toEqual([
+      {
+        type: 'update',
+        updates: [
+          expect.objectContaining({
+            type: 'css-update',
+            path: directA.url,
+            acceptedPath: file,
+          }),
+          expect.objectContaining({
+            type: 'css-update',
+            path: directB.url,
+            acceptedPath: file,
+          }),
+        ],
+      },
+    ]);
+    expect(server.moduleGraph.invalidateModule).toHaveBeenCalledWith(directA);
+    expect(server.moduleGraph.invalidateModule).toHaveBeenCalledWith(directB);
+  });
+
+  it('falls back to full reload when any consumer of a shared stylesheet uses Shadow DOM', async () => {
+    const file = '/workspace/src/app/shared.component.css';
+    const sourceModule = { id: file, file, url: file, type: 'css' } as any;
+    const emulated = {
+      id: `${file}?direct&ngcomp=ng-c1&e=0`,
+      file,
+      url: `${file}?direct&ngcomp=ng-c1&e=0`,
+      type: 'css',
+    } as any;
+    const shadow = {
+      id: `${file}?direct&ngcomp=ng-c2&e=3`,
+      file,
+      url: `${file}?direct&ngcomp=ng-c2&e=3`,
+      type: 'css',
+    } as any;
+    const server = {
+      ws: { send: vi.fn() },
+      moduleGraph: {
+        invalidateModule: vi.fn(),
+        getModuleByUrl: vi.fn(),
+        getModuleById: vi.fn(),
+      },
+    } as any;
+
+    await handleDirectComponentStyleHmr({
+      server,
+      file,
+      directModule: emulated,
+      directModules: [emulated, shadow],
+      fileModules: [sourceModule, emulated, shadow],
+      stylesheetRegistry: new AnalogStylesheetRegistry(),
+    });
+
+    const payloads = server.ws.send.mock.calls.map(
+      ([payload]: unknown[]) => payload,
+    );
+    expect(payloads).toContainEqual({ type: 'full-reload' });
+    expect(payloads).not.toContainEqual(
+      expect.objectContaining({ type: 'update' }),
+    );
+  });
 });
 
 describe('diagnoseComponentStylesheetPipeline', () => {

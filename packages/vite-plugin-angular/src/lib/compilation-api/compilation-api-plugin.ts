@@ -19,7 +19,12 @@ import {
 } from '../angular-build-context.js';
 import { composeWithCompanions } from '../companion-plugins.js';
 import { ANGULAR_DECORATOR_CALL_RE } from '../compiler/constants.js';
-import { markModuleSelfAccepting } from '../component-styles-plugin.js';
+import {
+  getModulesForChangedFile,
+  handleDirectComponentStyleHmr,
+  isModuleForChangedResource,
+  markModuleSelfAccepting,
+} from '../component-styles-plugin.js';
 import {
   COMPONENT_STYLE_SHEET_RE,
   isComponentStyleSheet,
@@ -208,6 +213,8 @@ export function compilationApiPlugin(
     return normalizePath(fsPath);
   };
 
+  const lastTemplateUpdates = new Map<string, Map<string, string>>();
+
   let outputFile: ((file: string) => void) | undefined;
   const fileEmitter = (file: string): EmitFileResult | undefined => {
     const normalizedFile = normalizeEmitterLookupId(file);
@@ -216,7 +223,10 @@ export function compilationApiPlugin(
   };
 
   ctx.hmr.setFileEmitter((file, className) => ({
-    hmrUpdateCode: fileEmitter(file)?.hmrUpdateCodes?.get(className),
+    hmrUpdateCode: ctx.hmr.getPendingUpdate(
+      normalizeEmitterLookupId(file),
+      className,
+    ),
   }));
 
   const compilerApi = {
@@ -417,11 +427,14 @@ export function compilationApiPlugin(
     const templateUpdates = mapTemplateUpdatesToFiles(
       compilationResult.templateUpdates,
     );
+    lastTemplateUpdates.clear();
     if (templateUpdates.size > 0) {
       debugHmr('compilation API template updates', {
         count: templateUpdates.size,
         files: [...templateUpdates.keys()],
       });
+    } else if (modifiedFiles?.size) {
+      ctx.hmr.clearPendingUpdates();
     }
 
     const affectedFiles = Array.from(await compilation.emitAffectedFiles());
@@ -431,6 +444,7 @@ export function compilationApiPlugin(
       knownOutputCountBefore: outputFiles.size,
     });
 
+    const recordedUpdateFiles = new Set<string>();
     for (const file of affectedFiles) {
       const normalizedFilename = normalizePath(file.filename);
       const updateFile = ctx.hmr.registerComponentPath(normalizedFilename);
@@ -442,8 +456,11 @@ export function compilationApiPlugin(
         : existingUpdates;
 
       if (fileUpdates?.size) {
-        for (const className of fileUpdates.keys()) {
+        recordedUpdateFiles.add(updateFile);
+        lastTemplateUpdates.set(normalizedFilename, new Map(fileUpdates));
+        for (const [className, code] of fileUpdates) {
           ctx.hmr.addClassName(normalizedFilename, className);
+          ctx.hmr.setPendingUpdate(normalizedFilename, className, code);
         }
       }
 
@@ -457,6 +474,20 @@ export function compilationApiPlugin(
         hmrUpdateCodes: mergedUpdates?.size ? mergedUpdates : undefined,
         hmrEligible: !!fileUpdates?.size,
       });
+    }
+
+    // Also record template updates whose owning TS file was not re-emitted
+    // (e.g. external .html template edits).
+    for (const [updateFile, fileUpdates] of templateUpdates) {
+      if (recordedUpdateFiles.has(updateFile) || !fileUpdates.size) {
+        continue;
+      }
+      const normalizedFilename = ctx.hmr.resolveComponentFileId(updateFile);
+      lastTemplateUpdates.set(normalizedFilename, new Map(fileUpdates));
+      for (const [className, code] of fileUpdates) {
+        ctx.hmr.addClassName(normalizedFilename, className);
+        ctx.hmr.setPendingUpdate(normalizedFilename, className, code);
+      }
     }
 
     // Free the compilation before chunks render; `transform` still reads `outputFiles`.
@@ -545,6 +576,8 @@ export function compilationApiPlugin(
         const id = normalizePath(file);
         ctx.hmr.classNames.delete(id);
         ctx.hmr.removeComponentPath(id);
+        ctx.hmr.deletePendingUpdate(id);
+        ctx.styles.registry?.removeSource(id);
         return invalidateCompilation();
       });
       server.watcher.on('change', (file) => {
@@ -584,9 +617,15 @@ export function compilationApiPlugin(
           });
         }
 
+        const updatedClasses = lastTemplateUpdates.get(
+          normalizeEmitterLookupId(fileId),
+        );
         const updateIds =
           ctx.shouldEnableLiveReload() && result?.hmrEligible
-            ? ctx.hmr.toComponentUpdateIds(fileId)
+            ? ctx.hmr.toComponentUpdateIds(
+                fileId,
+                updatedClasses?.keys() ?? result.hmrUpdateCodes?.keys(),
+              )
             : [];
 
         if (updateIds.length > 0) {
@@ -605,14 +644,76 @@ export function compilationApiPlugin(
       }
 
       if (/\.(html|htm)$/.test(hmrCtx.file)) {
+        const [fileId] = hmrCtx.file.split('?');
         debugHmr('template file changed', { file: hmrCtx.file });
-        // Recompile to pick up template changes
-        pendingCompilation = performCompilation(ctx.resolvedConfig!);
+        await hotUpdates.schedule(hmrCtx.file, [fileId]);
+
+        if (ctx.shouldEnableLiveReload() && lastTemplateUpdates.size > 0) {
+          for (const [ownerFile, classUpdates] of lastTemplateUpdates) {
+            hmrCtx.server.moduleGraph
+              .getModulesByFile(ownerFile)
+              ?.forEach((mod) =>
+                hmrCtx.server.moduleGraph.invalidateModule(mod),
+              );
+            for (const relativeFileId of ctx.hmr.toComponentUpdateIds(
+              ownerFile,
+              classUpdates.keys(),
+            )) {
+              debugHmr('sending template component update', { relativeFileId });
+              ctx.hmr.sendComponentUpdate(hmrCtx.server, relativeFileId);
+            }
+          }
+
+          return hmrCtx.modules.map((mod) => {
+            if (mod.id === hmrCtx.file) {
+              return markModuleSelfAccepting(mod);
+            }
+            return mod;
+          });
+        }
+
+        hmrCtx.server.moduleGraph.invalidateAll();
+        hmrCtx.server.ws.send({ type: 'full-reload', triggeredBy: fileId });
+        return [];
       }
 
       if (/\.(css|less|sass|scss)$/.test(hmrCtx.file)) {
         debugHmr('stylesheet file changed', { file: hmrCtx.file });
         ctx.styles.refreshForFile(hmrCtx.file);
+        const stylesheetRegistry = ctx.styles.registry;
+        const fileModules = await getModulesForChangedFile(
+          hmrCtx.server,
+          hmrCtx.file,
+          hmrCtx.modules,
+          stylesheetRegistry,
+        );
+        const directModules = fileModules.filter(
+          (mod) =>
+            !!mod.id &&
+            mod.id.includes('?direct') &&
+            isModuleForChangedResource(mod, hmrCtx.file, stylesheetRegistry),
+        );
+        if (ctx.shouldExternalizeStyles() && directModules.length > 0) {
+          const directComponentStyleModules = directModules.filter(
+            (mod) =>
+              !!mod.id &&
+              !!mod.file &&
+              mod.type === 'css' &&
+              isComponentStyleSheet(mod.id),
+          );
+          if (directComponentStyleModules.length > 0) {
+            return handleDirectComponentStyleHmr({
+              server: hmrCtx.server,
+              file: hmrCtx.file,
+              directModule: directComponentStyleModules[0],
+              directModules: directComponentStyleModules,
+              fileModules,
+              stylesheetRegistry,
+              stylePreprocessor: ctx.stylePreprocessor,
+            });
+          }
+        }
+        return fileModules.length > 0 ? fileModules : hmrCtx.modules;
       }
 
       return hmrCtx.modules;

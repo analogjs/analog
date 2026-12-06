@@ -493,28 +493,26 @@ export function findTemplateOwnerModules(
   return [...modules.values()];
 }
 
-function sendCssUpdate(
+function sendCssUpdates(
   server: ViteDevServer,
-  update: {
+  updates: Array<{
     path: string;
     acceptedPath: string;
-  },
+  }>,
 ): void {
   const timestamp = Date.now();
   debugHmrV('ws send: css-update', {
-    ...update,
+    updates,
     timestamp,
   });
   server.ws.send({
     type: 'update',
-    updates: [
-      {
-        type: 'css-update',
-        timestamp,
-        path: update.path,
-        acceptedPath: update.acceptedPath,
-      },
-    ],
+    updates: updates.map((update) => ({
+      type: 'css-update',
+      timestamp,
+      path: update.path,
+      acceptedPath: update.acceptedPath,
+    })),
   });
 }
 
@@ -588,6 +586,7 @@ export async function handleDirectComponentStyleHmr(options: {
   server: ViteDevServer;
   file: string;
   directModule: ModuleNode;
+  directModules?: ModuleNode[];
   fileModules: ModuleNode[];
   stylesheetRegistry?: AnalogStylesheetRegistry;
   stylePreprocessor?: StylePreprocessor;
@@ -600,112 +599,137 @@ export async function handleDirectComponentStyleHmr(options: {
     stylesheetRegistry,
     stylePreprocessor,
   } = options;
-  const { encapsulation } = getComponentStyleSheetMeta(directModule.id!);
-
-  // Angular can load one component stylesheet through two module shapes:
-  // 1. a `?direct&ngcomp=...` CSS module, such as a browser `<link>`, that Vite
-  //    can patch with a normal `css-update`
-  // 2. a `?ngcomp=...` JS wrapper module that embeds `__vite__css`
-  //
-  // Invalidate any live wrapper before patching the direct CSS module so it is
-  // re-evaluated with the new content.
-  const wrapperModules = await findComponentStylesheetWrapperModules(
-    server,
-    file,
-    directModule,
-    fileModules,
-    stylesheetRegistry,
+  const targets =
+    options.directModules && options.directModules.length > 0
+      ? options.directModules
+      : [directModule];
+  const targetIds = new Set(
+    targets.map((mod) => mod.id).filter((id): id is string => !!id),
   );
+
+  // Collect all wrapper modules and check encapsulation across every direct
+  // consumer of this stylesheet. If any consumer uses Shadow DOM, we must
+  // fall back to a full reload just as the Angular CLI does.
+  const allWrapperModules = new Map<string, ModuleNode>();
+  let requiresFullReload = false;
+  let reloadReason: 'shadow-encapsulation' | 'missing-wrapper-module' =
+    'missing-wrapper-module';
+  let primaryEncapsulation: string | undefined;
+  let primaryDiagnosis: ComponentStylesheetPipelineDiagnosis | undefined;
+
   const normalizedFile = normalizePath(file.split('?')[0]);
-  const { sourcePath } = resolveDirectStylesheetSourcePath(
-    normalizedFile,
-    directModule,
-    stylesheetRegistry,
-  );
-  const trackedRequestIds =
-    stylesheetRegistry?.getRequestIdsForSource(sourcePath ?? '') ?? [];
 
-  let stylesheetDiagnosis: ComponentStylesheetPipelineDiagnosis | undefined;
-  if (debugHmrV.enabled) {
-    try {
-      stylesheetDiagnosis = diagnoseComponentStylesheetPipeline(
-        file,
-        directModule,
-        stylesheetRegistry,
-        wrapperModules,
-        stylePreprocessor,
-      );
-    } catch (error) {
-      debugHmrV('component stylesheet pipeline diagnosis failed', {
-        file,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
-  }
-  debugStylesV('HMR: component stylesheet changed', {
-    file: directModule.file,
-    encapsulation,
-  });
-  debugHmrV('component stylesheet wrapper modules', {
-    file,
-    wrapperCount: wrapperModules.length,
-    wrapperIds: wrapperModules.map((mod) => mod.id),
-    availableModuleIds: fileModules.map((mod) => mod.id),
-  });
-  if (stylesheetDiagnosis) {
-    debugHmrV('component stylesheet pipeline diagnosis', stylesheetDiagnosis);
-  }
+  for (const target of targets) {
+    const { encapsulation } = getComponentStyleSheetMeta(target.id!);
+    primaryEncapsulation ??= encapsulation;
 
-  // Drop Vite's cached direct-module transform before wrapper lookup and patching continue.
-  server.moduleGraph.invalidateModule(directModule);
-  debugHmrV('component stylesheet direct module invalidated', {
-    file,
-    directModuleId: directModule.id,
-    directModuleUrl: directModule.url,
-    reason:
-      'Ensure Vite drops stale direct CSS transform results before wrapper or fallback handling continues.',
-  });
-
-  // A css-update needs a live direct request or a known wrapper. Vite's CSS
-  // hot replacement does not search shadow roots.
-  const trackedWrapperRequestIds = trackedRequestIds.filter(
-    isComponentStyleWrapper,
-  );
-  const isLiveDirectRequest =
-    !!directModule.id && isDirectComponentStyleSheet(directModule.id);
-  const canUseCssUpdate =
-    encapsulation !== 'shadow' &&
-    (wrapperModules.length > 0 ||
-      trackedWrapperRequestIds.length > 0 ||
-      isLiveDirectRequest);
-
-  if (canUseCssUpdate) {
-    wrapperModules.forEach((mod) => server.moduleGraph.invalidateModule(mod));
-    debugHmrV('sending css-update for component stylesheet', {
+    const wrapperModules = await findComponentStylesheetWrapperModules(
+      server,
       file,
-      path: directModule.url,
-      acceptedPath: directModule.file,
-      wrapperCount: wrapperModules.length,
-      trackedWrapperRequestIds,
-      hint:
-        wrapperModules.length > 0
-          ? 'Live wrapper modules were found and invalidated before sending the CSS update.'
-          : trackedWrapperRequestIds.length > 0
-            ? 'No live wrapper ModuleNode was available, but the wrapper request id is already tracked, so Analog is trusting the browser-visible wrapper identity and patching the direct stylesheet instead of forcing a reload.'
-            : 'No wrapper module is known; patching the live direct stylesheet request.',
+      target,
+      fileModules,
+      stylesheetRegistry,
+    );
+    for (const mod of wrapperModules) {
+      if (mod.id) {
+        allWrapperModules.set(mod.id, mod);
+      }
+    }
+
+    const { sourcePath } = resolveDirectStylesheetSourcePath(
+      normalizedFile,
+      target,
+      stylesheetRegistry,
+    );
+    const trackedRequestIds =
+      stylesheetRegistry?.getRequestIdsForSource(sourcePath ?? '') ?? [];
+
+    let stylesheetDiagnosis: ComponentStylesheetPipelineDiagnosis | undefined;
+    if (debugHmrV.enabled) {
+      try {
+        stylesheetDiagnosis = diagnoseComponentStylesheetPipeline(
+          file,
+          target,
+          stylesheetRegistry,
+          wrapperModules,
+          stylePreprocessor,
+        );
+      } catch (error) {
+        debugHmrV('component stylesheet pipeline diagnosis failed', {
+          file,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    primaryDiagnosis ??= stylesheetDiagnosis;
+
+    debugStylesV('HMR: component stylesheet changed', {
+      file: target.file,
+      encapsulation,
     });
-    sendCssUpdate(server, {
-      path: directModule.url,
-      acceptedPath: directModule.file!,
+    debugHmrV('component stylesheet wrapper modules', {
+      file,
+      wrapperCount: wrapperModules.length,
+      wrapperIds: wrapperModules.map((mod) => mod.id),
+      availableModuleIds: fileModules.map((mod) => mod.id),
     });
     if (stylesheetDiagnosis) {
+      debugHmrV('component stylesheet pipeline diagnosis', stylesheetDiagnosis);
+    }
+
+    // Drop Vite's cached direct-module transform before wrapper lookup and patching continue.
+    server.moduleGraph.invalidateModule(target);
+    debugHmrV('component stylesheet direct module invalidated', {
+      file,
+      directModuleId: target.id,
+      directModuleUrl: target.url,
+      reason:
+        'Ensure Vite drops stale direct CSS transform results before wrapper or fallback handling continues.',
+    });
+
+    // A css-update needs a live direct request or a known wrapper. Vite's CSS
+    // hot replacement does not search shadow roots.
+    const trackedWrapperRequestIds = trackedRequestIds.filter(
+      isComponentStyleWrapper,
+    );
+    const isLiveDirectRequest =
+      !!target.id && isDirectComponentStyleSheet(target.id);
+    const canUseCssUpdate =
+      encapsulation !== 'shadow' &&
+      (wrapperModules.length > 0 ||
+        trackedWrapperRequestIds.length > 0 ||
+        isLiveDirectRequest);
+
+    if (!canUseCssUpdate) {
+      requiresFullReload = true;
+      if (encapsulation === 'shadow') {
+        reloadReason = 'shadow-encapsulation';
+        primaryEncapsulation = 'shadow';
+      }
+    }
+  }
+
+  const wrapperModuleList = [...allWrapperModules.values()];
+
+  if (!requiresFullReload) {
+    wrapperModuleList.forEach((mod) =>
+      server.moduleGraph.invalidateModule(mod),
+    );
+    sendCssUpdates(
+      server,
+      targets.map((target) => ({
+        path: target.url,
+        acceptedPath: target.file!,
+      })),
+    );
+    if (primaryDiagnosis) {
       logComponentStylesheetHmrOutcome({
         file,
-        encapsulation,
-        diagnosis: stylesheetDiagnosis,
+        encapsulation: primaryEncapsulation,
+        diagnosis: primaryDiagnosis,
         outcome: 'css-update',
         directModuleId: directModule.id ?? undefined,
-        wrapperIds: wrapperModules
+        wrapperIds: wrapperModuleList
           .map((mod) => mod.id)
           .filter((id): id is string => id !== null),
       });
@@ -715,8 +739,8 @@ export async function handleDirectComponentStyleHmr(options: {
       fileModules
         .filter((mod) => {
           // Component stylesheets will have 2 modules (*.component.scss and *.component.scss?direct&ngcomp=xyz&e=x)
-          // We remove the module with the query params to prevent vite double logging the stylesheet name
-          return mod.file !== file || mod.id !== directModule.id;
+          // We remove direct modules with query params to prevent vite double logging the stylesheet name
+          return mod.file !== file || !mod.id || !targetIds.has(mod.id);
         })
         .map((mod) => {
           if (mod.file === file) {
@@ -724,37 +748,33 @@ export async function handleDirectComponentStyleHmr(options: {
           }
           return mod;
         }) as ModuleNode[],
-      wrapperModules.map((mod) => markModuleSelfAccepting(mod)),
+      wrapperModuleList.map((mod) => markModuleSelfAccepting(mod)),
     );
   }
 
-  const reason =
-    encapsulation === 'shadow'
-      ? 'shadow-encapsulation'
-      : 'missing-wrapper-module';
   debugHmrV('component stylesheet hmr fallback: full reload', {
     file,
-    encapsulation,
-    reason,
+    encapsulation: primaryEncapsulation,
+    reason: reloadReason,
     directId: directModule.id,
     trackedRequestIds: stylesheetRegistry?.getRequestIdsForSource(file) ?? [],
   });
-  if (stylesheetDiagnosis) {
+  if (primaryDiagnosis) {
     logComponentStylesheetHmrOutcome({
       file,
-      encapsulation,
-      diagnosis: stylesheetDiagnosis,
+      encapsulation: primaryEncapsulation,
+      diagnosis: primaryDiagnosis,
       outcome: 'full-reload',
       directModuleId: directModule.id ?? undefined,
-      wrapperIds: wrapperModules
+      wrapperIds: wrapperModuleList
         .map((mod) => mod.id)
         .filter((id): id is string => id !== null),
     });
   }
   sendFullReload(server, {
     file,
-    encapsulation,
-    reason,
+    encapsulation: primaryEncapsulation,
+    reason: reloadReason,
     directId: directModule.id,
     trackedRequestIds: stylesheetRegistry?.getRequestIdsForSource(file) ?? [],
   });

@@ -319,6 +319,8 @@ function hasStyleExtension(file: string): boolean {
   switch (extension) {
     case '.css':
     case '.scss':
+    case '.sass':
+    case '.less':
       return true;
     default:
       return false;

@@ -17,6 +17,10 @@ export interface ComponentUpdates {
   fileEmitter: (file: string, className: string) => HmrUpdateResult | undefined;
   rootDir?: string;
   resolveComponentFileId?: (fileId: string) => string;
+  hasPendingUpdate?: (fileId: string, className?: string) => boolean;
+  getPendingUpdate?: (fileId: string, className: string) => string | undefined;
+  deletePendingUpdate?: (fileId: string, className?: string) => void;
+  clearPendingUpdates?: () => void;
 }
 
 function createProxyMatchers(
@@ -63,11 +67,89 @@ export function liveReloadPlugin(
   return {
     name: 'analogjs-live-reload-plugin',
     apply: 'serve',
+    config(config) {
+      if (config.server?.hmr === false) {
+        return;
+      }
+      if (config.define && 'ngHmrMode' in config.define) {
+        return;
+      }
+      return {
+        define: {
+          ngHmrMode: 'true',
+        },
+      };
+    },
+    transformIndexHtml() {
+      // A document load indicates a full page load/reload; clear pending
+      // component updates so initial chunk requests do not fetch stale patches.
+      updates.clearPendingUpdates?.();
+      return undefined;
+    },
     configureServer(server: ViteDevServer) {
       if (server.config.server.hmr === false) {
         debugHmr('middleware disabled: vite server.hmr is false');
         return;
       }
+
+      const hotChannel = server.environments?.client?.hot ?? server.ws;
+
+      hotChannel?.on?.(
+        'angular:log',
+        (data: { text?: string; kind?: string } | undefined) => {
+          if (typeof data?.text !== 'string') {
+            return;
+          }
+          const logger = server.config.logger;
+          switch (data.kind) {
+            case 'error':
+              logger?.error(`[CLIENT ERROR]: ${data.text}`);
+              break;
+            case 'warning':
+              logger?.warn(`[CLIENT WARNING]: ${data.text}`);
+              break;
+            default:
+              logger?.info(`[CLIENT INFO]: ${data.text}`);
+              break;
+          }
+        },
+      );
+
+      // Invalidation occurs when Angular's runtime (ɵɵreplaceMetadata) cannot
+      // apply an in-place component update and asks the server to reload.
+      hotChannel?.on?.(
+        'angular:invalidate',
+        (
+          data: { id?: string; message?: string; error?: boolean } | undefined,
+        ) => {
+          if (typeof data?.id === 'string') {
+            const [fileId, className] = decodeURIComponent(data.id).split('@');
+            if (fileId) {
+              updates.deletePendingUpdate?.(resolveFileId(fileId), className);
+            }
+          }
+
+          const logger = server.config.logger;
+          if (data?.error) {
+            logger?.error(
+              `Component update failed${data.message ? `: ${data.message}` : '.'}`,
+            );
+          } else {
+            logger?.warn(
+              `Component update unsupported${data?.message ? `: ${data.message}` : '.'}`,
+            );
+          }
+
+          debugHmr('angular:invalidate received — sending full reload', {
+            id: data?.id,
+            error: !!data?.error,
+          });
+          server.ws.send({
+            type: 'full-reload',
+            path: '*',
+          });
+        },
+      );
 
       const proxyMatchers = createProxyMatchers(server.config.server.proxy);
 
@@ -103,8 +185,9 @@ export function liveReloadPlugin(
         const resolvedId = resolveFileId(fileId);
         const moduleNode = server.moduleGraph.getModuleById(resolvedId);
         const knownClasses = updates.classNames.get(resolvedId);
+        const hasPending = updates.hasPendingUpdate?.(resolvedId, className);
 
-        if (!moduleNode && !knownClasses?.size) {
+        if (!moduleNode && !knownClasses?.size && !hasPending) {
           debugHmr('middleware: passed through (unknown component)', {
             resolvedId,
             className,
@@ -116,12 +199,13 @@ export function liveReloadPlugin(
         const hasKnownClass = className
           ? !!knownClasses?.has(className)
           : !!knownClasses?.size;
-        const invalidated =
-          !!moduleNode?.lastInvalidationTimestamp && hasKnownClass;
+        const shouldServe =
+          hasPending ||
+          (!!moduleNode?.lastInvalidationTimestamp && hasKnownClass);
 
-        // don't send an HMR update until the file has been invalidated
-        if (!invalidated) {
-          debugHmr('middleware: skipped (not invalidated)', {
+        // Don't send an HMR update unless there is a pending/invalidated update
+        if (!shouldServe) {
+          debugHmr('middleware: skipped (no pending update)', {
             resolvedId,
             className,
           });
@@ -131,15 +215,19 @@ export function liveReloadPlugin(
           return;
         }
 
-        const result = updates.fileEmitter(resolvedId, className);
+        const pendingCode = updates.getPendingUpdate?.(resolvedId, className);
+        const updateCode =
+          pendingCode !== undefined
+            ? pendingCode
+            : (updates.fileEmitter(resolvedId, className)?.hmrUpdateCode ?? '');
         debugHmr('middleware: served component update', {
           resolvedId,
           className,
-          hasCode: !!result?.hmrUpdateCode,
+          hasCode: !!updateCode,
         });
         res.setHeader('Content-Type', 'text/javascript');
         res.setHeader('Cache-Control', 'no-cache');
-        res.end(`${result?.hmrUpdateCode || ''}`);
+        res.end(updateCode);
       };
 
       server.middlewares.use(angularComponentMiddleware);
@@ -165,7 +253,12 @@ export function liveReloadPlugin(
         }
 
         const [fileId, className] = decodeURIComponent(componentId).split('@');
-        const result = updates.fileEmitter(resolveFileId(fileId), className);
+        const resolvedId = resolveFileId(fileId);
+        const pendingCode = updates.getPendingUpdate?.(resolvedId, className);
+        if (pendingCode !== undefined) {
+          return pendingCode;
+        }
+        const result = updates.fileEmitter(resolvedId, className);
 
         return result?.hmrUpdateCode || '';
       }

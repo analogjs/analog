@@ -27,6 +27,14 @@ describe('findHmrComponentUpdates', () => {
       'added inline styles',
       `selector: 'app-root', template: '<h1>Before</h1>', styles: ['h1 {}']`,
     ],
+    [
+      'styleUrl',
+      `selector: 'app-root', template: '<h1>Before</h1>', styleUrl: './a.css'`,
+    ],
+    [
+      'styleUrls',
+      `selector: 'app-root', template: '<h1>Before</h1>', styleUrls: ['./a.css']`,
+    ],
     ['removed template field', `selector: 'app-root', templateUrl: './a.html'`],
     [
       'reordered template field',

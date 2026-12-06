@@ -276,4 +276,25 @@ describe('augmentHostWithResources', () => {
       }),
     ).resolves.toBeNull();
   });
+
+  it.each(['.css', '.scss', '.sass', '.less'])(
+    'registers %s external stylesheets in the stylesheet registry',
+    (ext) => {
+      const host = { readFile: vi.fn() } as unknown as ts.CompilerHost;
+      const stylesheetRegistry = new AnalogStylesheetRegistry();
+
+      augmentHostWithResources(host, vi.fn() as any, {
+        inlineStylesExtension: 'css',
+        stylesheetRegistry,
+      });
+
+      const resolved = (host as any).resourceNameToFileName(
+        `./demo.component${ext}`,
+        '/project/src/app/demo.component.ts',
+      );
+
+      expect(resolved).toBe(`/project/src/app/demo.component${ext}`);
+      expect(stylesheetRegistry.externalCount).toBe(1);
+    },
+  );
 });
