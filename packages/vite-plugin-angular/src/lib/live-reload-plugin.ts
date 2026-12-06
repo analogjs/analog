@@ -4,6 +4,7 @@ import { Connect, normalizePath, Plugin, ViteDevServer } from 'vite';
 
 import {
   isAngularBuildContext,
+  resolveComponentFileCandidate,
   type AngularBuildContext,
 } from './angular-build-context.js';
 import { HmrUpdateResult } from './models.js';
@@ -16,6 +17,7 @@ export interface ComponentUpdates {
   classNames: Map<string, Set<string>>;
   fileEmitter: (file: string, className: string) => HmrUpdateResult | undefined;
   rootDir?: string;
+  rootDirs?: readonly string[];
 }
 
 function createProxyMatchers(
@@ -55,8 +57,24 @@ export function liveReloadPlugin(
         fileEmitter: () => undefined,
       });
 
-  const resolveFileId = (fileId: string): string =>
-    normalizePath(resolve(updates.rootDir ?? process.cwd(), fileId));
+  const resolveFileId = (
+    fileId: string,
+    className?: string,
+    server?: ViteDevServer,
+  ): string => {
+    const candidateRoots = updates.rootDirs?.length
+      ? updates.rootDirs
+      : [updates.rootDir ?? process.cwd()];
+    return resolveComponentFileCandidate(
+      fileId,
+      candidateRoots,
+      updates.classNames,
+      className,
+      server
+        ? (candidate) => !!server.moduleGraph.getModuleById(candidate)
+        : undefined,
+    );
+  };
 
   return {
     name: 'analogjs-live-reload-plugin',
@@ -98,7 +116,7 @@ export function liveReloadPlugin(
         }
 
         const [fileId, className] = decodeURIComponent(componentId).split('@');
-        const resolvedId = resolveFileId(fileId);
+        const resolvedId = resolveFileId(fileId, className, server);
         const moduleNode = server.moduleGraph.getModuleById(resolvedId);
         const knownClasses = updates.classNames.get(resolvedId);
 
@@ -163,7 +181,10 @@ export function liveReloadPlugin(
         }
 
         const [fileId, className] = decodeURIComponent(componentId).split('@');
-        const result = updates.fileEmitter(resolveFileId(fileId), className);
+        const result = updates.fileEmitter(
+          resolveFileId(fileId, className),
+          className,
+        );
 
         return result?.hmrUpdateCode || '';
       }
