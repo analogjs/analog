@@ -9,7 +9,10 @@ import {
   type ViteDevServer,
 } from 'vite';
 
-import { createAngularBuildContext } from './angular-build-context.js';
+import {
+  createAngularBuildContext,
+  createAngularHmrStore,
+} from './angular-build-context.js';
 import { composeAngularPlugins } from './compose-angular-plugins.js';
 import {
   liveReloadPlugin,
@@ -54,7 +57,11 @@ function mountMiddleware(
     moduleGraph?: Map<string, { lastInvalidationTimestamp: number }>;
     proxy?: ViteDevServer['config']['server']['proxy'];
   } = {},
-): Connect.HandleFunction {
+): (
+  req: Connect.IncomingMessage,
+  res: any,
+  next: Connect.NextFunction,
+) => Promise<void> {
   const plugin = liveReloadPlugin(updates);
   let middleware: Connect.HandleFunction | undefined;
   const server = {
@@ -80,7 +87,11 @@ function mountMiddleware(
   if (!middleware) {
     throw new Error('Expected liveReloadPlugin to register middleware');
   }
-  return middleware;
+  return middleware as (
+    req: Connect.IncomingMessage,
+    res: any,
+    next: Connect.NextFunction,
+  ) => Promise<void>;
 }
 
 describe('liveReloadPlugin middleware', () => {
@@ -223,6 +234,39 @@ describe('liveReloadPlugin middleware', () => {
       expect(res.statusCode).toBe(200);
       expect(getBody()).toBe(expectedCode);
     }
+  });
+
+  it('serves the real module for a canonical lowercase id on case-insensitive file systems', async () => {
+    // src/App.ts is registered by the compiler as src/app.ts@App, so the
+    // runtime asks for the lowercase id and the middleware has to map it
+    // back to the real module.
+    const appFile = normalizePath(resolve(rootDir, 'src/App.ts'));
+    const hmr = createAngularHmrStore(rootDir, false);
+    hmr.addClassName(appFile, 'App');
+    const fileEmitter = vi.fn((file: string, className: string) =>
+      file === appFile && className === 'App'
+        ? { hmrUpdateCode: 'export default function App_UpdateMetadata() {}' }
+        : undefined,
+    );
+    hmr.setFileEmitter(fileEmitter);
+    const middleware = mountMiddleware(hmr, {
+      moduleGraph: new Map([[appFile, { lastInvalidationTimestamp: 123 }]]),
+    });
+
+    const { res, getBody } = createMockResponse();
+    const next = vi.fn();
+    await middleware(
+      {
+        url: `/src/@ng/component?c=${encodeURIComponent('src/app.ts@App')}&t=1`,
+      } as Connect.IncomingMessage,
+      res as any,
+      next,
+    );
+
+    expect(next).not.toHaveBeenCalled();
+    expect(res.statusCode).toBe(200);
+    expect(fileEmitter).toHaveBeenCalledWith(appFile, 'App');
+    expect(getBody()).toBe('export default function App_UpdateMetadata() {}');
   });
 });
 

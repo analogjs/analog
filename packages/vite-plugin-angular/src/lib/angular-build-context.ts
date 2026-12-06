@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
+import ts from 'typescript';
 import {
   normalizePath,
   preprocessCSS,
@@ -190,6 +191,7 @@ export type HmrIgnorePredicate = (file: string) => boolean;
 
 export interface AngularHmrStore {
   readonly rootDir: string;
+  readonly useCaseSensitiveFileNames: boolean;
   readonly classNames: Map<string, Set<string>>;
   fileEmitter: (file: string, className: string) => HmrUpdateResult | undefined;
   setFileEmitter(
@@ -198,7 +200,7 @@ export interface AngularHmrStore {
   addClassName(fileId: string, className: string): void;
   toComponentUpdateId(fileId: string, className?: string): string;
   toComponentUpdateIds(fileId: string): string[];
-  resolveComponentFileId(fileId: string): string;
+  resolveComponentFileId(fileId: string, className?: string): string;
   sendComponentUpdate(server: ViteDevServer, id: string): void;
   addIgnoreFilter(predicate: HmrIgnorePredicate): void;
   isIgnoredFile(file: string): boolean;
@@ -384,6 +386,7 @@ export function isAngularBuildContext(
 
 export function createAngularHmrStore(
   rootDir: string = process.cwd(),
+  useCaseSensitiveFileNames: boolean = ts.sys.useCaseSensitiveFileNames,
 ): AngularHmrStore {
   const classNames = new Map<string, Set<string>>();
   const ignoreFilters: HmrIgnorePredicate[] = [isIgnoredHmrFile];
@@ -392,8 +395,20 @@ export function createAngularHmrStore(
     className: string,
   ) => HmrUpdateResult | undefined = () => undefined;
 
+  // The Angular compiler canonicalizes the component id baked into the
+  // compiled output through getCanonicalFileName(), which lowercases the
+  // path on case-insensitive file systems. Build update ids the same way
+  // so the runtime can match them.
+  const toRelativeId = (fileId: string): string => {
+    const relativeFile = normalizePath(relative(rootDir, fileId));
+    return useCaseSensitiveFileNames
+      ? relativeFile
+      : relativeFile.toLowerCase();
+  };
+
   return {
     rootDir,
+    useCaseSensitiveFileNames,
     classNames,
     fileEmitter(file: string, className: string) {
       return activeEmitter(file, className);
@@ -415,18 +430,33 @@ export function createAngularHmrStore(
     toComponentUpdateId(fileId: string, className?: string): string {
       const resolvedClassName =
         className ?? classNames.get(fileId)?.values().next().value ?? '';
-      return `${normalizePath(relative(rootDir, fileId))}@${resolvedClassName}`;
+      return `${toRelativeId(fileId)}@${resolvedClassName}`;
     },
     toComponentUpdateIds(fileId: string): string[] {
       const names = classNames.get(fileId);
       if (!names?.size) {
         return [];
       }
-      const relativeFile = normalizePath(relative(rootDir, fileId));
+      const relativeFile = toRelativeId(fileId);
       return [...names].map((name) => `${relativeFile}@${name}`);
     },
-    resolveComponentFileId(fileId: string): string {
-      return normalizePath(resolve(rootDir, fileId));
+    resolveComponentFileId(fileId: string, className?: string): string {
+      const resolvedId = normalizePath(resolve(rootDir, fileId));
+      if (useCaseSensitiveFileNames || classNames.has(resolvedId)) {
+        return resolvedId;
+      }
+      // The incoming id is canonical (lowercase) on case-insensitive file
+      // systems, so map it back to the real file the class was registered
+      // under.
+      for (const [knownFile, names] of classNames) {
+        if (
+          knownFile.toLowerCase() === resolvedId.toLowerCase() &&
+          (!className || names.has(className))
+        ) {
+          return knownFile;
+        }
+      }
+      return resolvedId;
     },
     sendComponentUpdate(server: ViteDevServer, id: string): void {
       debugHmrV('ws send: angular component update', {

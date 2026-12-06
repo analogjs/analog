@@ -16,6 +16,8 @@ export interface ComponentUpdates {
   classNames: Map<string, Set<string>>;
   fileEmitter: (file: string, className: string) => HmrUpdateResult | undefined;
   rootDir?: string;
+  useCaseSensitiveFileNames?: boolean;
+  resolveComponentFileId?: (fileId: string, className?: string) => string;
 }
 
 function createProxyMatchers(
@@ -55,7 +57,8 @@ export function liveReloadPlugin(
         fileEmitter: () => undefined,
       });
 
-  const resolveFileId = (fileId: string): string =>
+  const resolveFileId = (fileId: string, className?: string): string =>
+    updates.resolveComponentFileId?.(fileId, className) ??
     normalizePath(resolve(updates.rootDir ?? process.cwd(), fileId));
 
   return {
@@ -98,9 +101,28 @@ export function liveReloadPlugin(
         }
 
         const [fileId, className] = decodeURIComponent(componentId).split('@');
-        const resolvedId = resolveFileId(fileId);
-        const moduleNode = server.moduleGraph.getModuleById(resolvedId);
-        const knownClasses = updates.classNames.get(resolvedId);
+        let resolvedId = resolveFileId(fileId, className);
+        let moduleNode = server.moduleGraph.getModuleById(resolvedId);
+        let knownClasses = updates.classNames.get(resolvedId);
+
+        if (
+          !moduleNode &&
+          !knownClasses?.size &&
+          updates.useCaseSensitiveFileNames === false
+        ) {
+          // The request carries the canonical (lowercase) id while the
+          // module graph keeps the real file name, and the class may not
+          // be registered yet. Match the module id case-insensitively.
+          for (const moduleId of server.moduleGraph.idToModuleMap?.keys() ??
+            []) {
+            if (moduleId.toLowerCase() === resolvedId.toLowerCase()) {
+              resolvedId = moduleId;
+              moduleNode = server.moduleGraph.getModuleById(moduleId);
+              knownClasses = updates.classNames.get(resolvedId);
+              break;
+            }
+          }
+        }
 
         if (!moduleNode && !knownClasses?.size) {
           debugHmr('middleware: passed through (unknown component)', {
@@ -163,7 +185,10 @@ export function liveReloadPlugin(
         }
 
         const [fileId, className] = decodeURIComponent(componentId).split('@');
-        const result = updates.fileEmitter(resolveFileId(fileId), className);
+        const result = updates.fileEmitter(
+          resolveFileId(fileId, className),
+          className,
+        );
 
         return result?.hmrUpdateCode || '';
       }
