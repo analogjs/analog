@@ -86,6 +86,9 @@ export function scanFile(
   // Without registering them, the fast-compile path treats the bare
   // identifier as an unknown directive and Angular's runtime never
   // matches the underlying classes.
+  // The same arrays, flattened, so NgModule metadata can be resolved to
+  // class names: the array itself may not be exported.
+  const localArrays = new Map<string, string[]>();
   for (const node of program.body) {
     const varDecl =
       node.type === 'ExportNamedDeclaration' &&
@@ -112,6 +115,10 @@ export function scanFile(
       }
       if (!allClassRefs || members.length === 0) continue;
       const tupleName: string = declarator.id.name;
+      localArrays.set(
+        tupleName,
+        members.flatMap((m) => localArrays.get(m) ?? [m]),
+      );
       entries.push({
         selector: tupleName,
         kind: 'tuple',
@@ -180,12 +187,18 @@ export function scanFile(
       let moduleDeclarations: string[] | undefined;
       let moduleImports: string[] | undefined;
 
-      // Class names from an NgModule metadata array: bare `Identifier`s and the
-      // module out of `Module.forRoot(...)`/`forChild(...)` ModuleWithProviders.
+      // Class names from an NgModule metadata array: bare `Identifier`s, the
+      // members of this file's arrays (nested or spread), and the module out of
+      // `Module.forRoot(...)`/`forChild(...)` ModuleWithProviders.
       const classNamesFrom = (val: any): string[] =>
         (val?.elements ?? [])
-          .map((e: any) => {
-            if (e?.type === 'Identifier') return e.name;
+          .flatMap((e: any) => {
+            if (e?.type === 'Identifier') {
+              return localArrays.get(e.name) ?? e.name;
+            }
+            if (e?.type === 'SpreadElement') {
+              return localArrays.get(e.argument?.name) ?? [];
+            }
             if (
               e?.type === 'CallExpression' &&
               // OXC emits `StaticMemberExpression`; the ESTree shape some
