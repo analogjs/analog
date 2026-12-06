@@ -10,7 +10,13 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { createServer, normalizePath, resolveConfig, type Plugin } from 'vite';
+import {
+  createFilter,
+  createServer,
+  normalizePath,
+  resolveConfig,
+  type Plugin,
+} from 'vite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { angular, angularCompilationPlugin } from '../index.js';
@@ -1194,6 +1200,64 @@ export class App {
         );
       } finally {
         debugHmrV.enabled = prevEnabled;
+      }
+    });
+
+    it('uses unique synthetic inline stylesheet paths in AngularBuildContext without corrupting .ts ancestor directories', async () => {
+      const ctx = createAngularBuildContext({
+        inlineStylesExtension: 'scss',
+        jit: false,
+      });
+      const eagerTransform = vi
+        .fn()
+        .mockResolvedValue({ code: '.inline { color: blue; }' });
+
+      const result = await ctx.styles.transformStylesheet({
+        data: '.inline { color: blue; }',
+        containingFile: '/work/my.tsapp/src/demo.component.ts',
+        className: 'DemoComponent',
+        order: 1,
+        eagerTransform,
+      });
+
+      expect(eagerTransform).toHaveBeenCalledWith(
+        '.inline { color: blue; }',
+        '/work/my.tsapp/src/demo.component.ts.DemoComponent-1.scss?direct',
+      );
+      expect(result).toEqual({
+        content: '.inline { color: blue; }',
+        externalized: false,
+      });
+    });
+
+    it('excludes synthetic inline component stylesheet IDs from ngtsc and compilation-api TS transforms', async () => {
+      const syntheticIds = [
+        '/project/src/app/demo.component.ts.DemoComponent-0.css?direct&ngcomp=ng-c1&e=0',
+        '/project/src/app/demo.component.ts.DemoComponent-0.css?ngcomp=ng-c1&e=0',
+        '/work/my.ts/src/demo.component.css?direct&ngcomp=ng-c1&e=0',
+      ];
+      const plugins = [
+        ngtscCompilePlugin(createAngularBuildContext({ jit: false })),
+        compilationApiPlugin(createAngularBuildContext({ jit: false })),
+      ];
+
+      for (const plugin of plugins) {
+        const transform = plugin.transform as {
+          filter: { id: { include: RegExp[]; exclude: (RegExp | string)[] } };
+          handler: (code: string, id: string) => Promise<unknown>;
+        };
+        const matchesFilter = createFilter(
+          transform.filter.id.include,
+          transform.filter.id.exclude,
+        );
+
+        expect(matchesFilter('/project/src/app/demo.component.ts')).toBe(true);
+        for (const id of syntheticIds) {
+          expect(matchesFilter(id)).toBe(false);
+          await expect(
+            transform.handler('.inline { color: blue; }', id),
+          ).resolves.toBeUndefined();
+        }
       }
     });
   });

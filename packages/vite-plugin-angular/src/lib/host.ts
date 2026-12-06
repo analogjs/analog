@@ -11,6 +11,7 @@ import {
 } from './style-preprocessor.js';
 import {
   AnalogStylesheetRegistry,
+  getInlineStylesheetPath,
   preprocessStylesheetResult,
   registerStylesheetContent,
 } from './stylesheet-registry.js';
@@ -118,10 +119,12 @@ export function augmentHostWithResources(
 
     const filename =
       context.resourceFile ??
-      context.containingFile.replace(
-        '.ts',
-        `.${options?.inlineStylesExtension}`,
-      );
+      getInlineStylesheetPath({
+        containingFile: context.containingFile,
+        className: context.className,
+        order: context.order,
+        inlineStylesExtension: options.inlineStylesExtension,
+      });
     const preprocessed = preprocessStylesheetResult(
       data,
       filename,

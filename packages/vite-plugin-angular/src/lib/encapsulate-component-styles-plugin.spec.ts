@@ -83,7 +83,7 @@ describe('component stylesheet id helpers', () => {
     const request = `/${stylesheetId}?ngcomp&e=2`;
 
     expect(resolveComponentStyleId(request, registry)).toBe(
-      '/project/src/app/demo.component.css?ngcomp&e=2',
+      '/project/src/app/demo.component.ts.DemoComponent-0.css?ngcomp&e=2',
     );
     expect(loadComponentStyle(request, registry)).toBe('.demo { color: red; }');
   });

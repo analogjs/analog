@@ -26,6 +26,7 @@ import {
 } from './style-preprocessor.js';
 import {
   AnalogStylesheetRegistry,
+  getInlineStylesheetPath,
   preprocessStylesheetResult,
   registerStylesheetContent,
 } from './stylesheet-registry.js';
@@ -285,6 +286,14 @@ const patchedLoggers = new WeakSet<Logger>();
  * e.g. `/foo.scss?direct&ngcomp=ng-c3153525609&e=0` returns `foo.scss`.
  */
 export function getFilenameFromPath(id: string): string {
+  // Windows drive-letter paths (e.g. `C:/foo/bar.css?...`) would be parsed by
+  // `new URL(id, 'http://localhost')` as a custom scheme (`c:`), dropping the
+  // drive letter from `pathname`. Strip query/hash directly instead.
+  if (/^[a-zA-Z]:[\\/]/.test(id)) {
+    const end = id.search(/[?#]/);
+    return end >= 0 ? id.slice(0, end) : id;
+  }
+
   try {
     return new URL(id, 'http://localhost').pathname.replace(/^\//, '');
   } catch {
@@ -606,10 +615,12 @@ export function createAngularBuildContext(
 
       const filename =
         input.resourceFile ??
-        input.containingFile.replace(
-          '.ts',
-          `.${normalizedOptions.inlineStylesExtension}`,
-        );
+        getInlineStylesheetPath({
+          containingFile: input.containingFile,
+          className: input.className,
+          order: input.order,
+          inlineStylesExtension: normalizedOptions.inlineStylesExtension,
+        });
 
       const preprocessed = preprocessStylesheetResult(
         data,
