@@ -1,4 +1,12 @@
-import { resolve } from 'node:path';
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import type { TypeCheckerBackend, TypeCheckerDiagnostic } from '../../index.js';
 import { NgpTypeChecker } from './ngp-type-checker.js';
@@ -563,3 +571,255 @@ it.each([false, true])(
     await checker.close();
   },
 );
+
+async function withTempWorkspace(run: (root: string) => Promise<void>) {
+  const root = mkdtempSync(join(tmpdir(), 'ngp-relocate-'));
+  try {
+    await run(root);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+function makeTcb(imports: string[], marker = '(this).missing /*0,5*/;') {
+  const source = 'export class Component {}';
+  const importLines = imports
+    .map((spec, idx) => `import * as i${idx + 1} from '${spec}';`)
+    .join('\n');
+  return {
+    source,
+    tcb: `${importLines}\n${source}\n/*tcb1*/\nfunction _tcb1(this: Component) {\n  ${marker}\n}\n`,
+  };
+}
+
+function createDocumentTracker(tsconfigPath: string) {
+  const documents = new Map<string, string>();
+  const checker = new NgpTypeChecker(tsconfigPath, () => ({
+    updateDocument(path, text) {
+      documents.set(path, text);
+    },
+    closeDocument(path) {
+      documents.delete(path);
+    },
+    getDiagnostics: async (paths) => new Map(paths.map((path) => [path, []])),
+    close: vi.fn(),
+  }));
+  return { checker, documents };
+}
+
+it.each([
+  { layout: 'isolated', expected: 'component' },
+  { layout: 'hoisted', expected: 'host' },
+  { layout: 'pnpm-shared-symlink', expected: 'host' },
+  { layout: 'version-mismatch', expected: 'component' },
+] as const)(
+  'relocates a TCB only when bare imports resolve to the same package ($layout)',
+  async ({ layout, expected }) => {
+    await withTempWorkspace(async (root) => {
+      const appDir = join(root, 'packages', 'app');
+      const featureDir = join(root, 'packages', 'feature');
+      mkdirSync(appDir, { recursive: true });
+      mkdirSync(featureDir, { recursive: true });
+
+      if (layout === 'isolated') {
+        mkdirSync(join(featureDir, 'node_modules', 'dep-lib'), {
+          recursive: true,
+        });
+      } else if (layout === 'hoisted') {
+        mkdirSync(join(root, 'node_modules', 'dep-lib'), { recursive: true });
+      } else if (layout === 'pnpm-shared-symlink') {
+        const storePkg = join(root, 'store', 'dep-lib@1.0.0');
+        mkdirSync(storePkg, { recursive: true });
+        mkdirSync(join(appDir, 'node_modules'), { recursive: true });
+        mkdirSync(join(featureDir, 'node_modules'), { recursive: true });
+        const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+        symlinkSync(
+          storePkg,
+          join(appDir, 'node_modules', 'dep-lib'),
+          linkType,
+        );
+        symlinkSync(
+          storePkg,
+          join(featureDir, 'node_modules', 'dep-lib'),
+          linkType,
+        );
+      } else {
+        mkdirSync(join(appDir, 'node_modules', 'dep-lib'), { recursive: true });
+        mkdirSync(join(featureDir, 'node_modules', 'dep-lib'), {
+          recursive: true,
+        });
+      }
+
+      const hostFile = join(appDir, 'host.ts');
+      const componentFile = join(featureDir, 'component.ts');
+      const { source, tcb } = makeTcb(['dep-lib/sub']);
+      const { checker, documents } = createDocumentTracker(
+        join(root, 'tsconfig.json'),
+      );
+
+      checker.queueFile(hostFile, 'export class Host {}');
+      checker.queueFile(componentFile, source, tcb);
+      await checker.flushQueue();
+      await checker.close();
+
+      const holder = expected === 'host' ? hostFile : componentFile;
+      const other = expected === 'host' ? componentFile : hostFile;
+      expect(documents.get(holder)).toContain('(this).missing');
+      expect(documents.has(other)).toBe(false);
+    });
+  },
+);
+
+it.each([
+  { samePackage: false, expected: 'component' },
+  { samePackage: true, expected: 'host' },
+] as const)(
+  'relocates # subpath imports only within the same package boundary (samePackage: $samePackage)',
+  async ({ samePackage, expected }) => {
+    await withTempWorkspace(async (root) => {
+      const appDir = join(root, 'packages', 'app');
+      const featureDir = samePackage
+        ? join(appDir, 'feature')
+        : join(root, 'packages', 'feature');
+      mkdirSync(appDir, { recursive: true });
+      mkdirSync(featureDir, { recursive: true });
+      writeFileSync(
+        join(appDir, 'package.json'),
+        JSON.stringify({
+          name: '@org/app',
+          imports: { '#internal': './a.ts' },
+        }),
+      );
+      if (!samePackage) {
+        writeFileSync(
+          join(featureDir, 'package.json'),
+          JSON.stringify({
+            name: '@org/feature',
+            imports: { '#internal': './b.ts' },
+          }),
+        );
+      }
+
+      const hostFile = join(appDir, 'host.ts');
+      const componentFile = join(featureDir, 'component.ts');
+      const { source, tcb } = makeTcb(['#internal']);
+      const { checker, documents } = createDocumentTracker(
+        join(root, 'tsconfig.json'),
+      );
+
+      checker.queueFile(hostFile, 'export class Host {}');
+      checker.queueFile(componentFile, source, tcb);
+      await checker.flushQueue();
+      await checker.close();
+
+      const holder = expected === 'host' ? hostFile : componentFile;
+      const other = expected === 'host' ? componentFile : hostFile;
+      expect(documents.get(holder)).toContain('(this).missing');
+      expect(documents.has(other)).toBe(false);
+    });
+  },
+);
+
+it('checks @types/* packages and package self-references without blocking tsconfig paths aliases or leaking shared imports', async () => {
+  await withTempWorkspace(async (root) => {
+    const appDir = join(root, 'packages', 'app');
+    const featureDir = join(root, 'packages', 'feature');
+    mkdirSync(join(appDir, 'src'), { recursive: true });
+    mkdirSync(join(featureDir, 'src'), { recursive: true });
+    mkdirSync(join(root, 'node_modules', 'shared-lib'), { recursive: true });
+    mkdirSync(join(featureDir, 'node_modules', '@types', 'scope__lib'), {
+      recursive: true,
+    });
+    writeFileSync(
+      join(appDir, 'package.json'),
+      JSON.stringify({ name: '@org/app' }),
+    );
+    writeFileSync(
+      join(featureDir, 'package.json'),
+      JSON.stringify({ name: '@org/feature' }),
+    );
+
+    const hostFile = join(appDir, 'src', 'host.ts');
+    const typesComp = join(featureDir, 'src', 'types.component.ts');
+    const selfRefComp = join(featureDir, 'src', 'self-ref.component.ts');
+    const pathAliasComp = join(featureDir, 'src', 'path-alias.component.ts');
+
+    const typesTcb = makeTcb(
+      ['shared-lib', '@scope/lib'],
+      '(this).typesMissing /*0,5*/;',
+    );
+    const selfRefTcb = makeTcb(
+      ['@org/feature/entry'],
+      '(this).selfMissing /*0,5*/;',
+    );
+    const pathAliasTcb = makeTcb(
+      ['@shared/ui'],
+      '(this).aliasMissing /*0,5*/;',
+    );
+
+    const { checker, documents } = createDocumentTracker(
+      join(root, 'tsconfig.json'),
+    );
+    checker.queueFile(hostFile, 'export class Host {}');
+    checker.queueFile(typesComp, typesTcb.source, typesTcb.tcb);
+    checker.queueFile(selfRefComp, selfRefTcb.source, selfRefTcb.tcb);
+    checker.queueFile(pathAliasComp, pathAliasTcb.source, pathAliasTcb.tcb);
+    await checker.flushQueue();
+    await checker.close();
+
+    expect(documents.get(typesComp)).toContain('(this).typesMissing');
+    expect(documents.get(selfRefComp)).toContain('(this).selfMissing');
+    expect(documents.get(hostFile)).toContain('(this).aliasMissing');
+    expect(documents.get(hostFile)).not.toContain('shared-lib');
+    expect(documents.get(hostFile)).not.toContain('@scope/lib');
+    expect(documents.get(hostFile)).not.toContain('@org/feature/entry');
+    expect(documents.has(pathAliasComp)).toBe(false);
+  });
+});
+
+it('handles broken symlinks safely and does not reuse resolution cache across flushes', async () => {
+  await withTempWorkspace(async (root) => {
+    const appDir = join(root, 'packages', 'app');
+    const featureDir = join(root, 'packages', 'feature');
+    mkdirSync(appDir, { recursive: true });
+    mkdirSync(join(featureDir, 'node_modules'), { recursive: true });
+
+    const vanishedTarget = join(root, 'vanished-pkg');
+    mkdirSync(vanishedTarget, { recursive: true });
+    const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+    symlinkSync(
+      vanishedTarget,
+      join(featureDir, 'node_modules', 'broken-lib'),
+      linkType,
+    );
+    rmSync(vanishedTarget, { recursive: true, force: true });
+
+    const featureDep = join(featureDir, 'node_modules', 'dep-lib');
+    mkdirSync(featureDep, { recursive: true });
+
+    const hostFile = join(appDir, 'host.ts');
+    const componentFile = join(featureDir, 'component.ts');
+    const { source, tcb } = makeTcb(['broken-lib', 'dep-lib']);
+    const { checker, documents } = createDocumentTracker(
+      join(root, 'tsconfig.json'),
+    );
+
+    checker.queueFile(hostFile, 'export class Host {}');
+    checker.queueFile(componentFile, source, tcb);
+    await checker.flushQueue();
+    expect(documents.get(componentFile)).toContain('(this).missing');
+    expect(documents.has(hostFile)).toBe(false);
+
+    rmSync(featureDep, { recursive: true, force: true });
+    mkdirSync(join(root, 'node_modules', 'dep-lib'), { recursive: true });
+    await checker.notifyFileChanged(componentFile, 'update');
+
+    checker.queueFile(hostFile, 'export class Host {}');
+    checker.queueFile(componentFile, source, tcb);
+    await checker.flushQueue();
+    await checker.close();
+
+    expect(documents.get(hostFile)).toContain('(this).missing');
+    expect(documents.has(componentFile)).toBe(false);
+  });
+});
