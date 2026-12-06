@@ -1,5 +1,5 @@
-import { readFileSync } from 'node:fs';
-import { dirname, relative, resolve } from 'node:path';
+import { readFileSync, realpathSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import MagicString from 'magic-string';
 import { parseSync } from 'oxc-parser';
 import { debugCompiler } from './debug.js';
@@ -605,12 +605,150 @@ function sharedAliasFor(spec: string, sharedImports: Map<string, string>) {
   return alias;
 }
 
+interface PackageScope {
+  path: string;
+  name?: string;
+}
+
+interface ResolutionCache {
+  nodeModules: Map<string, string | null>;
+  packages: Map<string, PackageScope | null>;
+}
+
+function packageNameFromSpec(spec: string): string | null {
+  if (!spec) return null;
+  if (spec.startsWith('@')) {
+    const slash = spec.indexOf('/');
+    if (slash <= 1 || slash === spec.length - 1) return null;
+    const nextSlash = spec.indexOf('/', slash + 1);
+    if (nextSlash === slash + 1) return null;
+    return nextSlash === -1 ? spec : spec.slice(0, nextSlash);
+  }
+  const slash = spec.indexOf('/');
+  return slash === -1 ? spec : spec.slice(0, slash);
+}
+
+function typesPackageName(pkgName: string): string | null {
+  if (pkgName.startsWith('@types/')) return null;
+  return pkgName.startsWith('@')
+    ? `@types/${pkgName.slice(1).replace('/', '__')}`
+    : `@types/${pkgName}`;
+}
+
+function findInNodeModules(
+  dir: string,
+  pkgName: string,
+  cache: Map<string, string | null>,
+): string | null {
+  const visited: string[] = [];
+  let found: string | null = null;
+  for (let current = dir; ; current = dirname(current)) {
+    const key = `${current}\0${pkgName}`;
+    const cached = cache.get(key);
+    if (cached !== undefined) {
+      found = cached;
+      break;
+    }
+    visited.push(key);
+    try {
+      found = realpathSync(join(current, 'node_modules', pkgName));
+      break;
+    } catch {
+      const parent = dirname(current);
+      if (parent === current) break;
+    }
+  }
+  for (const key of visited) cache.set(key, found);
+  return found;
+}
+
+function nearestPackage(
+  dir: string,
+  cache: Map<string, PackageScope | null>,
+): PackageScope | null {
+  const visited: string[] = [];
+  let found: PackageScope | null = null;
+  for (let current = dir; ; current = dirname(current)) {
+    const cached = cache.get(current);
+    if (cached !== undefined) {
+      found = cached;
+      break;
+    }
+    visited.push(current);
+    try {
+      const pkgPath = realpathSync(join(current, 'package.json'));
+      let name: string | undefined;
+      try {
+        const parsed = JSON.parse(readFileSync(pkgPath, 'utf-8'));
+        if (typeof parsed?.name === 'string') name = parsed.name;
+      } catch {
+        // Malformed or unreadable package.json still defines a package boundary.
+      }
+      found = { path: pkgPath, name };
+      break;
+    } catch {
+      const parent = dirname(current);
+      if (parent === current) break;
+    }
+  }
+  for (const key of visited) cache.set(key, found);
+  return found;
+}
+
+function canRelocateSpecifier(
+  rawSpec: string,
+  fileDir: string,
+  hostDir: string,
+  cache: ResolutionCache,
+): boolean {
+  if (rawSpec.startsWith('.') || isAbsolute(rawSpec)) return true;
+
+  if (rawSpec.startsWith('#')) {
+    const filePkg = nearestPackage(fileDir, cache.packages);
+    return (
+      filePkg !== null &&
+      filePkg.path === nearestPackage(hostDir, cache.packages)?.path
+    );
+  }
+
+  const pkgName = packageNameFromSpec(rawSpec);
+  if (!pkgName) return false;
+
+  if (
+    findInNodeModules(fileDir, pkgName, cache.nodeModules) !==
+    findInNodeModules(hostDir, pkgName, cache.nodeModules)
+  ) {
+    return false;
+  }
+
+  const typesPkg = typesPackageName(pkgName);
+  if (
+    typesPkg &&
+    findInNodeModules(fileDir, typesPkg, cache.nodeModules) !==
+      findInNodeModules(hostDir, typesPkg, cache.nodeModules)
+  ) {
+    return false;
+  }
+
+  const filePkg = nearestPackage(fileDir, cache.packages);
+  const hostPkg = nearestPackage(hostDir, cache.packages);
+  if (
+    filePkg?.path !== hostPkg?.path &&
+    (filePkg?.name === pkgName || hostPkg?.name === pkgName)
+  ) {
+    return false;
+  }
+
+  return true;
+}
+
 function relocateTcb(
   filePath: string,
   tcbCode: string,
   hostDir: string,
   fileIdx: number,
   sharedImports: Map<string, string>,
+  resolutionCache: ResolutionCache,
   sourceCode?: string,
 ): { body: string; templateSources: TemplateSources } | null {
   const parts = splitTcb(tcbCode, sourceCode);
@@ -658,6 +796,14 @@ function relocateTcb(
   if (!relocatable) return null;
 
   const fileDir = dirname(resolve(filePath));
+  if (fileDir !== hostDir) {
+    for (const rawSpec of aliasSpecs.values()) {
+      if (!canRelocateSpecifier(rawSpec, fileDir, hostDir, resolutionCache)) {
+        return null;
+      }
+    }
+  }
+
   const aliasMap = new Map<string, string>();
   for (const [alias, rawSpec] of aliasSpecs) {
     const spec = rawSpec.startsWith('.')
@@ -946,6 +1092,10 @@ export class NgpTypeChecker {
         const hostFilePath = hostItem.filePath;
         const hostDir = dirname(hostPath);
         const sharedImports = new Map<string, string>();
+        const resolutionCache: ResolutionCache = {
+          nodeModules: new Map(),
+          packages: new Map(),
+        };
         const relocatedChunks: Array<{
           filePath: string;
           sourceCode: string;
@@ -967,6 +1117,7 @@ export class NgpTypeChecker {
               hostDir,
               i,
               sharedImports,
+              resolutionCache,
               sourceCode,
             );
             if (relocated !== null) {
