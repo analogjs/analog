@@ -455,6 +455,9 @@ export function ngtscCompilePlugin(
         },
       });
       augmentHostWithModuleResolution(host, tsCompilerOptions);
+      if (ctx.shouldEnableLiveReload() && !host.useCaseSensitiveFileNames()) {
+        ctx.hmr.getCanonicalFileName = host.getCanonicalFileName.bind(host);
+      }
       cachedHost = host;
       cachedHostKey = hostKey;
 
@@ -615,6 +618,11 @@ export function ngtscCompilePlugin(
         ctx.watchMode || !ctx.options.disableTypeChecking
           ? fileMetadata(filename)
           : {};
+      if (metadata.hmrEligible) {
+        ctx.hmr.registerComponentPath(filename);
+      } else if (ctx.hmr.getCanonicalFileName) {
+        ctx.hmr.removeComponentPath(filename);
+      }
       const existing = outputFiles.get(filename);
 
       outputFiles.set(filename, {
@@ -793,6 +801,7 @@ export function ngtscCompilePlugin(
         outputFiles.delete(id);
         tsSourceFileCache.delete(id);
         sourceFileCache.invalidate(new Set([id]));
+        ctx.hmr.removeComponentPath(id);
         evictDeletedFileMetadata(file, {
           classNamesMap: ctx.hmr.classNames,
           fileTransformMap,

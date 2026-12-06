@@ -16,6 +16,7 @@ export interface ComponentUpdates {
   classNames: Map<string, Set<string>>;
   fileEmitter: (file: string, className: string) => HmrUpdateResult | undefined;
   rootDir?: string;
+  resolveComponentFileId?: (fileId: string) => string;
 }
 
 function createProxyMatchers(
@@ -56,6 +57,7 @@ export function liveReloadPlugin(
       });
 
   const resolveFileId = (fileId: string): string =>
+    updates.resolveComponentFileId?.(fileId) ??
     normalizePath(resolve(updates.rootDir ?? process.cwd(), fileId));
 
   return {
