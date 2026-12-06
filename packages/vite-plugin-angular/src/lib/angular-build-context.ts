@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
-import ts from 'typescript';
+import * as ts from 'typescript';
 import {
   normalizePath,
   preprocessCSS,
@@ -386,7 +386,7 @@ export function isAngularBuildContext(
 
 export function createAngularHmrStore(
   rootDir: string = process.cwd(),
-  useCaseSensitiveFileNames: boolean = ts.sys.useCaseSensitiveFileNames,
+  useCaseSensitiveFileNames: boolean = ts.sys.useCaseSensitiveFileNames ?? true,
 ): AngularHmrStore {
   const classNames = new Map<string, Set<string>>();
   const ignoreFilters: HmrIgnorePredicate[] = [isIgnoredHmrFile];
