@@ -1,3 +1,10 @@
+# [3.1.0-beta.20](https://github.com/analogjs/analog/compare/v3.1.0-beta.19...v3.1.0-beta.20) (2026-12-06)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** guard NGP TCB relocation when bare imports resolve differently ([#2947](https://github.com/analogjs/analog/issues/2947)) ([5172024](https://github.com/analogjs/analog/commit/5172024602dd9a21b9029a8b63db3017c3db720e))
+- **vite-plugin-angular:** pass configured tsconfig name to NGP LSP type checker ([#2946](https://github.com/analogjs/analog/issues/2946)) ([e0508d6](https://github.com/analogjs/analog/commit/e0508d6223971f62a9a475d6fd49345cb4442c8c))
+
 # [3.1.0-beta.19](https://github.com/analogjs/analog/compare/v3.1.0-beta.18...v3.1.0-beta.19) (2026-12-06)
 
 ### Bug Fixes
