@@ -782,6 +782,73 @@ export class SharedModule {}
     );
   });
 
+  it('aliases an NgModule-exported component shadowed by a same-named type-only import (#2958)', async () => {
+    write(
+      'lib/tag.component.ts',
+      `import { Component, NgModule } from '@angular/core';
+@Component({ selector: 'lib-tag', template: '<ng-content />', standalone: false })
+export class Tag {}
+@NgModule({ declarations: [Tag], exports: [Tag] })
+export class TagModule {}
+`,
+    );
+    write(
+      'models/tag.ts',
+      `export interface Tag { id: string; name: string; }\n`,
+    );
+    write('models/index.ts', `export { type Tag } from './tag';\n`);
+
+    const plugin = fastCompilePlugin({
+      tsconfigGetter: () => join(root, 'tsconfig.json'),
+      workspaceRoot: root,
+      inlineStylesExtension: 'css',
+      jit: false,
+      liveReload: false,
+      isTest: false,
+      isAstroIntegration: false,
+    });
+    await (plugin.config as any)({ root }, { command: 'build' });
+    await (plugin.buildStart as any)();
+
+    const resolve = async (spec: string) => {
+      if (spec === './lib/tag.component') {
+        return { id: normalizePath(join(root, 'lib/tag.component.ts')) };
+      }
+      if (spec === './models') {
+        return { id: normalizePath(join(root, 'models/index.ts')) };
+      }
+      return null;
+    };
+
+    const appId = normalizePath(join(root, 'app.component.ts'));
+    const appCode = `import { Component } from '@angular/core';
+import { TagModule } from './lib/tag.component';
+import { Tag } from './models';
+
+@Component({
+  selector: 'app-root',
+  imports: [TagModule],
+  template: \`@for (tag of tags; track tag.id) {<lib-tag>{{ tag.name }}</lib-tag>}\`,
+})
+export class AppComponent {
+  tags: Tag[] = [{ id: '1', name: 'one' }];
+}
+`;
+
+    const result = await getTransformHandler(plugin).call(
+      { resolve },
+      appCode,
+      appId,
+    );
+    const code = result.code as string;
+
+    expect(code).not.toContain('./models');
+    expect(code).toContain(
+      'import { Tag as ɵngDep_Tag } from "./lib/tag.component";',
+    );
+    expect(code).toContain('dependencies: () => [ɵngDep_Tag, AppComponent]');
+  });
+
   it('rescans barrels after a file they re-export changes', async () => {
     write('barrel.ts', `export * from './child';\n`);
     const { compileParent, hotUpdate } = await setup();

@@ -145,7 +145,11 @@ export function resolveSyntheticImportSpecifier(
   // their file path is not a usable relative import target, so defer to the
   // module/tuple specifier the consumer already imports from.
   if (entry.fileName && !entry.fileName.endsWith('.d.ts')) {
-    if (entry.fileName === currentFileName) return undefined;
+    if (
+      entry.fileName.replace(/\\/g, '/') === currentFileName.replace(/\\/g, '/')
+    ) {
+      return undefined;
+    }
     return deriveRelativeImportPath(currentFileName, entry.fileName);
   }
   return fallbackSpecifier;
