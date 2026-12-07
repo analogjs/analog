@@ -633,4 +633,110 @@ describe('stylesheet-registry', () => {
       tags: ['tailwind'],
     });
   });
+
+  it('evicts all records for a deleted stylesheet without touching other sources', () => {
+    const registry = new AnalogStylesheetRegistry();
+    const deletedSource = '/project/src/app/deleted.component.css';
+    const keptSource = '/project/src/app/kept.component.css';
+
+    registry.registerExternalRequest('del123.css', deletedSource);
+    registry.registerServedStylesheet(
+      {
+        publicId: 'del123.css',
+        sourcePath: deletedSource,
+        normalizedCode: '.del { color: red; }',
+      },
+      [deletedSource],
+    );
+    registry.registerActiveRequest('/del123.css?direct&ngcomp=ng-c1&e=0');
+
+    registry.registerExternalRequest('keep456.css', keptSource);
+    registry.registerServedStylesheet(
+      {
+        publicId: 'keep456.css',
+        sourcePath: keptSource,
+        normalizedCode: '.keep { color: blue; }',
+      },
+      [keptSource],
+    );
+    registry.registerActiveRequest('/keep456.css?direct&ngcomp=ng-c2&e=0');
+
+    registry.removeSource(deletedSource);
+
+    expect(registry.getServedContent('del123.css')).toBeUndefined();
+    expect(registry.getServedContent(deletedSource)).toBeUndefined();
+    expect(registry.resolveExternalSource('del123.css')).toBeUndefined();
+    expect(registry.getRequestIdsForSource(deletedSource)).toEqual([]);
+
+    expect(registry.getServedContent('keep456.css')).toBe(
+      '.keep { color: blue; }',
+    );
+    expect(registry.resolveExternalSource('keep456.css')).toBe(keptSource);
+    expect(registry.getRequestIdsForSource(keptSource)).toEqual([
+      'keep456.css?direct&ngcomp=ng-c2&e=0',
+      'keep456.css?ngcomp=ng-c2&e=0',
+    ]);
+  });
+
+  it('preserves active records and aliases when unlinking an old stylesheet that shared the same publicId', () => {
+    const registry = new AnalogStylesheetRegistry();
+    const oldSource = '/project/src/app/a.css';
+    const activeSource = '/project/src/app/b.css';
+    const sharedPublicId = 'samehash.css';
+
+    registry.registerServedStylesheet(
+      {
+        publicId: sharedPublicId,
+        sourcePath: oldSource,
+        normalizedCode: '.btn { color: red; }',
+      },
+      [oldSource],
+    );
+    registry.registerServedStylesheet(
+      {
+        publicId: sharedPublicId,
+        sourcePath: activeSource,
+        normalizedCode: '.btn { color: red; }',
+      },
+      [activeSource],
+    );
+
+    registry.removeSource(oldSource);
+
+    expect(registry.getServedContent(oldSource)).toBeUndefined();
+    expect(registry.getServedContent(sharedPublicId)).toBe(
+      '.btn { color: red; }',
+    );
+    expect(registry.getServedContent(activeSource)).toBe(
+      '.btn { color: red; }',
+    );
+  });
+
+  it('retires obsolete inline stylesheet hashes on re-registration and evicts them when the owner component is unlinked', () => {
+    const registry = new AnalogStylesheetRegistry();
+    const componentFile = '/project/src/app/card.component.ts';
+
+    const firstId = registerStylesheetContent(registry, {
+      code: '.card { color: red; }',
+      containingFile: componentFile,
+      className: 'CardComponent',
+      order: 0,
+      inlineStylesExtension: 'css',
+    });
+    const secondId = registerStylesheetContent(registry, {
+      code: '.card { color: blue; }',
+      containingFile: componentFile,
+      className: 'CardComponent',
+      order: 0,
+      inlineStylesExtension: 'css',
+    });
+
+    expect(firstId).not.toBe(secondId);
+    expect(registry.getServedContent(firstId)).toBeUndefined();
+    expect(registry.getServedContent(secondId)).toBe('.card { color: blue; }');
+
+    registry.removeSource(componentFile);
+    expect(registry.getServedContent(secondId)).toBeUndefined();
+    expect(registry.servedCount).toBe(0);
+  });
 });

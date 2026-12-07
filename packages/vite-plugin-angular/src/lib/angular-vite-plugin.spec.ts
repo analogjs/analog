@@ -785,7 +785,114 @@ describe('handleDirectComponentStyleHmr', () => {
   it('reloads for a shadow DOM stylesheet', async () => {
     const payloads = await editLinkedStylesheet('3');
 
-    expect(payloads).toContainEqual({ type: 'full-reload' });
+    expect(payloads).toContainEqual(
+      expect.objectContaining({
+        type: 'full-reload',
+        triggeredBy: expect.stringContaining('.css'),
+      }),
+    );
+    expect(payloads).not.toContainEqual(
+      expect.objectContaining({ type: 'update' }),
+    );
+  });
+
+  it('sends css-update entries for every ngcomp consumer of a shared stylesheet', async () => {
+    const file = '/workspace/src/app/shared.component.css';
+    const sourceModule = { id: file, file, url: file, type: 'css' } as any;
+    const directA = {
+      id: `${file}?direct&ngcomp=ng-c1&e=0`,
+      file,
+      url: `${file}?direct&ngcomp=ng-c1&e=0`,
+      type: 'css',
+    } as any;
+    const directB = {
+      id: `${file}?direct&ngcomp=ng-c2&e=0`,
+      file,
+      url: `${file}?direct&ngcomp=ng-c2&e=0`,
+      type: 'css',
+    } as any;
+    const server = {
+      ws: { send: vi.fn() },
+      moduleGraph: {
+        invalidateModule: vi.fn(),
+        getModuleByUrl: vi.fn(),
+        getModuleById: vi.fn(),
+      },
+    } as any;
+
+    await handleDirectComponentStyleHmr({
+      server,
+      file,
+      directModule: directA,
+      directModules: [directA, directB],
+      fileModules: [sourceModule, directA, directB],
+      stylesheetRegistry: new AnalogStylesheetRegistry(),
+    });
+
+    const payloads = server.ws.send.mock.calls.map(
+      ([payload]: unknown[]) => payload,
+    );
+    expect(payloads).toEqual([
+      {
+        type: 'update',
+        updates: [
+          expect.objectContaining({
+            type: 'css-update',
+            path: directA.url,
+            acceptedPath: file,
+          }),
+          expect.objectContaining({
+            type: 'css-update',
+            path: directB.url,
+            acceptedPath: file,
+          }),
+        ],
+      },
+    ]);
+    expect(server.moduleGraph.invalidateModule).toHaveBeenCalledWith(directA);
+    expect(server.moduleGraph.invalidateModule).toHaveBeenCalledWith(directB);
+  });
+
+  it('falls back to full reload when any consumer of a shared stylesheet uses Shadow DOM', async () => {
+    const file = '/workspace/src/app/shared.component.css';
+    const sourceModule = { id: file, file, url: file, type: 'css' } as any;
+    const emulated = {
+      id: `${file}?direct&ngcomp=ng-c1&e=0`,
+      file,
+      url: `${file}?direct&ngcomp=ng-c1&e=0`,
+      type: 'css',
+    } as any;
+    const shadow = {
+      id: `${file}?direct&ngcomp=ng-c2&e=3`,
+      file,
+      url: `${file}?direct&ngcomp=ng-c2&e=3`,
+      type: 'css',
+    } as any;
+    const server = {
+      ws: { send: vi.fn() },
+      moduleGraph: {
+        invalidateModule: vi.fn(),
+        getModuleByUrl: vi.fn(),
+        getModuleById: vi.fn(),
+      },
+    } as any;
+
+    await handleDirectComponentStyleHmr({
+      server,
+      file,
+      directModule: emulated,
+      directModules: [emulated, shadow],
+      fileModules: [sourceModule, emulated, shadow],
+      stylesheetRegistry: new AnalogStylesheetRegistry(),
+    });
+
+    const payloads = server.ws.send.mock.calls.map(
+      ([payload]: unknown[]) => payload,
+    );
+    expect(payloads).toContainEqual({
+      type: 'full-reload',
+      triggeredBy: file,
+    });
     expect(payloads).not.toContainEqual(
       expect.objectContaining({ type: 'update' }),
     );
@@ -2250,6 +2357,49 @@ export class AppComponent {}
 
       await editTemplate('<h1>second</h1>');
       expect(componentUpdates()).toBe(2);
+
+      // Mixed HMR owners: template imported by both AppComponent and a non-component module
+      const previewMod = {
+        id: normalizePath(path.join(fixtureDir, 'src/preview.ts')),
+      };
+      realFs.writeFileSync(templatePath, '<h1>third</h1>');
+      const mixedResult = await mainPlugin.handleHotUpdate({
+        file: templatePath,
+        modules: [
+          {
+            id: templatePath,
+            file: templatePath,
+            importers: new Set([{ id: componentPath }, previewMod]),
+          },
+        ],
+        server,
+      });
+      expect(componentUpdates()).toBe(3);
+      expect(mixedResult).toEqual([previewMod]);
+
+      // Rejected component TS logic edit sends an explicit full-reload and returns []
+      // so accepting Vite importers cannot swallow the reload.
+      server.ws.send.mockClear();
+      realFs.writeFileSync(
+        componentPath,
+        `
+          import { Component } from '@angular/core';
+          @Component({ selector: 'app-root', standalone: true, templateUrl: './app.component.html' })
+          export class AppComponent { count = 2; }
+        `,
+      );
+      const compMod = { id: componentPath };
+      const logicResult = await mainPlugin.handleHotUpdate({
+        file: componentPath,
+        modules: [compMod],
+        server,
+      });
+      expect(logicResult).toEqual([]);
+      expect(server.moduleGraph.invalidateModule).toHaveBeenCalledWith(compMod);
+      expect(server.ws.send).toHaveBeenCalledWith({
+        type: 'full-reload',
+        triggeredBy: componentPath,
+      });
     } finally {
       await mainPlugin.buildEnd.call(ctx);
       await mainPlugin.closeBundle();

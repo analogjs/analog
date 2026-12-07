@@ -291,15 +291,51 @@ export function ngpCompilePlugin(
   const classNames = sharedCtx
     ? sharedCtx.hmr.classNames
     : new Map<string, Set<string>>();
-  const fileEmitter = (file: string, className: string) => ({
-    hmrUpdateCode: hmrUpdateCode.get(`${file}@${className}`),
-  });
+  const fileEmitter = sharedCtx
+    ? (file: string, className: string) => ({
+        hmrUpdateCode: sharedCtx.hmr.getPendingUpdate(file, className),
+      })
+    : (file: string, className: string) => ({
+        hmrUpdateCode: hmrUpdateCode.get(`${file}@${className}`),
+      });
   sharedCtx?.hmr.setFileEmitter(fileEmitter);
 
-  const componentUpdates: ComponentUpdates = {
-    classNames,
-    fileEmitter,
-  };
+  const componentUpdates: ComponentUpdates = sharedCtx
+    ? sharedCtx.hmr
+    : {
+        classNames,
+        fileEmitter,
+        hasPendingUpdate(file, className) {
+          if (className) {
+            return hmrUpdateCode.has(`${file}@${className}`);
+          }
+          const prefix = `${file}@`;
+          for (const key of hmrUpdateCode.keys()) {
+            if (key.startsWith(prefix)) {
+              return true;
+            }
+          }
+          return false;
+        },
+        getPendingUpdate(file, className) {
+          return hmrUpdateCode.get(`${file}@${className}`);
+        },
+        deletePendingUpdate(file, className) {
+          if (className) {
+            hmrUpdateCode.delete(`${file}@${className}`);
+            return;
+          }
+          const prefix = `${file}@`;
+          for (const key of [...hmrUpdateCode.keys()]) {
+            if (key.startsWith(prefix)) {
+              hmrUpdateCode.delete(key);
+            }
+          }
+        },
+        clearPendingUpdates() {
+          hmrUpdateCode.clear();
+        },
+      };
   let pending = Promise.resolve();
   const excluded = [
     /node_modules/,
@@ -908,7 +944,11 @@ export function ngpCompilePlugin(
         // Components of a source module update through the module itself
         const sourceFile = sourceModules.get(file)?.sourceFile;
         const moduleFile = sourceFile ?? file;
-        hmrUpdateCode.set(`${moduleFile}@${className}`, codes[index]!);
+        if (sharedCtx) {
+          sharedCtx.hmr.setPendingUpdate(moduleFile, className, codes[index]!);
+        } else {
+          hmrUpdateCode.set(`${moduleFile}@${className}`, codes[index]!);
+        }
         let fileClasses = componentUpdates.classNames.get(moduleFile);
         if (!fileClasses) {
           fileClasses = new Set<string>();
@@ -1228,6 +1268,7 @@ export function ngpCompilePlugin(
       }
       hmrUpdateCode.clear();
       componentUpdates.classNames.clear();
+      sharedCtx?.hmr.clearPendingUpdates();
       ctx.server.moduleGraph.invalidateAll();
       ctx.server.ws.send({ type: 'full-reload' });
       return [];

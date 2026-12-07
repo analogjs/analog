@@ -818,4 +818,103 @@ describe('angularCompilationPlugin', () => {
       expect.stringContaining('contains Angular decorators'),
     );
   });
+
+  it('awaits compilation and broadcasts component updates when an external .html template changes', async () => {
+    const componentFile = join(tempRoot, 'app.component.ts');
+    const templateFile = join(tempRoot, 'custom-view.html');
+    const hmrCode = 'export default function AppComponent_UpdateMetadata() {}';
+    const updateMock = vi.fn().mockResolvedValue(undefined);
+    const initializeMock = vi
+      .fn()
+      .mockResolvedValueOnce({ templateUpdates: new Map() })
+      .mockResolvedValueOnce({
+        templateUpdates: new Map([
+          [encodeURIComponent(`${componentFile}@AppComponent`), hmrCode],
+        ]),
+      });
+
+    createAngularCompilationMock.mockResolvedValue({
+      initialize: initializeMock,
+      update: updateMock,
+      diagnoseFiles: vi.fn().mockResolvedValue({ errors: [], warnings: [] }),
+      emitAffectedFiles: vi.fn().mockResolvedValue([]),
+      close: vi.fn(),
+    });
+
+    const plugins = angularCompilationPlugin({
+      tsconfig: join(tempRoot, 'tsconfig.json'),
+      jit: false,
+      liveReload: true,
+    });
+    const compiler = plugins.find(
+      (plugin) =>
+        plugin.name === '@analogjs/vite-plugin-angular-compilation-api',
+    )!;
+    const middleware = plugins.find(
+      (plugin) => plugin.name === 'analogjs-live-reload-plugin',
+    )!;
+    await configure(compiler);
+    await (compiler.buildStart as any)();
+
+    const invalidateModule = vi.fn();
+    const send = vi.fn();
+    const ownerMod = { id: componentFile };
+    const hmrModules = await (compiler.handleHotUpdate as any)({
+      file: templateFile,
+      modules: [],
+      server: {
+        moduleGraph: {
+          getModulesByFile: () => new Set([ownerMod]),
+          invalidateModule,
+          invalidateAll: vi.fn(),
+        },
+        ws: { send },
+      },
+    });
+
+    expect(updateMock).toHaveBeenCalledWith(
+      new Set([cachedViteActual.normalizePath(templateFile)]),
+    );
+    expect(send).toHaveBeenCalledWith(
+      'angular:component-update',
+      expect.objectContaining({
+        id: expect.stringContaining('AppComponent'),
+      }),
+    );
+    expect(hmrModules).toHaveLength(1);
+    expect(hmrModules[0]).toMatchObject({
+      id: componentFile,
+      isSelfAccepting: true,
+    });
+    expect(
+      (middleware.load as any)(
+        '\0file:///@ng/component?c=' +
+          encodeURIComponent(`${componentFile}@AppComponent`),
+        { ssr: true },
+      ),
+    ).toBe(hmrCode);
+
+    // Unrelated HTML file (no template updates and no affected Angular files)
+    // should be returned untouched to Vite without a global full-reload.
+    send.mockClear();
+    initializeMock.mockResolvedValueOnce({ templateUpdates: new Map() });
+    const unrelatedHtml = join(tempRoot, 'admin.html');
+    const unrelatedMod = { id: unrelatedHtml };
+    const unrelatedResult = await (compiler.handleHotUpdate as any)({
+      file: unrelatedHtml,
+      modules: [unrelatedMod],
+      server: {
+        moduleGraph: {
+          getModulesByFile: () => undefined,
+          invalidateModule,
+          invalidateAll: vi.fn(),
+        },
+        ws: { send },
+      },
+    });
+    expect(unrelatedResult).toEqual([unrelatedMod]);
+    expect(send).not.toHaveBeenCalled();
+
+    await (compiler.closeBundle as any)();
+  });
 });

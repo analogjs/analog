@@ -6,7 +6,7 @@ const HMR_FIELDS = new Set([
   'templateUrl',
   'styles',
   'styleUrl',
-  'stylesUrl',
+  'styleUrls',
 ]);
 
 interface Source {

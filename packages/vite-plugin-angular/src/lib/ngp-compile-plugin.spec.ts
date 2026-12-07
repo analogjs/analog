@@ -561,6 +561,16 @@ export class Child {}
       expect.anything(),
     );
   });
+
+  it('clears pending component updates on document reload', async () => {
+    const { update } = await serve(true);
+    await update('app.html', '<h1>After</h1><app-child />');
+    const id = encodeURIComponent(`${root}/app.ts@App`);
+    expect(await requestUpdate(id)).toMatch(COMPILED_AFTER);
+
+    await server!.transformIndexHtml('/', '<html><body></body></html>');
+    expect(await requestUpdate(id)).toBe('');
+  });
 });
 
 describe('NGP angularCompilerOptions', () => {

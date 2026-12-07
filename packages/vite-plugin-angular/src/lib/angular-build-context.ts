@@ -200,8 +200,16 @@ export interface AngularHmrStore {
     emitter: (file: string, className: string) => HmrUpdateResult | undefined,
   ): void;
   addClassName(fileId: string, className: string): void;
+  setPendingUpdate(fileId: string, className: string, code: string): void;
+  getPendingUpdate(fileId: string, className: string): string | undefined;
+  hasPendingUpdate(fileId: string, className?: string): boolean;
+  deletePendingUpdate(fileId: string, className?: string): void;
+  clearPendingUpdates(): void;
   toComponentUpdateId(fileId: string, className?: string): string;
-  toComponentUpdateIds(fileId: string): string[];
+  toComponentUpdateIds(
+    fileId: string,
+    onlyClassNames?: Iterable<string>,
+  ): string[];
   resolveComponentFileId(fileId: string): string;
   sendComponentUpdate(server: ViteDevServer, id: string): void;
   addIgnoreFilter(predicate: HmrIgnorePredicate): void;
@@ -408,6 +416,7 @@ export function createAngularHmrStore(
   }
 
   const classNames = new Map<string, Set<string>>();
+  const pendingUpdates = new Map<string, Map<string, string>>();
   const ignoreFilters: HmrIgnorePredicate[] = [isIgnoredHmrFile];
   let activeEmitter: (
     file: string,
@@ -452,18 +461,63 @@ export function createAngularHmrStore(
       }
       names.add(className);
     },
+    setPendingUpdate(fileId: string, className: string, code: string): void {
+      if (!className) {
+        return;
+      }
+      const normalizedFile = normalizePath(fileId);
+      let fileUpdates = pendingUpdates.get(normalizedFile);
+      if (!fileUpdates) {
+        fileUpdates = new Map<string, string>();
+        pendingUpdates.set(normalizedFile, fileUpdates);
+      }
+      fileUpdates.set(className, code);
+    },
+    getPendingUpdate(fileId: string, className: string): string | undefined {
+      return pendingUpdates.get(normalizePath(fileId))?.get(className);
+    },
+    hasPendingUpdate(fileId: string, className?: string): boolean {
+      const fileUpdates = pendingUpdates.get(normalizePath(fileId));
+      if (!fileUpdates?.size) {
+        return false;
+      }
+      return className ? fileUpdates.has(className) : true;
+    },
+    deletePendingUpdate(fileId: string, className?: string): void {
+      const normalizedFile = normalizePath(fileId);
+      if (!className) {
+        pendingUpdates.delete(normalizedFile);
+        return;
+      }
+      const fileUpdates = pendingUpdates.get(normalizedFile);
+      if (!fileUpdates) {
+        return;
+      }
+      fileUpdates.delete(className);
+      if (fileUpdates.size === 0) {
+        pendingUpdates.delete(normalizedFile);
+      }
+    },
+    clearPendingUpdates(): void {
+      pendingUpdates.clear();
+    },
     toComponentUpdateId(fileId: string, className?: string): string {
       const resolvedClassName =
         className ?? classNames.get(fileId)?.values().next().value ?? '';
       return `${componentPath(fileId)}@${resolvedClassName}`;
     },
-    toComponentUpdateIds(fileId: string): string[] {
-      const names = classNames.get(fileId);
-      if (!names?.size) {
+    toComponentUpdateIds(
+      fileId: string,
+      onlyClassNames?: Iterable<string>,
+    ): string[] {
+      const names = onlyClassNames
+        ? [...onlyClassNames]
+        : [...(classNames.get(fileId) ?? [])];
+      if (!names.length) {
         return [];
       }
       const relativeFile = componentPath(fileId);
-      return [...names].map((name) => `${relativeFile}@${name}`);
+      return names.map((name) => `${relativeFile}@${name}`);
     },
     resolveComponentFileId(fileId: string): string {
       return (
@@ -491,6 +545,7 @@ export function createAngularHmrStore(
     clear(): void {
       originalFiles.clear();
       classNames.clear();
+      pendingUpdates.clear();
     },
   };
   return store;
