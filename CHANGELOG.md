@@ -1,3 +1,9 @@
+# [3.1.0-beta.27](https://github.com/analogjs/analog/compare/v3.1.0-beta.26...v3.1.0-beta.27) (2026-12-07)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** alias synthetic NgModule imports when local name is occupied ([#2960](https://github.com/analogjs/analog/issues/2960)) ([c3f8aaf](https://github.com/analogjs/analog/commit/c3f8aafa6967f9107c15b2de642ca826c4ef2cbd))
+
 # [3.1.0-beta.26](https://github.com/analogjs/analog/compare/v3.1.0-beta.25...v3.1.0-beta.26) (2026-12-07)
 
 ### Bug Fixes
