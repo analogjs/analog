@@ -1,5 +1,5 @@
 import * as o from '@angular/compiler';
-import { unwrapForwardRefOxc } from './utils.js';
+import { unwrapConstructorParam, unwrapForwardRefOxc } from './utils.js';
 import { FIELD_DECORATORS, SIGNAL_APIS } from './constants.js';
 
 function getCallApi(call: any): { api: string; required: boolean } | null {
@@ -991,15 +991,82 @@ export function extractConstructorDeps(
       self = false,
       skipSelf = false;
 
-    // Handle TSParameterProperty (e.g., constructor(private foo: Bar))
-    const actualParam =
-      param.type === 'TSParameterProperty' ? param.parameter : param;
+    // Process parameter decorators before type-annotation inference so
+    // explicit tokens (@Inject/@Attribute) aren't rejected by union or
+    // intersection parameter types (e.g., `@Inject(TOKEN) val: string | null = null`).
+    const paramDecs: any[] = [
+      ...(param.decorators || []),
+      ...(param.type === 'TSParameterProperty' && param.parameter?.decorators
+        ? param.parameter.decorators
+        : []),
+    ];
+    let hasExplicitToken = false;
+    for (const dec of paramDecs) {
+      const expr = dec.expression;
+      if (!expr || expr.type !== 'CallExpression') continue;
+      const decName: string | undefined = expr.callee?.name;
+      if (!decName) continue;
+      const args: any[] = expr.arguments || [];
+
+      switch (decName) {
+        case 'Inject':
+          if (args.length > 0) {
+            hasExplicitToken = true;
+            const sv = stringValue(args[0]);
+            if (sv !== null) {
+              token = sv;
+            } else {
+              // Unwrap `@Inject(forwardRef(() => TOKEN))` so the
+              // emitted token references TOKEN directly. Without this
+              // the raw `forwardRef(() => TOKEN)` source slice would
+              // appear in the factory output, producing broken code
+              // that calls forwardRef at definition time.
+              const unwrapped = unwrapForwardRefOxc(args[0]);
+              token = sourceCode.slice(unwrapped.start, unwrapped.end);
+            }
+          }
+          break;
+        case 'Optional':
+          optional = true;
+          break;
+        case 'Self':
+          self = true;
+          break;
+        case 'SkipSelf':
+          skipSelf = true;
+          break;
+        case 'Host':
+          host = true;
+          break;
+        case 'Attribute':
+          if (args.length > 0) {
+            hasExplicitToken = true;
+            const sv = stringValue(args[0]);
+            if (sv !== null) {
+              attributeToken = new o.LiteralExpr(sv);
+              attributeNameType = new o.LiteralExpr(sv);
+            } else {
+              // Computed attribute name, e.g. `@Attribute(dynamicAttrName())`.
+              // ngtsc emits `ɵɵinjectAttribute(<expr>)`; pass the expression
+              // through by value. `attributeNameType` only feeds the (unused)
+              // `.d.ts` type, so a placeholder is sufficient to flag the dep.
+              attributeToken = new o.WrappedNodeExpr(args[0]);
+              attributeNameType = new o.LiteralExpr('unknown');
+            }
+            token = '';
+          }
+          break;
+      }
+    }
+
+    // Handle TSParameterProperty and AssignmentPattern (e.g., constructor(private foo: Bar = null))
+    const actualParam = unwrapConstructorParam(param);
     const typeAnn =
       actualParam?.typeAnnotation?.typeAnnotation ??
       param?.typeAnnotation?.typeAnnotation;
 
-    // Extract type annotation as token
-    if (typeAnn) {
+    // Extract type annotation as token when no explicit @Inject/@Attribute token was provided
+    if (!hasExplicitToken && typeAnn) {
       if (typeAnn.type === 'TSTypeReference' && typeAnn.typeName) {
         token =
           typeAnn.typeName.name ??
@@ -1043,69 +1110,6 @@ export function extractConstructorDeps(
         // Intersection types (`A & B`) have no single injection token.
         invalid = true;
         continue;
-      }
-    }
-
-    // Process parameter decorators (may live on TSParameterProperty or inner param)
-    const paramDecs: any[] = [
-      ...(param.decorators || []),
-      ...(param.type === 'TSParameterProperty' && actualParam?.decorators
-        ? actualParam.decorators
-        : []),
-    ];
-    for (const dec of paramDecs) {
-      const expr = dec.expression;
-      if (!expr || expr.type !== 'CallExpression') continue;
-      const decName: string | undefined = expr.callee?.name;
-      if (!decName) continue;
-      const args: any[] = expr.arguments || [];
-
-      switch (decName) {
-        case 'Inject':
-          if (args.length > 0) {
-            const sv = stringValue(args[0]);
-            if (sv !== null) {
-              token = sv;
-            } else {
-              // Unwrap `@Inject(forwardRef(() => TOKEN))` so the
-              // emitted token references TOKEN directly. Without this
-              // the raw `forwardRef(() => TOKEN)` source slice would
-              // appear in the factory output, producing broken code
-              // that calls forwardRef at definition time.
-              const unwrapped = unwrapForwardRefOxc(args[0]);
-              token = sourceCode.slice(unwrapped.start, unwrapped.end);
-            }
-          }
-          break;
-        case 'Optional':
-          optional = true;
-          break;
-        case 'Self':
-          self = true;
-          break;
-        case 'SkipSelf':
-          skipSelf = true;
-          break;
-        case 'Host':
-          host = true;
-          break;
-        case 'Attribute':
-          if (args.length > 0) {
-            const sv = stringValue(args[0]);
-            if (sv !== null) {
-              attributeToken = new o.LiteralExpr(sv);
-              attributeNameType = new o.LiteralExpr(sv);
-            } else {
-              // Computed attribute name, e.g. `@Attribute(dynamicAttrName())`.
-              // ngtsc emits `ɵɵinjectAttribute(<expr>)`; pass the expression
-              // through by value. `attributeNameType` only feeds the (unused)
-              // `.d.ts` type, so a placeholder is sufficient to flag the dep.
-              attributeToken = new o.WrappedNodeExpr(args[0]);
-              attributeNameType = new o.LiteralExpr('unknown');
-            }
-            token = '';
-          }
-          break;
       }
     }
 

@@ -7,6 +7,7 @@
  * Uses source-position slicing instead of AST getText() for speed.
  */
 import { FIELD_DECORATORS } from './constants.js';
+import { unwrapConstructorParam } from './utils.js';
 
 function getCallApi(call: any): { api: string; required: boolean } | null {
   const callee = call.callee;
@@ -84,9 +85,8 @@ export function buildCtorParameters(
   for (const param of params) {
     const parts: string[] = [];
 
-    // Handle TSParameterProperty (e.g., constructor(private foo: Bar))
-    const actualParam =
-      param.type === 'TSParameterProperty' ? param.parameter : param;
+    // Handle TSParameterProperty and AssignmentPattern (e.g., constructor(private foo: Bar = null))
+    const actualParam = unwrapConstructorParam(param);
     const typeAnn =
       actualParam?.typeAnnotation?.typeAnnotation ??
       param?.typeAnnotation?.typeAnnotation;
@@ -111,7 +111,13 @@ export function buildCtorParameters(
     }
 
     // Extract parameter decorators (may live on TSParameterProperty or the param itself)
-    const paramDecs: any[] = param.decorators || actualParam?.decorators || [];
+    const paramDecs: any[] =
+      param.decorators ||
+      (param.type === 'TSParameterProperty'
+        ? param.parameter?.decorators
+        : undefined) ||
+      actualParam?.decorators ||
+      [];
     // @Inject supplies the token, so its annotation may be an interface
     // with no runtime value; referencing it would throw.
     const hasInject = paramDecs.some(

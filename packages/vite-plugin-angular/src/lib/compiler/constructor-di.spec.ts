@@ -218,4 +218,80 @@ describe('Constructor DI', () => {
     expect(result).toContain('Dep');
     expect(result).toMatch(/ɵɵinject\(\s*OptDep\s*,\s*8\s*\)/);
   });
+
+  it('resolves DI tokens for constructor params with default values', () => {
+    const result = compile(
+      `
+      import { Component, Injectable, Optional } from '@angular/core';
+      import { DepA } from './dep-a';
+      import { DepB } from './dep-b';
+
+      @Injectable({ providedIn: 'root' })
+      export class DefaultedService {
+        readonly b: DepB | null;
+        constructor(
+          public a: DepA = null as any,
+          @Optional() b: DepB | null = null,
+        ) {
+          this.b = b;
+        }
+      }
+
+      @Component({ selector: 'x', template: '' })
+      export class DefaultedComponent {
+        constructor(public a: DepA = null as any) {}
+      }
+    `,
+      'test.ts',
+    );
+
+    expectCompiles(result);
+    expect(result).not.toContain('ɵɵinvalidFactory');
+    expect(result).toMatch(/ɵɵinject\(\s*DepA\s*\)/);
+    expect(result).toMatch(/ɵɵinject\(\s*DepB\s*,\s*8\s*\)/);
+    expect(result).toMatch(/ɵɵdirectiveInject\(\s*DepA\s*\)/);
+  });
+
+  it('preserves explicit @Inject token on defaulted union or intersection params', () => {
+    const result = compile(
+      `
+      import { Injectable, Inject, Optional } from '@angular/core';
+      const STR_TOKEN = 'STR';
+      const INT_TOKEN = 'INT';
+      interface A { a: string }
+      interface B { b: number }
+
+      @Injectable({ providedIn: 'root' })
+      export class ExplicitTokenService {
+        constructor(
+          @Optional() @Inject(STR_TOKEN) public val: string | null = null,
+          @Inject(INT_TOKEN) public combined: A & B = null as any,
+        ) {}
+      }
+    `,
+      'test.ts',
+    );
+
+    expectCompiles(result);
+    expect(result).not.toContain('ɵɵinvalidFactory');
+    expect(result).toMatch(/ɵɵinject\(\s*STR_TOKEN\s*,\s*8\s*\)/);
+    expect(result).toMatch(/ɵɵinject\(\s*INT_TOKEN\s*\)/);
+  });
+
+  it('still emits invalidFactory for ambiguous defaulted union without @Inject', () => {
+    const result = compile(
+      `
+      import { Injectable, Optional } from '@angular/core';
+
+      @Injectable({ providedIn: 'root' })
+      export class InvalidDefaultedService {
+        constructor(@Optional() public val: string | null = null) {}
+      }
+    `,
+      'test.ts',
+    );
+
+    expectCompiles(result);
+    expect(result).toContain('ɵɵinvalidFactory');
+  });
 });

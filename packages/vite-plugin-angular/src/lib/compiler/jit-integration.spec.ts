@@ -164,6 +164,74 @@ describe('JIT transform applies @Injectable', () => {
     expect(instance.config).toBe(config);
   });
 
+  it('resolves constructor params with default values at runtime', async () => {
+    const exports = await runJit(
+      `
+      import { Component, Injectable, Optional } from '@angular/core';
+
+      @Injectable()
+      export class Dep {}
+
+      @Injectable()
+      export class DefaultedPropService {
+        constructor(public dep: Dep = null as any) {}
+      }
+
+      @Injectable()
+      export class DefaultedPlainService {
+        readonly dep: Dep;
+        constructor(dep: Dep = null as any) {
+          this.dep = dep;
+        }
+      }
+
+      @Injectable()
+      export class OptionalDefaultedPropService {
+        constructor(@Optional() public dep: Dep = null as any) {}
+      }
+
+      @Injectable()
+      export class OptionalDefaultedPlainService {
+        readonly dep: Dep;
+        constructor(@Optional() dep: Dep = null as any) {
+          this.dep = dep;
+        }
+      }
+
+      @Component({ selector: 'jit-defaulted', template: '' })
+      export class DefaultedComponent {
+        constructor(public dep: Dep = null as any) {}
+      }
+    `,
+      { legacy: false },
+    );
+
+    const core = await import('@angular/core');
+    const {
+      Dep,
+      DefaultedPropService,
+      DefaultedPlainService,
+      OptionalDefaultedPropService,
+      OptionalDefaultedPlainService,
+      DefaultedComponent,
+    } = exports;
+    const injector = core.Injector.create({
+      providers: [
+        Dep,
+        DefaultedPropService,
+        DefaultedPlainService,
+        OptionalDefaultedPropService,
+        OptionalDefaultedPlainService,
+      ],
+    });
+
+    expect(injector.get(DefaultedPropService).dep).toBeInstanceOf(Dep);
+    expect(injector.get(DefaultedPlainService).dep).toBeInstanceOf(Dep);
+    expect(injector.get(OptionalDefaultedPropService).dep).toBeInstanceOf(Dep);
+    expect(injector.get(OptionalDefaultedPlainService).dep).toBeInstanceOf(Dep);
+    expect(DefaultedComponent.ctorParameters()).toEqual([{ type: Dep }]);
+  });
+
   it('runs @Injectable classes without legacy decorator lowering', async () => {
     // The plugin strips TypeScript with standard (non-legacy) decorators, so
     // a decorator left in the JIT output would reach the runtime as syntax.
@@ -271,6 +339,28 @@ describe('JIT transform ctorParameters via OXC', () => {
     // ctorParameters emitted even when type resolves to undefined
     // (type-only detection flags MyService as type-position-only)
     expect(result).toContain('TestComponent.ctorParameters');
+  });
+
+  it('preserves imported DI token for defaulted constructor params', () => {
+    const result = jitTransform(
+      `
+      import { Component, Optional } from '@angular/core';
+      import { MyService } from './my.service';
+
+      @Component({ selector: 'app-test', template: '' })
+      export class TestComponent {
+        constructor(
+          public svc: MyService = null as any,
+          @Optional() opt: MyService | null = null,
+        ) {}
+      }
+    `,
+      'test.component.ts',
+    ).code;
+
+    expect(result).toContain(
+      'TestComponent.ctorParameters = () => [{type: MyService}, {type: MyService, decorators: [{type: Optional}]}];',
+    );
   });
 
   it('emits ctorParameters with parameter decorators', () => {
