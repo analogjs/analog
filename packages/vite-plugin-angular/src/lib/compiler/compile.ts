@@ -577,25 +577,7 @@ export function compile(
           }
 
           const declarations: CompileDeclaration[] = [];
-          const expandedDeclSymbols = new Map<CompileDeclaration, string[]>();
-          const recordExpandedDecl = (
-            decl: CompileDeclaration,
-            key: string,
-            entry: RegistryEntry,
-          ) => {
-            const candidates = [key];
-            if (entry.className !== key) {
-              candidates.push(entry.className);
-            }
-            if (
-              entry.exportName &&
-              entry.exportName !== key &&
-              entry.exportName !== entry.className
-            ) {
-              candidates.push(entry.exportName);
-            }
-            expandedDeclSymbols.set(decl, candidates);
-          };
+          const expandedDeclKeys = new Map<CompileDeclaration, string>();
           // Dedupe by class name across direct imports, tuple-barrel
           // expansion, and NgModule export expansion so the final
           // `dependencies: () => [...]` list never contains the same
@@ -698,7 +680,7 @@ export function compile(
                   ) as string[];
                 }
                 seenDeclarationNames.add(memberKey);
-                recordExpandedDecl(memberDecl, memberName, memberEntry);
+                expandedDeclKeys.set(memberDecl, memberKey);
                 declarations.push(memberDecl);
               }
               continue;
@@ -846,7 +828,7 @@ export function compile(
                   decl.outputs = Object.values(entry.outputs) as string[];
                 }
                 seenDeclarationNames.add(entryKey);
-                recordExpandedDecl(decl, name, entry);
+                expandedDeclKeys.set(decl, entryKey);
                 declarations.push(decl);
               }
             }
@@ -965,28 +947,18 @@ export function compile(
             }[] = [];
             for (let i = declarations.length - 1; i >= 0; i--) {
               const decl = declarations[i];
-              const name = declarationName(decl);
-              let matchedName =
-                name !== null &&
-                deferDependencies.deferredImports.has(name) &&
-                importMap.has(name)
-                  ? name
-                  : null;
-              if (matchedName === null) {
-                const candidates = expandedDeclSymbols.get(decl);
-                if (candidates) {
-                  matchedName =
-                    candidates.find(
-                      (c) =>
-                        deferDependencies.deferredImports.has(c) &&
-                        importMap.has(c),
-                    ) ?? null;
-                }
-              }
-              if (matchedName === null) {
+              const expandedKey = expandedDeclKeys.get(decl);
+              const name =
+                expandedKey === undefined ? declarationName(decl) : null;
+              const info =
+                expandedKey !== undefined
+                  ? deferDependencies.deferredByKey.get(expandedKey)
+                  : name !== null && deferDependencies.deferredImports.has(name)
+                    ? importMap.get(name)
+                    : undefined;
+              if (!info) {
                 continue;
               }
-              const info = importMap.get(matchedName)!;
               declarations.splice(i, 1);
               metadataDeps.unshift({
                 symbolName: info.localName,

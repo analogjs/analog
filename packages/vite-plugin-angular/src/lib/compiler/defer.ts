@@ -166,10 +166,18 @@ export function buildDeferDependencyMap(
   registry: ComponentRegistry | undefined,
   localSelectors: Map<string, string>,
   typeOnlyImports?: ReadonlySet<string>,
-): { blocks: Map<any, any>; deferredImports: Set<string> } {
+): {
+  blocks: Map<any, any>;
+  deferredImports: Set<string>;
+  deferredByKey: Map<string, ImportInfo>;
+} {
   const deferBlocks = collectDeferBlocks(parsedTemplate.nodes);
   if (deferBlocks.length === 0) {
-    return { blocks: new Map(), deferredImports: new Set() };
+    return {
+      blocks: new Map(),
+      deferredImports: new Set(),
+      deferredByKey: new Map(),
+    };
   }
 
   const deferElements = new Set<string>();
@@ -205,6 +213,7 @@ export function buildDeferDependencyMap(
 
   // Find defer-only component class names
   const deferredImports = new Set<string>();
+  const deferredByKey = new Map<string, ImportInfo>();
   const deferOnlyElements = new Set<string>();
   for (const el of deferElements) {
     if (!eagerElements.has(el)) deferOnlyElements.add(el);
@@ -216,6 +225,10 @@ export function buildDeferDependencyMap(
     if (className && info) {
       deferredImports.add(className);
       deferredImports.add(info.localName);
+      const entry = registry?.get(className);
+      if (entry) {
+        deferredByKey.set(`${entry.fileName}\0${entry.className}`, info);
+      }
     }
   }
 
@@ -274,5 +287,5 @@ export function buildDeferDependencyMap(
     }
   }
 
-  return { blocks, deferredImports };
+  return { blocks, deferredImports, deferredByKey };
 }

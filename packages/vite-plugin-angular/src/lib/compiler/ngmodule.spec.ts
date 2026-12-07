@@ -1518,4 +1518,95 @@ describe('NgModule export name collisions (#2958)', () => {
     );
     expect(eagerHostBlock).toContain('ɵngDep_Tag');
   });
+
+  it('does not remove eager expanded NgModule exports when an unrelated deferred import shares the same local or export name', () => {
+    const widgetSrc = `
+      import { Component } from '@angular/core';
+      @Component({ selector: 'widget-view', template: '' })
+      export class Widget {}
+    `;
+    const registry = buildRegistry({
+      'lib/tag.component.ts': tagModuleSrc,
+      'lib/widget.component.ts': widgetSrc,
+    });
+
+    // 1. Unrelated deferred component imported under the same local name (`Widget as Tag`)
+    const localCollisionSrc = `
+      import { Component } from '@angular/core';
+      import { TagModule } from './lib/tag.component';
+      import { Widget as Tag } from './lib/widget.component';
+
+      @Component({
+        selector: 'app-root',
+        imports: [TagModule, Tag],
+        template: '<lib-tag /> @defer { <widget-view /> }',
+      })
+      export class AppComponent {}
+    `;
+    const compiledLocal = compile(
+      localCollisionSrc,
+      'app.component.ts',
+      registry,
+    );
+    expectCompiles(compiledLocal);
+    const localOut = transformSync('app.component.ts', compiledLocal).code;
+    const localImports = parseTransformedImports(localOut);
+
+    expect(localImports).toContainEqual({
+      source: './lib/tag.component',
+      imported: 'Tag',
+      local: 'ɵngDep_Tag',
+    });
+    expect(dependencyNames(localOut)).toContain('ɵngDep_Tag');
+    expect(localOut).toContain('import("./lib/widget.component")');
+    expect(localOut).toContain('m.Widget');
+
+    // 2. Expanded component exported under an alias (`Eager as Other`) while an unrelated `Other` is deferred
+    const eagerAliasSrc = `
+      import { Component, NgModule } from '@angular/core';
+      @Component({ selector: 'eager-el', template: '', standalone: false })
+      class Eager {}
+      export { Eager as Other };
+      @NgModule({ declarations: [Eager], exports: [Eager] })
+      export class EagerModule {}
+    `;
+    const otherSrc = `
+      import { Component } from '@angular/core';
+      @Component({ selector: 'other-el', template: '' })
+      export class Other {}
+    `;
+    const aliasRegistry = buildRegistry({
+      'lib/eager.component.ts': eagerAliasSrc,
+      'lib/other.component.ts': otherSrc,
+    });
+    const exportCollisionSrc = `
+      import { Component } from '@angular/core';
+      import { EagerModule } from './lib/eager.component';
+      import { Other } from './lib/other.component';
+
+      @Component({
+        selector: 'app-root',
+        imports: [EagerModule, Other],
+        template: '<eager-el /> @defer { <other-el /> }',
+      })
+      export class AppComponent {}
+    `;
+    const compiledAlias = compile(
+      exportCollisionSrc,
+      'app.component.ts',
+      aliasRegistry,
+    );
+    expectCompiles(compiledAlias);
+    const aliasOut = transformSync('app.component.ts', compiledAlias).code;
+    const aliasImports = parseTransformedImports(aliasOut);
+
+    expect(aliasImports).toContainEqual({
+      source: './lib/eager.component',
+      imported: 'Other',
+      local: 'Eager',
+    });
+    expect(dependencyNames(aliasOut)).toContain('Eager');
+    expect(dependencyNames(aliasOut)).not.toContain('Other');
+    expect(aliasOut).toContain('import("./lib/other.component")');
+  });
 });
