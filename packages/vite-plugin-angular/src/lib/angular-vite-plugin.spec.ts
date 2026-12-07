@@ -785,7 +785,12 @@ describe('handleDirectComponentStyleHmr', () => {
   it('reloads for a shadow DOM stylesheet', async () => {
     const payloads = await editLinkedStylesheet('3');
 
-    expect(payloads).toContainEqual({ type: 'full-reload' });
+    expect(payloads).toContainEqual(
+      expect.objectContaining({
+        type: 'full-reload',
+        triggeredBy: expect.stringContaining('.css'),
+      }),
+    );
     expect(payloads).not.toContainEqual(
       expect.objectContaining({ type: 'update' }),
     );
@@ -884,7 +889,10 @@ describe('handleDirectComponentStyleHmr', () => {
     const payloads = server.ws.send.mock.calls.map(
       ([payload]: unknown[]) => payload,
     );
-    expect(payloads).toContainEqual({ type: 'full-reload' });
+    expect(payloads).toContainEqual({
+      type: 'full-reload',
+      triggeredBy: file,
+    });
     expect(payloads).not.toContainEqual(
       expect.objectContaining({ type: 'update' }),
     );
@@ -2321,6 +2329,49 @@ export class AppComponent {}
 
       await editTemplate('<h1>second</h1>');
       expect(componentUpdates()).toBe(2);
+
+      // Mixed HMR owners: template imported by both AppComponent and a non-component module
+      const previewMod = {
+        id: normalizePath(path.join(fixtureDir, 'src/preview.ts')),
+      };
+      realFs.writeFileSync(templatePath, '<h1>third</h1>');
+      const mixedResult = await mainPlugin.handleHotUpdate({
+        file: templatePath,
+        modules: [
+          {
+            id: templatePath,
+            file: templatePath,
+            importers: new Set([{ id: componentPath }, previewMod]),
+          },
+        ],
+        server,
+      });
+      expect(componentUpdates()).toBe(3);
+      expect(mixedResult).toEqual([previewMod]);
+
+      // Rejected component TS logic edit sends an explicit full-reload and returns []
+      // so accepting Vite importers cannot swallow the reload.
+      server.ws.send.mockClear();
+      realFs.writeFileSync(
+        componentPath,
+        `
+          import { Component } from '@angular/core';
+          @Component({ selector: 'app-root', standalone: true, templateUrl: './app.component.html' })
+          export class AppComponent { count = 2; }
+        `,
+      );
+      const compMod = { id: componentPath };
+      const logicResult = await mainPlugin.handleHotUpdate({
+        file: componentPath,
+        modules: [compMod],
+        server,
+      });
+      expect(logicResult).toEqual([]);
+      expect(server.moduleGraph.invalidateModule).toHaveBeenCalledWith(compMod);
+      expect(server.ws.send).toHaveBeenCalledWith({
+        type: 'full-reload',
+        triggeredBy: componentPath,
+      });
     } finally {
       await mainPlugin.buildEnd.call(ctx);
       await mainPlugin.closeBundle();

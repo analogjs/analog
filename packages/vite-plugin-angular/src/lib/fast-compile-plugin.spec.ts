@@ -979,4 +979,75 @@ export class CounterComponent {
       triggeredBy: compPath,
     });
   });
+
+  it('preserves in-place HMR for registered custom source formats like .tsrx', async () => {
+    const tsrxPath = write(
+      'widget.tsrx',
+      '<component name="Widget"><h1>v1</h1></component>',
+    );
+    const loweredTs = `
+      import { Component } from '@angular/core';
+      @Component({ selector: 'app-widget', standalone: true, template: '<h1>v1</h1>' })
+      export class WidgetComponent {}
+    `;
+    const scanTs = `
+      import { Component } from '@angular/core';
+      @Component({ selector: 'app-widget', standalone: true, template: '' })
+      export class WidgetComponent {}
+    `;
+
+    const plugin = fastCompilePlugin({
+      workspaceRoot: root,
+      tsconfig: join(root, 'tsconfig.json'),
+      jit: false,
+      liveReload: true,
+      fastCompile: true,
+      isTest: false,
+      isAstroIntegration: false,
+    });
+    const api = (plugin as any).api.fastCompile;
+    api.registerSourceFormat({
+      name: 'tsrx',
+      test: (p: string) => p.endsWith('.tsrx'),
+      toScanSource: () => scanTs,
+    });
+
+    await (plugin.config as any)(
+      { root, mode: 'development' },
+      { command: 'serve', mode: 'development' },
+    );
+    await (plugin.configResolved as any)({
+      root,
+      plugins: [],
+      css: {},
+      logger: { warn: () => {}, error: () => {} },
+    });
+    await (plugin.buildStart as any)();
+
+    await api.compile(loweredTs, tsrxPath, {
+      resolve: async () => null,
+    });
+
+    const tsrxMod = { id: tsrxPath };
+    const wsSend = vi.fn();
+    const updatedRawTsrx = '<component name="Widget"><h1>v2</h1></component>';
+    write('widget.tsrx', updatedRawTsrx);
+
+    const hmrResult = await (plugin.handleHotUpdate as any)({
+      file: tsrxPath,
+      modules: [tsrxMod],
+      read: () => updatedRawTsrx,
+      server: {
+        moduleGraph: {
+          getModuleById: () => tsrxMod,
+          getModulesByFile: () => new Set([tsrxMod]),
+          invalidateModule: vi.fn(),
+        },
+        ws: { send: wsSend },
+      },
+    });
+
+    expect(hmrResult).toEqual([tsrxMod]);
+    expect(wsSend).not.toHaveBeenCalled();
+  });
 });

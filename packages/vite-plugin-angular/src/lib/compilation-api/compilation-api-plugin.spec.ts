@@ -859,7 +859,7 @@ describe('angularCompilationPlugin', () => {
     const invalidateModule = vi.fn();
     const send = vi.fn();
     const ownerMod = { id: componentFile };
-    await (compiler.handleHotUpdate as any)({
+    const hmrModules = await (compiler.handleHotUpdate as any)({
       file: templateFile,
       modules: [],
       server: {
@@ -872,13 +872,20 @@ describe('angularCompilationPlugin', () => {
       },
     });
 
-    expect(updateMock).toHaveBeenCalledWith(new Set([templateFile]));
+    expect(updateMock).toHaveBeenCalledWith(
+      new Set([cachedViteActual.normalizePath(templateFile)]),
+    );
     expect(send).toHaveBeenCalledWith(
       'angular:component-update',
       expect.objectContaining({
         id: expect.stringContaining('AppComponent'),
       }),
     );
+    expect(hmrModules).toHaveLength(1);
+    expect(hmrModules[0]).toMatchObject({
+      id: componentFile,
+      isSelfAccepting: true,
+    });
     expect(
       (middleware.load as any)(
         '\0file:///@ng/component?c=' +
@@ -886,6 +893,28 @@ describe('angularCompilationPlugin', () => {
         { ssr: true },
       ),
     ).toBe(hmrCode);
+
+    // Unrelated HTML file (no template updates and no affected Angular files)
+    // should be returned untouched to Vite without a global full-reload.
+    send.mockClear();
+    initializeMock.mockResolvedValueOnce({ templateUpdates: new Map() });
+    const unrelatedHtml = join(tempRoot, 'admin.html');
+    const unrelatedMod = { id: unrelatedHtml };
+    const unrelatedResult = await (compiler.handleHotUpdate as any)({
+      file: unrelatedHtml,
+      modules: [unrelatedMod],
+      server: {
+        moduleGraph: {
+          getModulesByFile: () => undefined,
+          invalidateModule,
+          invalidateAll: vi.fn(),
+        },
+        ws: { send },
+      },
+    });
+    expect(unrelatedResult).toEqual([unrelatedMod]);
+    expect(send).not.toHaveBeenCalled();
+
     await (compiler.closeBundle as any)();
   });
 });

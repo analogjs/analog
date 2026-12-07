@@ -140,6 +140,7 @@ export function fastCompilePlugin(
     sharedCtx?.virtualRawPaths ?? new Set<string>();
   const resourceToSources = new Map<string, Set<string>>();
   const sourceToResources = new Map<string, Set<string>>();
+  const sourceGenerations = new Map<string, number>();
   const lastSources = new Map<string, string>();
   const emittedMaps = new Map<string, string>();
   let useDefineForClassFields = true;
@@ -579,11 +580,20 @@ export function fastCompilePlugin(
       return { code: stripped.code, map: stripped.map };
     }
 
-    // Save pre-inline source so handleHotUpdate can distinguish template/style-only
+    const normalizedId = normalizePath(id);
+    const generation = sourceGenerations.get(normalizedId) ?? 0;
+
+    // Save pre-inline TS source so handleHotUpdate can distinguish template/style-only
     // edits (safe for in-place ɵɵreplaceMetadata) from class/logic edits (full reload).
+    // Custom source formats (e.g. .tsrx) lower to TS before reaching compile(),
+    // so raw file reads in handleHotUpdate cannot be parsed as TS.
     const activeWatchMode = sharedCtx ? sharedCtx.watchMode : watchMode;
-    if (activeWatchMode && pluginOptions.liveReload) {
-      lastSources.set(normalizePath(id), code);
+    if (
+      activeWatchMode &&
+      pluginOptions.liveReload &&
+      !scanner.sourceFormatOf(id)
+    ) {
+      lastSources.set(normalizedId, code);
     }
 
     // Inline external templateUrl/styleUrl(s) into the source before compilation.
@@ -688,11 +698,14 @@ export function fastCompilePlugin(
     });
 
     // Track inlined and fallback resource dependencies for HMR so shared
-    // templates/styles invalidate every owning component module.
-    replaceSourceResources(id, [
-      ...inlined.resourceDependencies,
-      ...result.resourceDependencies,
-    ]);
+    // templates/styles invalidate every owning component module, unless this
+    // source was unlinked while awaiting resource/import resolution.
+    if ((sourceGenerations.get(normalizedId) ?? 0) === generation) {
+      replaceSourceResources(id, [
+        ...inlined.resourceDependencies,
+        ...result.resourceDependencies,
+      ]);
+    }
 
     // Strip TypeScript-only syntax and compose the compiler map with the
     // final generated code so downstream breakpoints map back to the source.
@@ -853,6 +866,7 @@ export function fastCompilePlugin(
     configureServer(server) {
       server.watcher.on('unlink', (file) => {
         const id = normalizePath(file);
+        sourceGenerations.set(id, (sourceGenerations.get(id) ?? 0) + 1);
         lastSources.delete(id);
         replaceSourceResources(id, []);
       });
@@ -865,6 +879,7 @@ export function fastCompilePlugin(
       if (!activeWatchMode) {
         emittedMaps.clear();
         lastSources.clear();
+        sourceGenerations.clear();
         resourceToSources.clear();
         sourceToResources.clear();
         releaseCssPreprocessorWorkers();
@@ -945,6 +960,7 @@ export function fastCompilePlugin(
         if (
           activeWatchMode &&
           pluginOptions.liveReload &&
+          !scanner.sourceFormatOf(fileId) &&
           staleSource !== undefined &&
           componentNames.size > 0
         ) {

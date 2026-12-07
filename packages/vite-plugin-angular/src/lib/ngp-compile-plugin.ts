@@ -944,8 +944,11 @@ export function ngpCompilePlugin(
         // Components of a source module update through the module itself
         const sourceFile = sourceModules.get(file)?.sourceFile;
         const moduleFile = sourceFile ?? file;
-        hmrUpdateCode.set(`${moduleFile}@${className}`, codes[index]!);
-        sharedCtx?.hmr.setPendingUpdate(moduleFile, className, codes[index]!);
+        if (sharedCtx) {
+          sharedCtx.hmr.setPendingUpdate(moduleFile, className, codes[index]!);
+        } else {
+          hmrUpdateCode.set(`${moduleFile}@${className}`, codes[index]!);
+        }
         let fileClasses = componentUpdates.classNames.get(moduleFile);
         if (!fileClasses) {
           fileClasses = new Set<string>();

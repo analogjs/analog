@@ -522,7 +522,13 @@ function sendFullReload(
 ): void {
   debugHmrV('ws send: full-reload', details);
   server.ws.send('analog:debug-full-reload', details);
-  server.ws.send({ type: 'full-reload' });
+  const triggeredBy =
+    typeof details['file'] === 'string' ? details['file'] : undefined;
+  server.ws.send(
+    triggeredBy
+      ? { type: 'full-reload', triggeredBy }
+      : { type: 'full-reload' },
+  );
 }
 
 type ComponentStylesheetHmrOutcome = 'css-update' | 'full-reload';

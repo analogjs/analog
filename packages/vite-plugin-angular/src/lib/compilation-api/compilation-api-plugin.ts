@@ -214,6 +214,7 @@ export function compilationApiPlugin(
   };
 
   const lastTemplateUpdates = new Map<string, Map<string, string>>();
+  const lastAffectedFiles = new Set<string>();
 
   let outputFile: ((file: string) => void) | undefined;
   const fileEmitter = (file: string): EmitFileResult | undefined => {
@@ -438,6 +439,7 @@ export function compilationApiPlugin(
     }
 
     const affectedFiles = Array.from(await compilation.emitAffectedFiles());
+    lastAffectedFiles.clear();
     debugEmit('emitAffectedFiles summary', {
       count: affectedFiles.length,
       templateUpdateCount: templateUpdates.size,
@@ -447,6 +449,7 @@ export function compilationApiPlugin(
     const recordedUpdateFiles = new Set<string>();
     for (const file of affectedFiles) {
       const normalizedFilename = normalizePath(file.filename);
+      lastAffectedFiles.add(normalizedFilename);
       const updateFile = ctx.hmr.registerComponentPath(normalizedFilename);
       const fileUpdates = templateUpdates.get(updateFile);
       const existingUpdates =
@@ -602,6 +605,7 @@ export function compilationApiPlugin(
 
       if (TS_EXT_REGEX.test(hmrCtx.file)) {
         const [fileId] = hmrCtx.file.split('?');
+        const hadComponentClasses = !!ctx.hmr.classNames.get(fileId)?.size;
         debugHmr('TS file changed', { file: hmrCtx.file, fileId });
 
         await hotUpdates.schedule(hmrCtx.file, [fileId]);
@@ -641,6 +645,19 @@ export function compilationApiPlugin(
             return mod;
           });
         }
+
+        if (
+          ctx.shouldEnableLiveReload() &&
+          (hadComponentClasses || !!ctx.hmr.classNames.get(fileId)?.size)
+        ) {
+          hmrCtx.modules.forEach((mod) =>
+            hmrCtx.server.moduleGraph.invalidateModule(mod),
+          );
+          hmrCtx.server.ws.send({ type: 'full-reload', triggeredBy: fileId });
+          return [];
+        }
+
+        return hmrCtx.modules;
       }
 
       if (/\.(html|htm)$/.test(hmrCtx.file)) {
@@ -649,12 +666,21 @@ export function compilationApiPlugin(
         await hotUpdates.schedule(hmrCtx.file, [fileId]);
 
         if (ctx.shouldEnableLiveReload() && lastTemplateUpdates.size > 0) {
+          const ownerModules = new Map<string, ModuleNode>();
           for (const [ownerFile, classUpdates] of lastTemplateUpdates) {
             hmrCtx.server.moduleGraph
               .getModulesByFile(ownerFile)
-              ?.forEach((mod) =>
-                hmrCtx.server.moduleGraph.invalidateModule(mod),
-              );
+              ?.forEach((mod) => {
+                hmrCtx.server.moduleGraph.invalidateModule(mod);
+                if (mod.id) {
+                  ownerModules.set(mod.id, mod);
+                }
+              });
+            const byId = hmrCtx.server.moduleGraph.getModuleById?.(ownerFile);
+            if (byId?.id) {
+              hmrCtx.server.moduleGraph.invalidateModule(byId);
+              ownerModules.set(byId.id, byId);
+            }
             for (const relativeFileId of ctx.hmr.toComponentUpdateIds(
               ownerFile,
               classUpdates.keys(),
@@ -664,17 +690,33 @@ export function compilationApiPlugin(
             }
           }
 
-          return hmrCtx.modules.map((mod) => {
-            if (mod.id === hmrCtx.file) {
-              return markModuleSelfAccepting(mod);
-            }
-            return mod;
-          });
+          if (hmrCtx.modules.length > 0) {
+            return hmrCtx.modules.map((mod) => {
+              if (mod.id === hmrCtx.file) {
+                return markModuleSelfAccepting(mod);
+              }
+              return mod;
+            });
+          }
+
+          return [...ownerModules.values()].map((mod) =>
+            markModuleSelfAccepting(mod),
+          );
         }
 
-        hmrCtx.server.moduleGraph.invalidateAll();
-        hmrCtx.server.ws.send({ type: 'full-reload', triggeredBy: fileId });
-        return [];
+        if (lastAffectedFiles.size > 0) {
+          for (const affectedFile of lastAffectedFiles) {
+            hmrCtx.server.moduleGraph
+              .getModulesByFile(affectedFile)
+              ?.forEach((mod) =>
+                hmrCtx.server.moduleGraph.invalidateModule(mod),
+              );
+          }
+          hmrCtx.server.ws.send({ type: 'full-reload', triggeredBy: fileId });
+          return [];
+        }
+
+        return hmrCtx.modules;
       }
 
       if (/\.(css|less|sass|scss)$/.test(hmrCtx.file)) {

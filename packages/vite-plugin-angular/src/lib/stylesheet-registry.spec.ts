@@ -634,4 +634,66 @@ describe('stylesheet-registry', () => {
       'keep456.css?ngcomp=ng-c2&e=0',
     ]);
   });
+
+  it('preserves active records and aliases when unlinking an old stylesheet that shared the same publicId', () => {
+    const registry = new AnalogStylesheetRegistry();
+    const oldSource = '/project/src/app/a.css';
+    const activeSource = '/project/src/app/b.css';
+    const sharedPublicId = 'samehash.css';
+
+    registry.registerServedStylesheet(
+      {
+        publicId: sharedPublicId,
+        sourcePath: oldSource,
+        normalizedCode: '.btn { color: red; }',
+      },
+      [oldSource],
+    );
+    registry.registerServedStylesheet(
+      {
+        publicId: sharedPublicId,
+        sourcePath: activeSource,
+        normalizedCode: '.btn { color: red; }',
+      },
+      [activeSource],
+    );
+
+    registry.removeSource(oldSource);
+
+    expect(registry.getServedContent(oldSource)).toBeUndefined();
+    expect(registry.getServedContent(sharedPublicId)).toBe(
+      '.btn { color: red; }',
+    );
+    expect(registry.getServedContent(activeSource)).toBe(
+      '.btn { color: red; }',
+    );
+  });
+
+  it('retires obsolete inline stylesheet hashes on re-registration and evicts them when the owner component is unlinked', () => {
+    const registry = new AnalogStylesheetRegistry();
+    const componentFile = '/project/src/app/card.component.ts';
+
+    const firstId = registerStylesheetContent(registry, {
+      code: '.card { color: red; }',
+      containingFile: componentFile,
+      className: 'CardComponent',
+      order: 0,
+      inlineStylesExtension: 'css',
+    });
+    const secondId = registerStylesheetContent(registry, {
+      code: '.card { color: blue; }',
+      containingFile: componentFile,
+      className: 'CardComponent',
+      order: 0,
+      inlineStylesExtension: 'css',
+    });
+
+    expect(firstId).not.toBe(secondId);
+    expect(registry.getServedContent(firstId)).toBeUndefined();
+    expect(registry.getServedContent(secondId)).toBe('.card { color: blue; }');
+
+    registry.removeSource(componentFile);
+    expect(registry.getServedContent(secondId)).toBeUndefined();
+    expect(registry.servedCount).toBe(0);
+  });
 });

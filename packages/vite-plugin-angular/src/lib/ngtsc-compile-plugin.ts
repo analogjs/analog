@@ -1013,6 +1013,7 @@ export function ngtscCompilePlugin(
 
       if (TS_EXT_REGEX.test(hmrCtx.file)) {
         const [fileId] = hmrCtx.file.split('?');
+        const hadComponentClasses = !!ctx.hmr.classNames.get(fileId)?.size;
         debugHmr('TS file changed', { file: hmrCtx.file, fileId });
 
         await scheduleHotUpdate(hmrCtx.file, [fileId]);
@@ -1082,6 +1083,17 @@ export function ngtscCompilePlugin(
 
             return mod;
           });
+        }
+
+        if (
+          ctx.shouldEnableLiveReload() &&
+          (hadComponentClasses || !!ctx.hmr.classNames.get(fileId)?.size)
+        ) {
+          hmrCtx.modules.forEach((mod) =>
+            hmrCtx.server.moduleGraph.invalidateModule(mod),
+          );
+          hmrCtx.server.ws.send({ type: 'full-reload', triggeredBy: fileId });
+          return [];
         }
 
         return hmrCtx.modules;
@@ -1243,7 +1255,7 @@ export function ngtscCompilePlugin(
           mods: mods.map((mod) => mod.id),
         });
 
-        if (componentUpdateIds.length > 0 && mods.length === 0) {
+        if (componentUpdateIds.length > 0) {
           debugHmr('resource component updates', {
             file: hmrCtx.file,
             updateCount: componentUpdateIds.length,
@@ -1252,17 +1264,19 @@ export function ngtscCompilePlugin(
             ctx.hmr.sendComponentUpdate(hmrCtx.server, relativeFileId);
           }
 
-          if (fileModules.length > 0) {
-            return fileModules.map((mod) => {
-              if (mod.id === hmrCtx.file) {
-                return markModuleSelfAccepting(mod);
-              }
+          if (mods.length === 0) {
+            if (fileModules.length > 0) {
+              return fileModules.map((mod) => {
+                if (mod.id === hmrCtx.file) {
+                  return markModuleSelfAccepting(mod);
+                }
 
-              return mod;
-            });
+                return mod;
+              });
+            }
+
+            return ownerModules.map((mod) => markModuleSelfAccepting(mod));
           }
-
-          return ownerModules.map((mod) => markModuleSelfAccepting(mod));
         }
 
         return mods;

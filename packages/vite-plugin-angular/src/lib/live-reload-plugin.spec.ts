@@ -418,6 +418,7 @@ describe('liveReload compiler integration', () => {
       compilationBackend?: 'ngtsc' | 'compilation-api';
       base?: string;
       proxy?: ViteDevServer['config']['server']['proxy'];
+      watch?: ViteDevServer['config']['server']['watch'];
     } = {},
   ): Promise<{ server: ViteDevServer; origin: string }> {
     process.env['NODE_ENV'] = 'development';
@@ -437,7 +438,7 @@ describe('liveReload compiler integration', () => {
       base: extra.base,
       configFile: false,
       logLevel: 'silent',
-      server: { port: 0, proxy: extra.proxy },
+      server: { port: 0, proxy: extra.proxy, watch: extra.watch },
       plugins: composeAngularPlugins(ctx),
     });
     await server.listen();
@@ -756,6 +757,7 @@ describe('liveReload compiler integration', () => {
 
       const { server, origin } = await startServer(root, {
         compilationBackend,
+        watch: { ignored: ['**/*'] },
       });
       const wsEvents: Array<{
         type?: string;
@@ -781,6 +783,21 @@ describe('liveReload compiler integration', () => {
         }
         return origSend(...args);
       }) as typeof server.ws.send;
+
+      const waitForEvent = async (
+        predicate: () => boolean,
+        timeoutMs = 10_000,
+      ) => {
+        const deadline = Date.now() + timeoutMs;
+        while (!predicate()) {
+          if (Date.now() > deadline) {
+            throw new Error(
+              `Timed out waiting for HMR event; observed: ${JSON.stringify(wsEvents)}`,
+            );
+          }
+          await new Promise((r) => setTimeout(r, 25));
+        }
+      };
 
       // 1. Initial load: transform components and verify SSR /@ng/component is empty
       const appTransformed = await server.transformRequest(
@@ -812,16 +829,18 @@ describe('liveReload compiler integration', () => {
       );
       expect(ssrInitial).toBe('');
 
-      // 2. External template with non-matching filename hot-updates AppComponent
+      // 2. External template with non-matching filename hot-updates AppComponent without full-reload
       const templateFile = join(root, 'src/custom-view.html');
       writeFileSync(templateFile, '<h1>Custom v2 {{ count }}</h1>');
-      await server.watcher.emit('change', templateFile);
-      await new Promise((r) => setTimeout(r, 350));
-
-      expect(wsEvents).toContainEqual({
-        event: 'angular:component-update',
-        id: 'src/app.component.ts@AppComponent',
-      });
+      server.watcher.emit('change', templateFile);
+      await waitForEvent(() =>
+        wsEvents.some(
+          (e) =>
+            e.event === 'angular:component-update' &&
+            e.id === 'src/app.component.ts@AppComponent',
+        ),
+      );
+      expect(wsEvents.some((e) => e.type === 'full-reload')).toBe(false);
 
       const templateUpdateRes = await fetch(
         `${origin}/src/@ng/component?c=${encodeURIComponent('src/app.component.ts@AppComponent')}&t=2`,
@@ -857,13 +876,12 @@ describe('liveReload compiler integration', () => {
           }
         `,
       );
-      await server.watcher.emit('change', appFile);
-      await new Promise((r) => setTimeout(r, 350));
+      server.watcher.emit('change', appFile);
+      await waitForEvent(() => wsEvents.some((e) => e.type === 'full-reload'));
 
       expect(wsEvents.some((e) => e.event === 'angular:component-update')).toBe(
         false,
       );
-      expect(wsEvents.some((e) => e.type === 'full-reload')).toBe(true);
 
       const afterLogicEditRes = await fetch(
         `${origin}/src/@ng/component?c=${encodeURIComponent('src/app.component.ts@AppComponent')}&t=4`,
@@ -871,6 +889,7 @@ describe('liveReload compiler integration', () => {
       expect(await afterLogicEditRes.text()).toBe('');
 
       // 5. Incremental TS edit on another component preserves AppComponent's stylesheet in the registry
+      wsEvents.length = 0;
       const otherFile = join(root, 'src/other.component.ts');
       writeFileSync(
         otherFile,
@@ -885,8 +904,14 @@ describe('liveReload compiler integration', () => {
           export class OtherComponent {}
         `,
       );
-      await server.watcher.emit('change', otherFile);
-      await new Promise((r) => setTimeout(r, 350));
+      server.watcher.emit('change', otherFile);
+      await waitForEvent(() =>
+        wsEvents.some(
+          (e) =>
+            e.event === 'angular:component-update' &&
+            e.id === 'src/other.component.ts@OtherComponent',
+        ),
+      );
 
       const inlineStyleUrl = inlineStyleId.startsWith('/')
         ? inlineStyleId
@@ -901,10 +926,8 @@ describe('liveReload compiler integration', () => {
       wsEvents.length = 0;
       const cssFile = join(root, 'src/app.component.css');
       writeFileSync(cssFile, '.title { color: green; }');
-      await server.watcher.emit('change', cssFile);
-      await new Promise((r) => setTimeout(r, 350));
-
-      expect(
+      server.watcher.emit('change', cssFile);
+      await waitForEvent(() =>
         wsEvents.some(
           (e) =>
             e.type === 'update' &&
@@ -912,7 +935,7 @@ describe('liveReload compiler integration', () => {
               (u) => u.type === 'css-update' && u.path.includes('ngcomp=ng-c1'),
             ),
         ),
-      ).toBe(true);
+      );
 
       const updatedCssRes = await fetch(
         `${origin}${externalStyleUrl}?direct&ngcomp=ng-c1&e=0`,
