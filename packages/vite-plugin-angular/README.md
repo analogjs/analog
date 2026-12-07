@@ -54,20 +54,21 @@ export default defineConfig({
 
 All options are optional.
 
-| Option                  | Default                                   | Description                                                                                                                                                                                                                    |
-| ----------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `tsconfig`              | `tsconfig.app.json`                       | Path to the tsconfig used for compilation, or a function returning it. Libraries default to `tsconfig.lib.json` and tests to `tsconfig.spec.json`.                                                                             |
-| `workspaceRoot`         | `NX_WORKSPACE_ROOT`, then `process.cwd()` | Absolute path to the workspace root. Set it in monorepos where the app is not the working directory.                                                                                                                           |
-| `inlineStylesExtension` | `'css'`                                   | Stylesheet language for inline component `styles`, such as `'scss'`. See [CSS Pre-processors](https://analogjs.org/docs/packages/vite-plugin-angular/css-preprocessors).                                                       |
-| `jit`                   | `true` in tests, `false` otherwise        | Compile components in JIT mode instead of AOT.                                                                                                                                                                                 |
-| `include`               | `[]`                                      | Additional globs, relative to the workspace root, to add to compilation, such as components from a library outside the tsconfig `include`.                                                                                     |
-| `liveReload`            | `true`                                    | Enables Angular component HMR during development. This is separate from Vite's `server.hmr` transport option.                                                                                                                  |
-| `disableTypeChecking`   | `false` with `'ngp'`, `true` otherwise    | Skips semantic and template diagnostics during compilation.                                                                                                                                                                    |
-| `typeChecker`           | `'tsgo'`                                  | Selects the NGP type checker. Accepts `'tsgo'`, `'tsrs'`, a language server command, or a `TypeCheckerFactory`.                                                                                                                |
-| `fileReplacements`      | `[]`                                      | Replaces source files at build time, like `fileReplacements` in `angular.json`. Use `{ replace, with }`, or `{ replace, ssr }` for the SSR build. Relative `replace`, `with`, and `ssr` paths resolve against `workspaceRoot`. |
-| `fastCompile`           | `false`                                   | Opts into the [fast compile path](#fast-compile-mode).                                                                                                                                                                         |
-| `fastCompileMode`       | `'full'`                                  | Output mode for `fastCompile`: `'full'` for apps, `'partial'` for publishing libraries.                                                                                                                                        |
-| `debug`                 | `false`                                   | Enables `analog:angular:*` debug logging.                                                                                                                                                                                      |
+| Option                   | Default                                   | Description                                                                                                                                                                                                                                |
+| ------------------------ | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `tsconfig`               | `tsconfig.app.json`                       | Path to the tsconfig used for compilation, or a function returning it. Libraries default to `tsconfig.lib.json` and tests to `tsconfig.spec.json`.                                                                                         |
+| `workspaceRoot`          | `NX_WORKSPACE_ROOT`, then `process.cwd()` | Absolute path to the workspace root. Set it in monorepos where the app is not the working directory.                                                                                                                                       |
+| `inlineStylesExtension`  | `'css'`                                   | Stylesheet language for inline component `styles`, such as `'scss'`. See [CSS Pre-processors](https://analogjs.org/docs/packages/vite-plugin-angular/css-preprocessors).                                                                   |
+| `jit`                    | `true` in tests, `false` otherwise        | Compile components in JIT mode instead of AOT.                                                                                                                                                                                             |
+| `include`                | `[]`                                      | Additional globs, relative to the workspace root, to add to compilation, such as components from a library outside the tsconfig `include`.                                                                                                 |
+| `liveReload`             | `true`                                    | Enables Angular component HMR during development. This is separate from Vite's `server.hmr` transport option.                                                                                                                              |
+| `disableTypeChecking`    | `false` with `'ngp'`, `true` otherwise    | Skips semantic and template diagnostics during compilation.                                                                                                                                                                                |
+| `backgroundTypeChecking` | `false`                                   | NGP dev server only: serves modules without waiting for their type check, and reports type errors to the terminal and the error overlay instead. Builds and Vitest still fail on type errors. See [NGP Type Checking](#ngp-type-checking). |
+| `typeChecker`            | `'tsgo'`                                  | Selects the NGP type checker. Accepts `'tsgo'`, `'tsrs'`, a language server command, or a `TypeCheckerFactory`.                                                                                                                            |
+| `fileReplacements`       | `[]`                                      | Replaces source files at build time, like `fileReplacements` in `angular.json`. Use `{ replace, with }`, or `{ replace, ssr }` for the SSR build. Relative `replace`, `with`, and `ssr` paths resolve against `workspaceRoot`.             |
+| `fastCompile`            | `false`                                   | Opts into the [fast compile path](#fast-compile-mode).                                                                                                                                                                                     |
+| `fastCompileMode`        | `'full'`                                  | Output mode for `fastCompile`: `'full'` for apps, `'partial'` for publishing libraries.                                                                                                                                                    |
+| `debug`                  | `false`                                   | Enables `analog:angular:*` debug logging.                                                                                                                                                                                                  |
 
 ```ts
 import { defineConfig } from 'vite';
@@ -122,6 +123,15 @@ additional source errors from the whole program. Dev transforms report
 diagnostics for their requested files. See the
 [custom backend guide](https://analogjs.org/docs/guides/angular-compilation#writing-a-custom-backend)
 for the diagnostic and lifecycle contract.
+
+By default the dev server holds a module's response until its type check
+finishes, so a type error fails the request. In a large app the first page
+then waits for every requested file to be checked. Set
+`backgroundTypeChecking: true` to serve modules straight away and check them
+in the background: type errors appear in the terminal, and the newest one in
+Vite's error overlay, which clears once the file checks clean. The trade-off
+is that code with type errors runs in the browser until you fix it. Builds and
+Vitest are unaffected and always fail on type errors.
 
 ## Vendor Sourcemaps
 
