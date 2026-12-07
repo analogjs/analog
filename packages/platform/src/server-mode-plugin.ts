@@ -4,6 +4,28 @@ import { Plugin, normalizePath } from 'vite';
 export const SERVER_MODE_ID = 'virtual:@analogjs/platform/server-mode';
 const RESOLVED_SERVER_MODE_ID = `\0${SERVER_MODE_ID}`;
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function buildEntryServerFilter(entryPath: string): RegExp {
+  const pattern = entryPath.split('/').map(escapeRegExp).join('[\\\\/]');
+  return new RegExp(`^${pattern}$`);
+}
+
+function buildInitialEntryServerFilter(entryServer?: string): RegExp {
+  const normalized = (entryServer ?? 'src/main.server.ts')
+    .replace(/\\/g, '/')
+    .replace(/\/+$/, '');
+  const filename = normalized.split('/').pop() || 'main.server.ts';
+  return new RegExp(`(?:^|[\\\\/])${escapeRegExp(filename)}$`);
+}
+
+type TransformObjectHook = Extract<
+  NonNullable<Plugin['transform']>,
+  { handler: unknown }
+>;
+
 /**
  * Serves a module that sets `globalThis.ngServerMode = true`.
  *
@@ -17,6 +39,21 @@ const RESOLVED_SERVER_MODE_ID = `\0${SERVER_MODE_ID}`;
 export function serverModePlugin(entryServer?: string): Plugin[] {
   let entryServerPath = '';
 
+  const transformHook: TransformObjectHook = {
+    filter: {
+      id: buildInitialEntryServerFilter(entryServer),
+    },
+    handler(code, id, options) {
+      if (options?.ssr && normalizePath(id) === entryServerPath) {
+        return {
+          code: `import ${JSON.stringify(SERVER_MODE_ID)};\n${code}`,
+          map: null,
+        };
+      }
+      return undefined;
+    },
+  };
+
   return [
     {
       name: 'analogjs-server-mode-plugin',
@@ -25,25 +62,31 @@ export function serverModePlugin(entryServer?: string): Plugin[] {
         entryServerPath = normalizePath(
           resolve(config.root, entryServer ?? 'src/main.server.ts'),
         );
+        transformHook.filter = {
+          id: buildEntryServerFilter(entryServerPath),
+        };
       },
       // Nitro v2 builds `main.server.ts` as the SSR entry directly, so set the
       // flag there too.
-      transform(code, id, options) {
-        if (options?.ssr && normalizePath(id) === entryServerPath) {
-          return {
-            code: `import ${JSON.stringify(SERVER_MODE_ID)};\n${code}`,
-            map: null,
-          };
-        }
-        return undefined;
+      transform: transformHook,
+      resolveId: {
+        filter: {
+          id: /^virtual:@analogjs\/platform\/server-mode$/,
+        },
+        handler(id) {
+          return id === SERVER_MODE_ID ? RESOLVED_SERVER_MODE_ID : undefined;
+        },
       },
-      resolveId(id) {
-        return id === SERVER_MODE_ID ? RESOLVED_SERVER_MODE_ID : undefined;
-      },
-      load(id) {
-        return id === RESOLVED_SERVER_MODE_ID
-          ? 'globalThis.ngServerMode = true;\nexport {};\n'
-          : undefined;
+      load: {
+        filter: {
+          // eslint-disable-next-line no-control-regex
+          id: /^\0virtual:@analogjs\/platform\/server-mode$/,
+        },
+        handler(id) {
+          return id === RESOLVED_SERVER_MODE_ID
+            ? 'globalThis.ngServerMode = true;\nexport {};\n'
+            : undefined;
+        },
       },
     },
   ];

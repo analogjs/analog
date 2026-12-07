@@ -22,10 +22,28 @@ function transform(
     root: '/ws/app',
     command: command ?? 'build',
   });
-  return (plugin.transform as any).call(plugin, code, id, { ssr: !!ssr });
+  const hook = plugin.transform as {
+    filter: { id: RegExp };
+    handler: (...args: any[]) => any;
+  };
+  return hook.handler.call(plugin, code, id, { ssr: !!ssr });
 }
 
 describe('clearClientPageEndpointsPlugin', () => {
+  it('filters transform calls to .server.ts modules on POSIX and Windows paths', () => {
+    const plugin = clearClientPageEndpointsPlugin();
+    const filterId = (plugin.transform as { filter: { id: RegExp } }).filter.id;
+
+    expect(filterId.test('/ws/app/src/app/pages/index.server.ts')).toBe(true);
+    expect(filterId.test('C:\\ws\\app\\src\\app\\pages\\index.server.ts')).toBe(
+      true,
+    );
+    expect(filterId.test('/ws/app/src/app/catalog.service.ts')).toBe(false);
+    expect(filterId.test('/ws/app/src/app/pages/index.server.ts?v=1')).toBe(
+      false,
+    );
+  });
+
   it('stamps ids into the SSR module while keeping the handler', () => {
     const result = transform(
       SERVER_FN_MODULE,

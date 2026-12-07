@@ -283,8 +283,25 @@ describe('content plugin', () => {
     const contentFilePlugin = contentPlugin({ highlighter: 'prism' }).find(
       (p) => p.name === 'analogjs-content-file',
     )!;
+    const loadHook = contentFilePlugin.load as {
+      filter: { id: RegExp };
+      handler: (id: string) => Promise<string | undefined>;
+    };
 
-    const code = (await (contentFilePlugin.load as any).call(
+    expect(
+      loadHook.filter.id.test('/src/content/post.md?analog-content-file=true'),
+    ).toBe(true);
+    expect(
+      loadHook.filter.id.test(
+        'C:\\ws\\src\\content\\post.md?foo=1&analog-content-file=true',
+      ),
+    ).toBe(true);
+    expect(loadHook.filter.id.test('/src/content/post.md')).toBe(false);
+    expect(
+      loadHook.filter.id.test('/src/content/post.md?analog-content-list=true'),
+    ).toBe(false);
+
+    const code = (await loadHook.handler.call(
       contentFilePlugin,
       '/src/content/post.md?analog-content-file=true',
     )) as string;

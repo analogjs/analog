@@ -4,9 +4,29 @@ import { pageEndpointsPlugin } from './page-endpoints-plugin';
 
 describe('pageEndpointsPlugin', () => {
   const plugin = pageEndpointsPlugin();
+  const transformHook = plugin.transform as {
+    filter: { id: RegExp };
+    handler: (
+      code: string,
+      id: string,
+    ) => Promise<{ code: string; map: null } | undefined>;
+  };
+
+  it('filters transform calls to .server.ts files under pages directories', () => {
+    const filterId = transformHook.filter.id;
+
+    expect(filterId.test('/src/app/pages/index.server.ts')).toBe(true);
+    expect(filterId.test('C:\\ws\\src\\app\\pages\\index.server.ts')).toBe(
+      true,
+    );
+    expect(filterId.test('/libs/shared/src/pages/about.server.ts')).toBe(true);
+    expect(filterId.test('/src/app/services/auth.server.ts')).toBe(false);
+    expect(filterId.test('/src/app/pages/index.ts')).toBe(false);
+    expect(filterId.test('/src/app/pages/index.server.ts?v=1')).toBe(false);
+  });
 
   it('uses Nitro runtime $fetch instead of a private nitro import', async () => {
-    const result = await plugin.transform?.(
+    const result = await transformHook.handler(
       `export const load = () => ({ ok: true });`,
       '/src/app/pages/index.server.ts',
     );
@@ -23,7 +43,7 @@ describe('pageEndpointsPlugin', () => {
   });
 
   it('generates a default load when only action is exported', async () => {
-    const result = await plugin.transform?.(
+    const result = await transformHook.handler(
       `export const action = () => ({ saved: true });`,
       '/src/app/pages/index.server.ts',
     );
@@ -36,7 +56,7 @@ describe('pageEndpointsPlugin', () => {
   });
 
   it('uses both exports when load and action are provided', async () => {
-    const result = await plugin.transform?.(
+    const result = await transformHook.handler(
       `export const load = () => ({ ok: true });\nexport const action = () => ({ saved: true });`,
       '/src/app/pages/index.server.ts',
     );
@@ -50,7 +70,7 @@ describe('pageEndpointsPlugin', () => {
   });
 
   it('generates default load and action when neither is exported', async () => {
-    const result = await plugin.transform?.(
+    const result = await transformHook.handler(
       `export const helper = () => 42;`,
       '/src/app/pages/index.server.ts',
     );
@@ -63,7 +83,7 @@ describe('pageEndpointsPlugin', () => {
   });
 
   it('skips files that are not .server.ts', async () => {
-    const result = await plugin.transform?.(
+    const result = await transformHook.handler(
       `export const load = () => ({ ok: true });`,
       '/src/app/pages/index.ts',
     );
@@ -72,7 +92,7 @@ describe('pageEndpointsPlugin', () => {
   });
 
   it('safe-accesses event.context for params (handles internal fetchWithEvent dispatches)', async () => {
-    const result = await plugin.transform?.(
+    const result = await transformHook.handler(
       `export const load = () => ({ ok: true });`,
       '/src/app/pages/index.server.ts',
     );
@@ -83,7 +103,7 @@ describe('pageEndpointsPlugin', () => {
   });
 
   it('skips .server.ts files outside /pages/', async () => {
-    const result = await plugin.transform?.(
+    const result = await transformHook.handler(
       `export const load = () => ({ ok: true });`,
       '/src/app/services/auth.server.ts',
     );
