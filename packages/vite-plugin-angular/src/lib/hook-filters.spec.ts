@@ -25,7 +25,7 @@ function toPatternList(
   value: string | RegExp | readonly (string | RegExp)[] | undefined,
 ): readonly (string | RegExp)[] | undefined {
   if (value === undefined) return undefined;
-  return Array.isArray(value) ? value : [value];
+  return typeof value === 'string' || value instanceof RegExp ? [value] : value;
 }
 
 function matchesPattern(pattern: string | RegExp, id: string): boolean {
