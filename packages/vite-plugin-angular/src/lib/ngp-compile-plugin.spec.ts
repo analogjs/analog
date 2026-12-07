@@ -24,6 +24,7 @@ import type {
   TypeCheckerFactory,
 } from '../index.js';
 import { angular, type PluginOptions } from './angular-vite-plugin';
+import { findNgpCompileApi, type NgpSourceFormat } from './ngp-compile-api';
 
 describe('compilation selection', () => {
   it.each<{ options: PluginOptions; name: string }>([
@@ -159,23 +160,28 @@ describe('NGP type checker factories', () => {
       files?: Record<string, string>;
       disableTypeChecking?: boolean;
       backgroundTypeChecking?: boolean;
+      sourceFormat?: NgpSourceFormat;
     } = {},
   ) {
     const tsconfig = writeProject(options.files);
+    const plugins = angular({
+      compilation: 'ngp',
+      jit: false,
+      tsconfig,
+      disableTypeChecking: options.disableTypeChecking,
+      backgroundTypeChecking: options.backgroundTypeChecking,
+      typeChecker,
+    });
+    if (options.sourceFormat) {
+      findNgpCompileApi(plugins)!.registerSourceFormat(options.sourceFormat);
+    }
     server = await createServer({
       configFile: false,
       root,
       logLevel: 'silent',
       server: { middlewareMode: true, ws: false, watch: null },
       optimizeDeps: { noDiscovery: true },
-      plugins: angular({
-        compilation: 'ngp',
-        jit: false,
-        tsconfig,
-        disableTypeChecking: options.disableTypeChecking,
-        backgroundTypeChecking: options.backgroundTypeChecking,
-        typeChecker,
-      }),
+      plugins,
     });
     return tsconfig;
   }
@@ -368,11 +374,13 @@ describe('NGP type checker factories', () => {
   it('clears the error overlay when a file reported in the background checks clean', async () => {
     outsideVitest();
     let broken = true;
+    const cleanCheck = Promise.withResolvers<void>();
     await serve(
       () => ({
         updateDocument: vi.fn(),
         closeDocument: vi.fn(),
         async getDiagnostics() {
+          if (!broken) await cleanCheck.promise;
           return new Map(
             broken
               ? [
@@ -404,10 +412,175 @@ describe('NGP type checker factories', () => {
     });
     server.moduleGraph.invalidateAll();
     await server.transformRequest('/app.ts');
+    const messagesBeforeClean = sent.mock.calls.length;
+    cleanCheck.resolve();
+    expect(messagesBeforeClean).toBe(1);
 
     await vi.waitFor(() =>
       expect(sent).toHaveBeenLastCalledWith({ type: 'update', updates: [] }),
     );
+  });
+
+  it('shows the latest changed diagnostic and falls back to another open error', async () => {
+    outsideVitest();
+    const errors = new Map<string, string>();
+    await serve(
+      () => ({
+        updateDocument: vi.fn(),
+        closeDocument: vi.fn(),
+        async getDiagnostics(files) {
+          const diagnostics = new Map<string, TypeCheckerDiagnostic[]>();
+          for (const file of files) {
+            const message = errors.get(file);
+            if (message) {
+              diagnostics.set(file, [
+                { line: 0, character: 1, code: 2322, message },
+              ]);
+            }
+          }
+          return diagnostics;
+        },
+        close: vi.fn(),
+      }),
+      {
+        files: { 'a.ts': source, 'b.ts': source },
+        backgroundTypeChecking: true,
+      },
+    );
+    const a = resolve(root, 'a.ts');
+    const b = resolve(root, 'b.ts');
+    const sent = vi.spyOn(server.ws, 'send');
+    const showed = (message: string) =>
+      vi.waitFor(() =>
+        expect(sent).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            type: 'error',
+            err: expect.objectContaining({
+              message: expect.stringContaining(message),
+            }),
+          }),
+        ),
+      );
+
+    errors.set(a, 'First A error');
+    await server.transformRequest('/a.ts');
+    await showed('First A error');
+    errors.set(b, 'B error');
+    await server.transformRequest('/b.ts');
+    await showed('B error');
+
+    errors.set(a, 'New A error');
+    writeFileSync(a, 'export const value = 2;\n');
+    server.moduleGraph.invalidateAll();
+    await server.transformRequest('/a.ts');
+    await showed('New A error');
+
+    errors.delete(a);
+    writeFileSync(a, 'export const value = 3;\n');
+    server.moduleGraph.invalidateAll();
+    await server.transformRequest('/a.ts');
+    await showed('B error');
+  });
+
+  it('discards a compilation that began before a watched file changed', async () => {
+    outsideVitest();
+    const api = await import(
+      new URL('../../ngp/api.mjs', import.meta.url).href
+    );
+    const processFile = api.HybridCompiler.prototype.processFile;
+    const compiling = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const spy = vi.spyOn(api.HybridCompiler.prototype, 'processFile');
+    spy.mockImplementationOnce(function (this: unknown, ...args: unknown[]) {
+      compiling.resolve();
+      return resume.promise.then(() => processFile.apply(this, args));
+    });
+    const createChecker = vi.fn(() => ({
+      updateDocument: vi.fn(),
+      closeDocument: vi.fn(),
+      getDiagnostics: vi.fn(async () => new Map()),
+      close: vi.fn(),
+    }));
+
+    try {
+      await serve(createChecker, { backgroundTypeChecking: true });
+      const app = resolve(root, 'app.ts');
+      const transform = server.transformRequest('/app.ts');
+      await Promise.race([
+        compiling.promise,
+        transform.then(() => {
+          throw new Error('The transform did not use the NGP compiler');
+        }),
+      ]);
+      await server.environments.client.pluginContainer.watchChange(app, {
+        event: 'update',
+      });
+      resume.resolve();
+      await transform;
+      await new Promise<void>((done) => setImmediate(done));
+
+      expect(createChecker).not.toHaveBeenCalled();
+    } finally {
+      resume.resolve();
+      spy.mockRestore();
+    }
+  });
+
+  it('clears a registered source file’s reported error when it is deleted', async () => {
+    outsideVitest();
+    await serve(
+      () => ({
+        updateDocument: vi.fn(),
+        closeDocument: vi.fn(),
+        async getDiagnostics() {
+          return new Map([
+            [
+              resolve(root, 'widget.tsrx.ts'),
+              [{ line: 0, character: 1, code: 2322, message: 'Widget error' }],
+            ],
+          ]);
+        },
+        close: vi.fn(),
+      }),
+      {
+        files: { 'app.ts': "import './widget.tsrx';", 'widget.tsrx': source },
+        backgroundTypeChecking: true,
+        sourceFormat: {
+          name: 'tsrx',
+          test: (path) => path.endsWith('.tsrx'),
+          include: '**/*.tsrx',
+          toScanSource: (code) => code,
+          async lower(code) {
+            return {
+              code,
+              mapToSource: (map) =>
+                typeof map === 'string' ? JSON.parse(map) : map,
+              toSourceLocation: (line, column) => ({ line, column }),
+            };
+          },
+        },
+      },
+    );
+    const widget = resolve(root, 'widget.tsrx');
+    const sent = vi.spyOn(server.ws, 'send');
+    await server.transformRequest('/widget.tsrx');
+    await vi.waitFor(() =>
+      expect(sent).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          type: 'error',
+          err: expect.objectContaining({
+            id: normalizePath(resolve(root, 'widget.tsrx.ts')),
+          }),
+        }),
+      ),
+    );
+
+    rmSync(widget);
+    await server.environments.client.pluginContainer.watchChange(widget, {
+      event: 'delete',
+    });
+
+    expect(sent).toHaveBeenLastCalledWith({ type: 'update', updates: [] });
   });
 
   it('does not report the in-flight check of a file changed before it settles', async () => {

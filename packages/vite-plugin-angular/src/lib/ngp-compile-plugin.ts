@@ -274,8 +274,8 @@ export function ngpCompilePlugin(
   let analyzer: NgpAnalyzer | undefined;
   let compiler: NgpCompiler | undefined;
   let typeChecker: NgpTypeChecker | undefined;
-  /** The newest background check of each file; only its result is reported. */
-  const backgroundChecks = new Map<string, Promise<string[]>>();
+  /** The most recent compilation eligible to report errors for each file. */
+  const backgroundChecks = new Map<string, symbol>();
   /** Each file's reported background type errors, until a newer check of it is clean. */
   const backgroundErrors = new Map<string, string>();
   let api: NgpApi;
@@ -779,11 +779,33 @@ export function ngpCompilePlugin(
     return context;
   }
 
+  function backgroundTypeChecking(): boolean {
+    return (
+      watchMode && options.backgroundTypeChecking === true && !options.isTest
+    );
+  }
+
+  function beginBackgroundCheck(key: string): symbol | undefined {
+    if (!backgroundTypeChecking() || options.disableTypeChecking === true)
+      return;
+    const check = Symbol();
+    backgroundChecks.set(key, check);
+    return check;
+  }
+
   async function checkTypes(
     filePath: string,
     sourceCode: string,
     tcbCode?: string | null,
+    backgroundCheck?: symbol,
   ): Promise<void> {
+    const key = backgroundTypeChecking() ? checkKey(filePath) : undefined;
+    if (
+      key &&
+      (!backgroundCheck || backgroundChecks.get(key) !== backgroundCheck)
+    ) {
+      return;
+    }
     typeChecker ??= new NgpTypeChecker(
       resolveTsConfigPath(),
       options.typeChecker,
@@ -803,11 +825,9 @@ export function ngpCompilePlugin(
       return;
     }
     const check = typeChecker.checkFile(filePath, sourceCode, tcbCode);
-    if (options.backgroundTypeChecking && !options.isTest) {
-      const key = checkKey(filePath);
-      backgroundChecks.set(key, check);
+    if (key) {
       const settle = (message: string | undefined) => {
-        if (backgroundChecks.get(key) !== check) return;
+        if (backgroundChecks.get(key) !== backgroundCheck) return;
         backgroundChecks.delete(key);
         reportBackgroundCheck(key, message);
       };
@@ -847,7 +867,10 @@ export function ngpCompilePlugin(
       backgroundErrors.delete(key);
     } else {
       const known = [...backgroundErrors.values()].includes(message);
-      backgroundErrors.set(key, message);
+      if (previous !== message) {
+        backgroundErrors.delete(key);
+        backgroundErrors.set(key, message);
+      }
       if (!known) resolvedConfig.logger.error(message, { timestamp: true });
     }
     refreshErrorOverlay();
@@ -870,13 +893,6 @@ export function ngpCompilePlugin(
         plugin: '@analogjs/vite-plugin-angular-ngp',
       },
     });
-  }
-
-  /** A changed file's in-flight check and reported errors describe text it no longer has. */
-  function forgetBackgroundCheck(filePath: string): void {
-    const key = checkKey(filePath);
-    backgroundChecks.delete(key);
-    if (backgroundErrors.delete(key)) refreshErrorOverlay();
   }
 
   async function processFile(
@@ -920,6 +936,8 @@ export function ngpCompilePlugin(
     if (!filesByPath.has(normPath)) return undefined;
     let task = output.get(normPath);
     if (!task) {
+      const key = backgroundTypeChecking() ? checkKey(normPath) : normPath;
+      const backgroundCheck = beginBackgroundCheck(key);
       task = (async () => {
         // Analyzer updates queued before this compile land first
         await pending;
@@ -945,10 +963,18 @@ export function ngpCompilePlugin(
             fromAnalyzerPath(file.filePath),
             content,
             result.tcb?.code,
+            backgroundCheck,
           );
         }
         return result;
       })();
+      if (backgroundCheck) {
+        void task.catch(() => {
+          if (backgroundChecks.get(key) === backgroundCheck) {
+            backgroundChecks.delete(key);
+          }
+        });
+      }
       output.set(normPath, task);
     }
     return task;
@@ -1099,8 +1125,13 @@ export function ngpCompilePlugin(
           });
         // A background checker orders the change before later checks itself, so the dev
         // server need not wait behind checks still running to recompile the file.
-        if (watchMode && options.backgroundTypeChecking && !options.isTest) {
-          forgetBackgroundCheck(id);
+        if (backgroundTypeChecking()) {
+          const programFile = programFileOf(canonicalPath(id)) ?? id;
+          const key = checkKey(programFile);
+          backgroundChecks.delete(key);
+          if (event === 'delete' && backgroundErrors.delete(key)) {
+            refreshErrorOverlay();
+          }
         } else {
           await notified;
         }
@@ -1198,6 +1229,10 @@ export function ngpCompilePlugin(
       ) {
         return;
       }
+      const backgroundCheck =
+        !sourceFormat && !filesByPath.has(filePath) && backgroundTypeChecking()
+          ? beginBackgroundCheck(checkKey(filePath))
+          : undefined;
       await pending;
       let lowered: NgpLoweredModule | undefined;
       let compiledFile = filePath;
@@ -1270,7 +1305,7 @@ export function ngpCompilePlugin(
           `${filePath} is not part of the TypeScript program of ${resolveTsConfigPath()}. Import it, or add it to the tsconfig's \`include\`.`,
         );
       } else if (!result && options.disableTypeChecking !== true) {
-        await checkTypes(filePath, code);
+        await checkTypes(filePath, code, undefined, backgroundCheck);
       }
       let source = result?.magicString.toString() ?? code;
       if (result) {
@@ -1368,6 +1403,8 @@ export function ngpCompilePlugin(
       await pending.catch(() => undefined);
       if (watchMode) await Promise.allSettled(output.values());
       if (activeBuilds > 0) return;
+      backgroundChecks.clear();
+      backgroundErrors.clear();
       const checker = typeChecker;
       if (watchMode) {
         await checker?.close().catch((error) => {
