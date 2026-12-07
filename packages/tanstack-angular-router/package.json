@@ -45,7 +45,6 @@
     "@testing-library/angular": "catalog:",
     "@testing-library/dom": "catalog:",
     "@testing-library/jest-dom": "catalog:",
-    "ng-packagr": "catalog:",
     "typescript": "catalog:",
     "zod": "catalog:"
   },
@@ -55,10 +54,10 @@
     "./package.json": {
       "default": "./package.json"
     },
-    ".": {
-      "types": "./dist/types/src/index.d.ts",
-      "import": "./dist/fesm2022/analogjs-tanstack-angular-router.mjs",
-      "default": "./dist/fesm2022/analogjs-tanstack-angular-router.mjs"
-    }
+    ".": "./src/index.ts"
+  },
+  "publishConfig": {
+    "directory": "dist",
+    "linkDirectory": true
   }
 }

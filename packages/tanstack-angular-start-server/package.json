@@ -28,10 +28,10 @@
     "./package.json": {
       "default": "./package.json"
     },
-    ".": {
-      "types": "./dist/types/src/index.d.ts",
-      "import": "./dist/fesm2022/analogjs-tanstack-angular-start-server.mjs",
-      "default": "./dist/fesm2022/analogjs-tanstack-angular-start-server.mjs"
-    }
+    ".": "./src/index.ts"
+  },
+  "publishConfig": {
+    "directory": "dist",
+    "linkDirectory": true
   }
 }

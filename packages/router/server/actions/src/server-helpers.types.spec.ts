@@ -7,7 +7,7 @@ import { expect, it } from 'vitest';
 it('preserves schema inference in the built server actions entry point', () => {
   const filename = resolve(
     import.meta.dirname,
-    '../../../typed-server-helpers-consumer.ts',
+    '../../../dist/typed-server-helpers-consumer.ts',
   );
   const source = `
     import { defineAction, defineApiRoute, json, type InferRouteBody, type InferRouteQuery, type InferRouteResult, type PageServerAction, type StandardSchemaV1 } from '@analogjs/router/server/actions';

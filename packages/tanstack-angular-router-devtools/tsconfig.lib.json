@@ -19,7 +19,6 @@
     "**/*.test.ts",
     "**/setup-tests.ts",
     "oxlint.config.ts",
-    "vite.config.lib.ts",
     "vite.config.ts"
   ],
   "include": ["src/**/*.ts"]

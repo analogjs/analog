@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -8,13 +8,14 @@ import { routerPlugin } from './router-plugin.js';
 describe('compiled content package discovery', () => {
   const workspaceRoot = resolve(import.meta.dirname, '../../../..');
   const root = resolve(workspaceRoot, 'apps/docs-analog');
-  const code = readFileSync(
-    resolve(
-      workspaceRoot,
-      'packages/content/dist/fesm2022/content-list-loader.mjs',
-    ),
-    'utf8',
+  const fesmDir = resolve(workspaceRoot, 'packages/content/dist/fesm2022');
+  const contentLoaderChunk = readdirSync(fesmDir).find(
+    (file) => file.startsWith('content-list-loader') && file.endsWith('.mjs'),
   );
+  if (!contentLoaderChunk) {
+    throw new Error(`Could not find content-list-loader chunk in ${fesmDir}`);
+  }
+  const code = readFileSync(resolve(fesmDir, contentLoaderChunk), 'utf8');
 
   it('populates the content list after library bundling', () => {
     const plugin = contentPlugin().find(

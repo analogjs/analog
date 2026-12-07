@@ -68,7 +68,6 @@
     "buildTooling": [
       "{workspaceRoot}/pnpm-workspace.yaml",
       "{workspaceRoot}/tools/build/**/*",
-      "{workspaceRoot}/tools/scripts/build-lib.mts",
       "{workspaceRoot}/tools/scripts/verify-package-artifacts.mts",
       "{workspaceRoot}/tools/scripts/copy-src-assets.mts"
     ],

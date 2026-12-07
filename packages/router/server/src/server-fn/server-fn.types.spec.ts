@@ -7,7 +7,7 @@ import { expect, it } from 'vitest';
 it('excludes Response from the serverFn result type in the built entry points', () => {
   const filename = resolve(
     import.meta.dirname,
-    '../../../typed-server-fn-consumer.ts',
+    '../../../dist/typed-server-fn-consumer.ts',
   );
   const source = `
     import { injectServerFn, injectServerFnMutation } from '@analogjs/router';
