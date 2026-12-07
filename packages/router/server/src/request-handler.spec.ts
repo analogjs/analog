@@ -186,6 +186,86 @@ describe('createAnalogRequestHandler', () => {
     expect(response?.headers.get('x-load')).toBeNull();
   });
 
+  it('passes an h3 v1 event backed by the Request and Node context to page endpoints', async () => {
+    let receivedEvent:
+      | {
+          node?: { req?: IncomingMessage; res?: ServerResponse };
+          web?: { request?: Request; url?: URL };
+          context?: { params?: Record<string, string> };
+        }
+      | undefined;
+    ANALOG_SERVER_MANIFEST.pageEndpoints = {
+      '/api/_analog/pages/users/:id': async () => ({
+        load: ({ event }: { event: typeof receivedEvent }) => {
+          receivedEvent = event;
+          return { ok: true };
+        },
+      }),
+    };
+    const context = nodeContext();
+    const request = new Request(`${origin}/api/_analog/pages/users/42`);
+
+    const response = await createAnalogRequestHandler()(request, context);
+
+    expect(await response?.json()).toEqual({ ok: true });
+    expect(receivedEvent?.node?.req).toBe(context.req);
+    expect(receivedEvent?.node?.res).toBe(context.res);
+    expect(receivedEvent?.web?.request).toBe(request);
+    expect(receivedEvent?.web?.url?.href).toBe(request.url);
+    expect(receivedEvent?.context?.params).toEqual({ id: '42' });
+  });
+
+  it('constructs an h3 v2 H3Event when h3 does not export createEvent', async () => {
+    class H3V2Event {
+      context: Record<string, unknown> = {};
+      constructor(readonly req: Request) {}
+    }
+
+    vi.resetModules();
+    vi.doMock('h3', async () => {
+      const actual = await vi.importActual<typeof import('h3')>('h3');
+      return {
+        eventHandler: actual.eventHandler,
+        getRouterParam: actual.getRouterParam,
+        readBody: actual.readBody,
+        H3Event: H3V2Event,
+      };
+    });
+
+    try {
+      const { createAnalogRequestHandler: createHandler } =
+        await import('./request-handler');
+      const { ANALOG_SERVER_MANIFEST: freshManifest } =
+        await import('./server-manifest');
+
+      let receivedEvent: unknown;
+      Object.assign(freshManifest, manifest, {
+        pageEndpoints: {
+          '/api/_analog/pages/users/:id': async () => ({
+            load: ({ event }: { event: unknown }) => {
+              receivedEvent = event;
+              return { ok: true };
+            },
+          }),
+        },
+      });
+
+      const request = new Request(`${origin}/api/_analog/pages/users/99`);
+      const response = await createHandler()(request, nodeContext());
+
+      expect(await response?.json()).toEqual({ ok: true });
+      expect(receivedEvent).toBeInstanceOf(H3V2Event);
+      expect((receivedEvent as H3V2Event).req).toBe(request);
+      expect((receivedEvent as H3V2Event).context['params']).toEqual({
+        id: '99',
+      });
+      expect('web' in (receivedEvent as object)).toBe(false);
+    } finally {
+      vi.doUnmock('h3');
+      vi.resetModules();
+    }
+  });
+
   it('serves same-origin server fetches in-process, whatever the Host', async () => {
     const network = vi
       .spyOn(globalThis, 'fetch')
