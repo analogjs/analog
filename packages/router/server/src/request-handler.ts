@@ -186,6 +186,8 @@ async function callPageEndpoint(
     : Response.json(result ?? {}, { status: context.res.statusCode });
 }
 
+type H3CreateEvent = (req: IncomingMessage, res: ServerResponse) => h3.H3Event;
+
 /**
  * Page endpoints receive an h3 event, backed by the `Request` so it is the
  * one body source: h3 v1 reads `event.web.request`, h3 v2 wraps the request.
@@ -195,10 +197,17 @@ function pageEndpointEvent(
   url: URL,
   context: AnalogRequestContext,
 ): h3.H3Event {
+  // Look up v1's `createEvent` dynamically so static ESM bundlers like Rolldown
+  // do not emit [IMPORT_IS_UNDEFINED] when bundling against h3 v2.
   if ('createEvent' in h3) {
-    const event = h3.createEvent(context.req, context.res);
-    event.web = { request, url };
-    return event;
+    const createEvent = Reflect.get(h3, 'createEvent') as
+      | H3CreateEvent
+      | undefined;
+    if (typeof createEvent === 'function') {
+      const event = createEvent(context.req, context.res);
+      event.web = { request, url };
+      return event;
+    }
   }
   const { H3Event } = h3 as unknown as {
     H3Event: new (request: Request) => h3.H3Event;
