@@ -1,5 +1,9 @@
 import * as vite from 'vite';
 
+const CSS_EXTENSION_RE = /\.css(?:\?|$)/;
+// eslint-disable-next-line no-control-regex
+const NON_BARE_CSS_SPECIFIER_RE = /^(?:[./\0]|[A-Za-z]:\/|(?:data|virtual):)/;
+
 type CssResolver = (
   id: string,
   importer: string | undefined,
@@ -109,35 +113,36 @@ export function cssExtensionStyleResolverPlugin(): vite.Plugin {
       );
     },
 
-    async resolveId(id, importer) {
-      if (!resolveCss) return null;
+    resolveId: {
+      filter: {
+        id: {
+          include: CSS_EXTENSION_RE,
+          exclude: NON_BARE_CSS_SPECIFIER_RE,
+        },
+      },
+      async handler(id, importer) {
+        if (!resolveCss) return null;
 
-      // Skip non-bare specifiers — relative, absolute, virtual, and
-      // data-URI imports don't consult package exports, so the `style`
-      // condition is irrelevant for them.
-      if (
-        id.startsWith('.') ||
-        id.startsWith('/') ||
-        /^[A-Za-z]:\//.test(id) ||
-        id.startsWith('\0') ||
-        id.startsWith('data:') ||
-        id.startsWith('virtual:')
-      ) {
-        return null;
-      }
+        // Skip non-bare specifiers — relative, absolute, virtual, and
+        // data-URI imports don't consult package exports, so the `style`
+        // condition is irrelevant for them.
+        if (NON_BARE_CSS_SPECIFIER_RE.test(id)) {
+          return null;
+        }
 
-      // Only fire on `.css` requests (with optional query, e.g. `?inline`,
-      // `?module`). Non-CSS bare specifiers go through Vite's normal
-      // resolver chain unchanged, which is critical for packages whose
-      // exports include both `style` and `import`/`default` — e.g.
-      // `tailwindcss-primeui`, where `@plugin` resolution must land on
-      // the JS file, not the CSS file.
-      if (!/\.css(?:\?|$)/.test(id)) return null;
+        // Only fire on `.css` requests (with optional query, e.g. `?inline`,
+        // `?module`). Non-CSS bare specifiers go through Vite's normal
+        // resolver chain unchanged, which is critical for packages whose
+        // exports include both `style` and `import`/`default` — e.g.
+        // `tailwindcss-primeui`, where `@plugin` resolution must land on
+        // the JS file, not the CSS file.
+        if (!CSS_EXTENSION_RE.test(id)) return null;
 
-      const env = (this as unknown as { environment?: { name: string } })
-        .environment;
-      const resolved = await resolveCss(id, importer, env);
-      return resolved ?? null;
+        const env = (this as unknown as { environment?: { name: string } })
+          .environment;
+        const resolved = await resolveCss(id, importer, env);
+        return resolved ?? null;
+      },
     },
   };
 }

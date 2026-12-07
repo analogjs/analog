@@ -66,21 +66,28 @@ export function encapsulationPlugin(): Plugin {
   return {
     name: '@analogjs/vite-plugin-angular:encapsulation',
     enforce: 'post',
-    transform(code: string, id: string) {
-      if (isComponentStyleSheet(id)) {
-        const { encapsulation, componentId } = getComponentStyleSheetMeta(id);
-        if (encapsulation === 'emulated' && componentId) {
-          debugStylesV('applying emulated view encapsulation (post)', {
-            stylesheet: id.split('?')[0],
-            componentId,
-          });
-          const encapsulated = encapsulateViteCssOutput(code, componentId);
-          return {
-            code: encapsulated,
-            map: null,
-          };
+    transform: {
+      filter: {
+        id: COMPONENT_STYLE_SHEET_RE,
+      },
+      handler(code: string, id: string) {
+        if (isComponentStyleSheet(id)) {
+          const { encapsulation, componentId } = getComponentStyleSheetMeta(id);
+          if (encapsulation === 'emulated' && componentId) {
+            debugStylesV('applying emulated view encapsulation (post)', {
+              stylesheet: id.split('?')[0],
+              componentId,
+            });
+            const encapsulated = encapsulateViteCssOutput(code, componentId);
+            return {
+              code: encapsulated,
+              map: null,
+            };
+          }
         }
-      }
+
+        return undefined;
+      },
     },
   };
 }

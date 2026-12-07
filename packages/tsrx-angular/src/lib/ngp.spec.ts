@@ -359,7 +359,12 @@ export function Parent() @{
     const plugin = server!.config.plugins.find(
       (p) => p.name === '@analogjs/vite-plugin-angular-ngp',
     )!;
-    await (plugin.transform as any).call(
+    const transformHook = plugin.transform as any;
+    const transformHandler =
+      typeof transformHook === 'function'
+        ? transformHook
+        : transformHook.handler;
+    await transformHandler.call(
       {
         resolve: (id: string, importer: string) =>
           server!.pluginContainer.resolveId(id, importer),

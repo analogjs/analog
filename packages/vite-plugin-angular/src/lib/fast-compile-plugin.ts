@@ -53,7 +53,9 @@ import {
   type TransformFilter,
 } from './analog-plugin-interop.js';
 import {
+  LOAD_ANGULAR_VIRTUAL_ID_RE,
   loadAngularVirtualModule,
+  RESOLVE_ANGULAR_VIRTUAL_ID_RE,
   resolveAngularVirtualId,
 } from './virtual-modules-plugin.js';
 
@@ -997,20 +999,30 @@ export function fastCompilePlugin(
       // Let Vite handle the rest — the transform hook will recompile
       return ctx.modules;
     },
-    resolveId(id, importer) {
-      return resolveAngularVirtualId(id, importer, {
-        jit: pluginOptions.jit,
-        resolvedConfig: sharedCtx?.resolvedConfig ?? resolvedConfig,
-        allowedVirtualRawPaths,
-      });
+    resolveId: {
+      filter: {
+        id: RESOLVE_ANGULAR_VIRTUAL_ID_RE,
+      },
+      handler(id, importer) {
+        return resolveAngularVirtualId(id, importer, {
+          jit: pluginOptions.jit,
+          resolvedConfig: sharedCtx?.resolvedConfig ?? resolvedConfig,
+          allowedVirtualRawPaths,
+        });
+      },
     },
-    async load(id) {
-      return loadAngularVirtualModule(
-        this,
-        id,
-        sharedCtx?.resolvedConfig ?? resolvedConfig,
-        allowedVirtualRawPaths,
-      );
+    load: {
+      filter: {
+        id: LOAD_ANGULAR_VIRTUAL_ID_RE,
+      },
+      async handler(id) {
+        return loadAngularVirtualModule(
+          this,
+          id,
+          sharedCtx?.resolvedConfig ?? resolvedConfig,
+          allowedVirtualRawPaths,
+        );
+      },
     },
     transform: {
       filter: {
