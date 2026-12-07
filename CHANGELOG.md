@@ -1,3 +1,9 @@
+# [3.1.0-beta.24](https://github.com/analogjs/analog/compare/v3.1.0-beta.23...v3.1.0-beta.24) (2026-12-07)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** unwrap defaulted constructor params for fastCompile DI ([#2954](https://github.com/analogjs/analog/issues/2954)) ([2737194](https://github.com/analogjs/analog/commit/27371942e266198549147fe2b4376d633530fad3))
+
 # [3.1.0-beta.23](https://github.com/analogjs/analog/compare/v3.1.0-beta.22...v3.1.0-beta.23) (2026-12-06)
 
 ### Bug Fixes
