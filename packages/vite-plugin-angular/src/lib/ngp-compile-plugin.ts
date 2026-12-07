@@ -274,6 +274,8 @@ export function ngpCompilePlugin(
   let analyzer: NgpAnalyzer | undefined;
   let compiler: NgpCompiler | undefined;
   let typeChecker: NgpTypeChecker | undefined;
+  /** The newest background check of each file; only its result is reported. */
+  const backgroundChecks = new Map<string, Promise<string[]>>();
   let api: NgpApi;
   let toAnalyzerPath = (path: string) => path;
   let fromAnalyzerPath = vite.normalizePath;
@@ -798,14 +800,42 @@ export function ngpCompilePlugin(
       typeChecker.queueFile(filePath, sourceCode, tcbCode);
       return;
     }
-    const typeErrors = await typeChecker.checkFile(
-      filePath,
-      sourceCode,
-      tcbCode,
-    );
+    const check = typeChecker.checkFile(filePath, sourceCode, tcbCode);
+    if (options.backgroundTypeChecking) {
+      backgroundChecks.set(filePath, check);
+      check.then(
+        (typeErrors) => {
+          if (backgroundChecks.get(filePath) !== check) return;
+          backgroundChecks.delete(filePath);
+          if (typeErrors.length)
+            reportTypeError(filePath, typeErrors.join('\n'));
+        },
+        (error: unknown) => {
+          if (backgroundChecks.get(filePath) !== check) return;
+          backgroundChecks.delete(filePath);
+          reportTypeError(filePath, String(error));
+        },
+      );
+      return;
+    }
+    const typeErrors = await check;
     if (typeErrors.length) {
       throw new Error(typeErrors.join('\n'));
     }
+  }
+
+  /** Reports a background check's errors to the terminal and the error overlay. */
+  function reportTypeError(filePath: string, message: string): void {
+    resolvedConfig.logger.error(message, { timestamp: true });
+    devServer?.ws.send({
+      type: 'error',
+      err: {
+        message,
+        stack: '',
+        id: filePath,
+        plugin: '@analogjs/vite-plugin-angular-ngp',
+      },
+    });
   }
 
   async function processFile(
@@ -1020,10 +1050,15 @@ export function ngpCompilePlugin(
     // Runs on the dev server with or without HMR, and in `vite build --watch`
     async watchChange(id, { event }) {
       if (!watchMode || this.environment.name === 'client') {
-        await typeChecker?.notifyFileChanged(id, event).catch((error) => {
-          if (!watchMode) throw error;
-          resolvedConfig.logger.error(String(error));
-        });
+        const notified = typeChecker
+          ?.notifyFileChanged(id, event)
+          .catch((error) => {
+            if (!watchMode) throw error;
+            resolvedConfig.logger.error(String(error));
+          });
+        // A background checker orders the change before later checks itself, so the dev
+        // server need not wait behind checks still running to recompile the file.
+        if (!(watchMode && options.backgroundTypeChecking)) await notified;
       }
       if (!analyzer || sourceFormats.length === 0) return;
       const file = canonicalPath(id);
