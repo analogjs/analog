@@ -816,7 +816,7 @@ export function fastCompilePlugin(
     enforce: 'pre' as const,
     async config(config, { command, mode }) {
       watchMode = command === 'serve';
-      const isProd = isProdMode(config.mode);
+      const isProd = isProdMode(config.mode ?? mode);
 
       if (sharedCtx) {
         sharedCtx.initConfig(config, { command, mode });

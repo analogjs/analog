@@ -81,6 +81,7 @@ import { toJitInlineStyleId } from './utils/jit-inline-styles.js';
 import {
   createDepOptimizerConfig,
   EXCLUDED_TS_EXT_REGEX,
+  isProdMode,
   TS_EXT_REGEX,
 } from './utils/plugin-config.js';
 import { getJsTransformConfigKey } from './utils/rolldown.js';
@@ -378,7 +379,7 @@ export function ngtscCompilePlugin(
     ids?: string[],
     changedFiles?: string[],
   ): Promise<void> {
-    const isProd = config.mode === 'production';
+    const isProd = isProdMode(config.mode);
     const previousProgram = nextProgram;
     const actualChangedFiles = changedFiles?.length
       ? changedFiles

@@ -1261,4 +1261,108 @@ export class App {
       }
     });
   });
+
+  describe('config() env.mode fallback (#2962)', () => {
+    function createLibFixture(): {
+      root: string;
+      devTsconfig: string;
+      prodTsconfig: string;
+    } {
+      const root = makeTempDir('analog-env-mode-');
+      const devTsconfig = resolve(root, 'tsconfig.lib.json');
+      const prodTsconfig = resolve(root, 'tsconfig.lib.prod.json');
+      writeFileSync(devTsconfig, JSON.stringify({ compilerOptions: {} }));
+      writeFileSync(prodTsconfig, JSON.stringify({ compilerOptions: {} }));
+      return { root, devTsconfig, prodTsconfig };
+    }
+
+    it('falls back to env.mode in AngularBuildContext.initConfig and preserves explicit config.mode precedence', () => {
+      const { root, devTsconfig, prodTsconfig } = createLibFixture();
+
+      vi.stubEnv('NODE_ENV', 'development');
+      vi.stubEnv('VITEST', '');
+      const prodCtx = createAngularBuildContext({
+        workspaceRoot: root,
+        jit: false,
+      });
+      const prodRes = prodCtx.initConfig(
+        { root, build: { lib: { entry: 'index.ts' } } },
+        { command: 'build', mode: 'production' },
+      );
+      expect(prodRes.isProd).toBe(true);
+      expect(prodCtx.resolveTsConfigPath()).toBe(prodTsconfig);
+
+      vi.stubEnv('NODE_ENV', 'production');
+      const devCtx = createAngularBuildContext({
+        workspaceRoot: root,
+        jit: false,
+      });
+      const devRes = devCtx.initConfig(
+        { root, mode: 'development', build: { lib: { entry: 'index.ts' } } },
+        { command: 'build', mode: 'production' },
+      );
+      expect(devRes.isProd).toBe(false);
+      expect(devCtx.resolveTsConfigPath()).toBe(devTsconfig);
+    });
+
+    it('falls back to env.mode when ngtscCompilePlugin runs via resolveConfig without userConfig.mode', async () => {
+      const { root, prodTsconfig } = createLibFixture();
+      vi.stubEnv('NODE_ENV', 'development');
+      vi.stubEnv('VITEST', '');
+
+      const ctx = createAngularBuildContext({
+        workspaceRoot: root,
+        jit: false,
+      });
+      const plugin = ngtscCompilePlugin(ctx);
+
+      await resolveConfig(
+        {
+          configFile: false,
+          root,
+          build: { lib: { entry: 'index.ts' } },
+          plugins: [plugin],
+        },
+        'build',
+        'production',
+      );
+
+      expect(ctx.resolveTsConfigPath()).toBe(prodTsconfig);
+    });
+
+    it.each([
+      ['fastCompilePlugin', fastCompilePlugin],
+      ['ngpCompilePlugin', ngpCompilePlugin],
+    ] as const)(
+      'falls back to env.mode and preserves explicit config.mode in standalone %s',
+      async (_name, createPlugin) => {
+        const { root, devTsconfig, prodTsconfig } = createLibFixture();
+        const standaloneOpts = {
+          tsconfigGetter: () => '',
+          workspaceRoot: root,
+          inlineStylesExtension: 'css',
+          jit: false,
+          liveReload: false,
+          isTest: false,
+          isAstroIntegration: false,
+        };
+
+        vi.stubEnv('NODE_ENV', 'development');
+        const prodPlugin = createPlugin(standaloneOpts);
+        await (prodPlugin.config as any)(
+          { root, build: { lib: { entry: 'index.ts' } } },
+          { command: 'build', mode: 'production' },
+        );
+        expect(prodPlugin.api.getTsConfigPath()).toBe(prodTsconfig);
+
+        vi.stubEnv('NODE_ENV', 'production');
+        const devPlugin = createPlugin(standaloneOpts);
+        await (devPlugin.config as any)(
+          { root, mode: 'development', build: { lib: { entry: 'index.ts' } } },
+          { command: 'build', mode: 'production' },
+        );
+        expect(devPlugin.api.getTsConfigPath()).toBe(devTsconfig);
+      },
+    );
+  });
 });

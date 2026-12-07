@@ -12,6 +12,7 @@ import { createRequire } from 'node:module';
 import { normalizePath, ResolvedConfig } from 'vite';
 import { globSync } from 'tinyglobby';
 import { debugEmit, debugEmitV } from './debug.js';
+import { isProdMode } from './plugin-config.js';
 
 const require = createRequire(import.meta.url);
 const ts = require('typescript');
@@ -81,7 +82,7 @@ export class TsconfigResolver {
     resolvedTsConfigPath: string,
     config: ResolvedConfig,
   ) {
-    const isProd = config.mode === 'production';
+    const isProd = isProdMode(config.mode);
     const emitSourceMaps = !isProd || !!config.build?.sourcemap;
     return compilerCli.readConfiguration(resolvedTsConfigPath, {
       suppressOutputPathCheck: true,
@@ -220,7 +221,7 @@ export class TsconfigResolver {
     resolvedTsConfigPath: string,
     config: ResolvedConfig,
   ): string {
-    const isProd = config.mode === 'production';
+    const isProd = isProdMode(config.mode);
     return [
       resolvedTsConfigPath,
       isProd ? 'prod' : 'dev',
