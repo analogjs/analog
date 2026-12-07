@@ -295,6 +295,15 @@ function collectBindingNames(pattern: any, out: string[]): void {
   }
 }
 
+function sameImportSpecifier(a: string, b: string): boolean {
+  if (a === b) return true;
+  if (!a.startsWith('.') || !b.startsWith('.')) return false;
+  return (
+    path.posix.normalize(a.replace(/\.[cm]?[jt]sx?$/, '')) ===
+    path.posix.normalize(b.replace(/\.[cm]?[jt]sx?$/, ''))
+  );
+}
+
 export function compile(
   sourceCode: string,
   fileName: string,
@@ -346,30 +355,56 @@ export function compile(
   const typeSourceSpan = new ParseSourceSpan(parseLoc, parseLoc);
   const typeOnlyImports = detectTypeOnlyImportNames(sourceCode, oxcProgram);
   const importSpecifierByName = new Map<string, string>();
-  const importedNames = new Set<string>();
-  const typeOnlyImportedNames = new Set<string>();
+  const occupiedNames = new Set<string>(['i0']);
+  const valueImports = new Map<
+    string,
+    { specifier: string; exportName: string }
+  >();
 
   for (const stmt of oxcProgram.body as any[]) {
-    if (stmt.type !== 'ImportDeclaration') continue;
-
-    const moduleSpecifier: string = stmt.source.value;
-    // Explicit `import type { X }` — declaration-level type-only import
-    const isDeclarationTypeOnly = stmt.importKind === 'type';
-    for (const element of stmt.specifiers) {
-      if (element.type !== 'ImportSpecifier') continue;
-      const localName: string = element.local.name;
-      importSpecifierByName.set(localName, moduleSpecifier);
-      // Explicit `import { type X }` — specifier-level type-only import.
-      // Both forms erase the symbol at runtime, so they cannot be used as
-      // DI tokens. Add them to typeOnlyImports so extractConstructorDeps
-      // surfaces ɵɵinvalidFactory() instead of emitting a broken
-      // ɵɵdirectiveInject(X) referring to a non-existent value.
-      if (isDeclarationTypeOnly || element.importKind === 'type') {
-        typeOnlyImports.add(localName);
-        typeOnlyImportedNames.add(localName);
-      } else {
-        importedNames.add(localName);
+    if (stmt.type === 'ImportDeclaration') {
+      const moduleSpecifier: string = stmt.source.value;
+      // Explicit `import type ...` — declaration-level type-only import
+      const isDeclarationTypeOnly = stmt.importKind === 'type';
+      for (const element of stmt.specifiers ?? []) {
+        const localName: string | undefined = element.local?.name;
+        if (!localName) continue;
+        occupiedNames.add(localName);
+        // Explicit `import type ...` or `import { type X }`.
+        // Both forms erase the symbol at runtime, so they cannot be used as
+        // DI tokens. Add them to typeOnlyImports so extractConstructorDeps
+        // surfaces ɵɵinvalidFactory() instead of emitting a broken
+        // ɵɵdirectiveInject(X) referring to a non-existent value.
+        if (isDeclarationTypeOnly || element.importKind === 'type') {
+          typeOnlyImports.add(localName);
+          continue;
+        }
+        if (typeOnlyImports.has(localName)) continue;
+        importSpecifierByName.set(localName, moduleSpecifier);
+        if (element.type === 'ImportSpecifier') {
+          const exportName: string =
+            element.imported?.name ?? element.imported?.value ?? localName;
+          valueImports.set(localName, {
+            specifier: moduleSpecifier,
+            exportName,
+          });
+        }
       }
+      continue;
+    }
+
+    const { decl } = toTopLevelStatement(stmt);
+    for (const name of getDefinedNames(decl)) {
+      occupiedNames.add(name);
+    }
+    if (
+      (decl.type === 'TSEnumDeclaration' ||
+        decl.type === 'TSInterfaceDeclaration' ||
+        decl.type === 'TSTypeAliasDeclaration' ||
+        decl.type === 'TSModuleDeclaration') &&
+      decl.id?.type === 'Identifier'
+    ) {
+      occupiedNames.add(decl.id.name);
     }
   }
 
@@ -418,33 +453,60 @@ export function compile(
     (oxcProgram.body as any[]).map((stmt) => toTopLevelStatement(stmt).decl),
   );
   // Track synthetic imports needed for NgModule/tuple export expansion.
-  // Maps local dependency name → { specifier, exportName }.
+  // Maps emitted local identifier → { specifier, exportName }.
   const syntheticImports = new Map<
     string,
     { specifier: string; exportName: string }
   >();
-  // A type-only import is erased at runtime, so its synthetic value import
-  // needs an alias to avoid redeclaring the type-only binding.
-  const dependencyLocalName = (name: string) =>
-    typeOnlyImportedNames.has(name) ? `ɵngDep_${name}` : name;
+  // Reuse the same emitted local identifier when multiple components in the
+  // same file expand the same dependency.
+  const syntheticLocalByDep = new Map<string, string>();
+  // Allocate a non-colliding local identifier for a synthetic import.
+  // When the export name is already occupied by a type-only import, an
+  // unrelated value import, or a local declaration, alias it to `ɵngDep_*`.
+  const allocateDependencyLocalName = (baseName: string): string => {
+    if (!occupiedNames.has(baseName)) {
+      occupiedNames.add(baseName);
+      return baseName;
+    }
+    let candidate = `ɵngDep_${baseName}`;
+    let suffix = 1;
+    while (occupiedNames.has(candidate)) {
+      candidate = `ɵngDep_${baseName}_${suffix++}`;
+    }
+    occupiedNames.add(candidate);
+    return candidate;
+  };
   const addSyntheticImport = (
     localKey: string,
     entry: RegistryEntry,
     fallbackSpecifier: string | undefined,
-  ) => {
-    const localName = dependencyLocalName(localKey);
-    if (importedNames.has(localName)) return;
+  ): string => {
     const specifier = resolveSyntheticImportSpecifier(
       fileName,
       entry,
       fallbackSpecifier,
     );
-    if (specifier) {
-      syntheticImports.set(localKey, {
-        specifier,
-        exportName: entry.exportName ?? entry.className,
-      });
+    if (!specifier) return localKey;
+
+    const exportName = entry.exportName ?? entry.className;
+    const existing = valueImports.get(localKey);
+    if (
+      existing &&
+      existing.exportName === exportName &&
+      sameImportSpecifier(existing.specifier, specifier)
+    ) {
+      return localKey;
     }
+
+    const depCacheKey = `${specifier}\0${exportName}`;
+    const cachedLocal = syntheticLocalByDep.get(depCacheKey);
+    if (cachedLocal) return cachedLocal;
+
+    const localName = allocateDependencyLocalName(localKey);
+    syntheticLocalByDep.set(depCacheKey, localName);
+    syntheticImports.set(localName, { specifier, exportName });
+    return localName;
   };
 
   // ANGULAR_DECORATORS imported from utils
@@ -587,10 +649,14 @@ export function compile(
                 }
                 const memberKey = declarationKey(memberName, memberEntry);
                 if (seenDeclarationNames.has(memberKey)) continue;
-                addSyntheticImport(memberName, memberEntry, depSpecifier);
+                const localName = addSyntheticImport(
+                  memberName,
+                  memberEntry,
+                  depSpecifier,
+                );
                 const kind = memberEntry.kind === 'pipe' ? 1 : 0;
                 const memberDecl: CompileDeclaration = {
-                  type: new o.WrappedNodeExpr(dependencyLocalName(memberName)),
+                  type: new o.WrappedNodeExpr(localName),
                   selector: memberEntry.selector,
                   kind,
                   ...(kind === 1 ? { name: memberEntry.pipeName } : {}),
@@ -732,14 +798,14 @@ export function compile(
                   continue;
                 const entryKey = declarationKey(name, entry);
                 if (seenDeclarationNames.has(entryKey)) continue;
-                addSyntheticImport(
+                const localName = addSyntheticImport(
                   name,
                   entry,
                   importSpecifierByName.get(name),
                 );
                 const kind = entry.kind === 'pipe' ? 1 : 0;
                 const decl: CompileDeclaration = {
-                  type: new o.WrappedNodeExpr(dependencyLocalName(name)),
+                  type: new o.WrappedNodeExpr(localName),
                   selector: entry.selector || `_unresolved-${name}`,
                   kind,
                   ...(kind === 1 ? { name: entry.pipeName } : {}),
@@ -859,9 +925,10 @@ export function compile(
             oxcProgram,
             registry,
             localSelectors,
+            typeOnlyImports,
           );
           if (!isPartial && deferDependencies.deferredImports.size > 0) {
-            const importMap = buildImportMap(oxcProgram);
+            const importMap = buildImportMap(oxcProgram, typeOnlyImports);
             const metadataDeps: {
               symbolName: string;
               exportName: string;
@@ -1473,14 +1540,10 @@ export function compile(
   }
 
   // 1b. Inject synthetic imports for NgModule-exported classes
-  for (const [name, { specifier, exportName }] of syntheticImports) {
-    const localName = dependencyLocalName(name);
-    if (!importedNames.has(localName)) {
-      const binding =
-        localName === exportName ? exportName : `${exportName} as ${localName}`;
-      ms.prepend(`import { ${binding} } from "${specifier}";\n`);
-      importedNames.add(localName);
-    }
+  for (const [localName, { specifier, exportName }] of syntheticImports) {
+    const binding =
+      localName === exportName ? exportName : `${exportName} as ${localName}`;
+    ms.prepend(`import { ${binding} } from "${specifier}";\n`);
   }
 
   // 2a. Hoist non-exported variable/function declarations that appear after

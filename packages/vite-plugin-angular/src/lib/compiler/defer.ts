@@ -100,12 +100,23 @@ export interface ImportInfo {
  * `import('./p').then(m => m.OriginalExportName)` for aliased named
  * imports.
  */
-export function buildImportMap(program: any): Map<string, ImportInfo> {
+export function buildImportMap(
+  program: any,
+  typeOnlyImports?: ReadonlySet<string>,
+): Map<string, ImportInfo> {
   const result = new Map<string, ImportInfo>();
   for (const stmt of program.body) {
-    if (stmt.type !== 'ImportDeclaration') continue;
+    if (stmt.type !== 'ImportDeclaration' || stmt.importKind === 'type') {
+      continue;
+    }
     const path: string = stmt.source.value;
     for (const spec of stmt.specifiers) {
+      if (
+        spec.importKind === 'type' ||
+        typeOnlyImports?.has(spec.local?.name)
+      ) {
+        continue;
+      }
       if (spec.type === 'ImportDefaultSpecifier') {
         result.set(spec.local.name, {
           path,
@@ -154,6 +165,7 @@ export function buildDeferDependencyMap(
   program: any,
   registry: ComponentRegistry | undefined,
   localSelectors: Map<string, string>,
+  typeOnlyImports?: ReadonlySet<string>,
 ): { blocks: Map<any, any>; deferredImports: Set<string> } {
   const deferBlocks = collectDeferBlocks(parsedTemplate.nodes);
   if (deferBlocks.length === 0) {
@@ -173,7 +185,7 @@ export function buildDeferDependencyMap(
   const eagerElements = collectElementNames(parsedTemplate.nodes, true);
 
   // Build className → importPath map
-  const importMap = buildImportMap(program);
+  const importMap = buildImportMap(program, typeOnlyImports);
 
   // Build selector → className map from registry + local selectors.
   // Prefer keys actually imported in this file so alias keys (e.g. `ɵHeavy`)

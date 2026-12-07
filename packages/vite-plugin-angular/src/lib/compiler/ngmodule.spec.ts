@@ -928,3 +928,395 @@ export { HeavyWidget as ɵHeavyWidget };
     );
   });
 });
+
+describe('NgModule export name collisions (#2958)', () => {
+  const tagModuleSrc = `
+    import { Component, NgModule } from '@angular/core';
+    @Component({ selector: 'lib-tag', template: '<ng-content />', standalone: false })
+    export class Tag {}
+    @NgModule({ declarations: [Tag], exports: [Tag] })
+    export class TagModule {}
+  `;
+
+  function parseTransformedImports(code: string) {
+    const parsed = parseSync('app.js', code);
+    expect(parsed.errors).toEqual([]);
+    const imports: {
+      source: string;
+      local: string;
+      imported: string | null;
+    }[] = [];
+    for (const stmt of parsed.program.body) {
+      if (stmt.type !== 'ImportDeclaration') continue;
+      for (const spec of stmt.specifiers) {
+        imports.push({
+          source: stmt.source.value,
+          local: spec.local.name,
+          imported:
+            spec.type === 'ImportSpecifier'
+              ? spec.imported.type === 'Identifier'
+                ? spec.imported.name
+                : spec.imported.value
+              : spec.type === 'ImportDefaultSpecifier'
+                ? 'default'
+                : '*',
+        });
+      }
+    }
+    return imports;
+  }
+
+  function dependencyNames(code: string): string[] {
+    const match = code.match(/dependencies:\s*\(\)\s*=>\s*\[([^\]]*)\]/);
+    expect(match).not.toBeNull();
+    return match![1]
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+
+  it('aliases NgModule export when shadowed by an inferred type-only import', () => {
+    const registry = buildRegistry({ 'lib/tag.component.ts': tagModuleSrc });
+    const appSrc = `
+      import { Component } from '@angular/core';
+      import { TagModule } from './lib/tag.component';
+      import { Tag } from './models';
+
+      @Component({
+        selector: 'app-root',
+        imports: [TagModule],
+        template: \`@for (tag of tags; track tag.id) {<lib-tag>{{ tag.name }}</lib-tag>}\`,
+      })
+      export class AppComponent {
+        tags: Tag[] = [{ id: '1', name: 'one' }];
+      }
+    `;
+
+    const compiled = compile(appSrc, 'app.component.ts', registry);
+    expectCompiles(compiled);
+    const { code } = transformSync('app.component.ts', compiled);
+    const imports = parseTransformedImports(code);
+    const deps = dependencyNames(code);
+
+    // Type-only `./models` import must be elided (no MISSING_EXPORT at bundle time)
+    expect(imports.filter((i) => i.source === './models')).toEqual([]);
+    // Synthetic import must alias Tag from its defining module
+    expect(imports).toContainEqual({
+      source: './lib/tag.component',
+      imported: 'Tag',
+      local: 'ɵngDep_Tag',
+    });
+    expect(deps).toContain('ɵngDep_Tag');
+    expect(deps).not.toContain('Tag');
+  });
+
+  it('aliases NgModule export for declaration-level and inline explicit type-only imports', () => {
+    const registry = buildRegistry({ 'lib/tag.component.ts': tagModuleSrc });
+
+    for (const typeImport of [
+      `import type { Tag } from './models';`,
+      `import { type Tag } from './models';`,
+      `import type Tag from './models';`,
+    ]) {
+      const appSrc = `
+        import { Component } from '@angular/core';
+        import { TagModule } from './lib/tag.component';
+        ${typeImport}
+
+        @Component({
+          selector: 'app-root',
+          imports: [TagModule],
+          template: '<lib-tag />',
+        })
+        export class AppComponent {
+          tags: Tag[] = [];
+        }
+      `;
+
+      const compiled = compile(appSrc, 'app.component.ts', registry);
+      expectCompiles(compiled);
+      const { code } = transformSync('app.component.ts', compiled);
+      const imports = parseTransformedImports(code);
+      const deps = dependencyNames(code);
+
+      expect(imports.filter((i) => i.source === './models')).toEqual([]);
+      expect(imports).toContainEqual({
+        source: './lib/tag.component',
+        imported: 'Tag',
+        local: 'ɵngDep_Tag',
+      });
+      expect(deps).toContain('ɵngDep_Tag');
+      expect(deps).not.toContain('Tag');
+    }
+  });
+
+  it('elides only the type-only specifier in mixed value+type imports while aliasing the NgModule export', () => {
+    const registry = buildRegistry({ 'lib/tag.component.ts': tagModuleSrc });
+    const appSrc = `
+      import { Component } from '@angular/core';
+      import { TagModule } from './lib/tag.component';
+      import { Tag, formatTag } from './models';
+
+      @Component({
+        selector: 'app-root',
+        imports: [TagModule],
+        template: '<lib-tag>{{ label }}</lib-tag>',
+      })
+      export class AppComponent {
+        tags: Tag[] = [];
+        label = formatTag('one');
+      }
+    `;
+
+    const compiled = compile(appSrc, 'app.component.ts', registry);
+    expectCompiles(compiled);
+    const { code } = transformSync('app.component.ts', compiled);
+    const imports = parseTransformedImports(code);
+    const deps = dependencyNames(code);
+
+    expect(imports.filter((i) => i.source === './models')).toEqual([
+      { source: './models', imported: 'formatTag', local: 'formatTag' },
+    ]);
+    expect(imports).toContainEqual({
+      source: './lib/tag.component',
+      imported: 'Tag',
+      local: 'ɵngDep_Tag',
+    });
+    expect(deps).toContain('ɵngDep_Tag');
+    expect(deps).not.toContain('Tag');
+  });
+
+  it('aliases NgModule export when the component is also imported under an alias alongside a same-named type import', () => {
+    const registry = buildRegistry({ 'lib/tag.component.ts': tagModuleSrc });
+    const appSrc = `
+      import { Component } from '@angular/core';
+      import { Tag as LibTag, TagModule } from './lib/tag.component';
+      import { Tag } from './models';
+
+      @Component({
+        selector: 'app-root',
+        imports: [TagModule],
+        template: '<lib-tag />',
+      })
+      export class AppComponent {
+        tags: Tag[] = [];
+        ref = LibTag;
+      }
+    `;
+
+    const compiled = compile(appSrc, 'app.component.ts', registry);
+    expectCompiles(compiled);
+    const { code } = transformSync('app.component.ts', compiled);
+    const imports = parseTransformedImports(code);
+    const deps = dependencyNames(code);
+
+    expect(imports.filter((i) => i.source === './models')).toEqual([]);
+    expect(imports).toContainEqual({
+      source: './lib/tag.component',
+      imported: 'Tag',
+      local: 'ɵngDep_Tag',
+    });
+    expect(imports).toContainEqual({
+      source: './lib/tag.component',
+      imported: 'Tag',
+      local: 'LibTag',
+    });
+    expect(deps).toContain('ɵngDep_Tag');
+    expect(deps).not.toContain('Tag');
+  });
+
+  it('aliases NgModule export when shadowed by an unrelated runtime value import or local declaration', () => {
+    const registry = buildRegistry({ 'lib/tag.component.ts': tagModuleSrc });
+
+    const valueImportSrc = `
+      import { Component } from '@angular/core';
+      import { TagModule } from './lib/tag.component';
+      import { Tag } from './models';
+
+      @Component({
+        selector: 'app-root',
+        imports: [TagModule],
+        template: '<lib-tag>{{ fallback }}</lib-tag>',
+      })
+      export class AppComponent {
+        fallback = Tag.Default;
+      }
+    `;
+    const compiledValue = compile(valueImportSrc, 'app.component.ts', registry);
+    expectCompiles(compiledValue);
+    const valueOut = transformSync('app.component.ts', compiledValue).code;
+    const valueImports = parseTransformedImports(valueOut);
+    expect(valueImports).toContainEqual({
+      source: './models',
+      imported: 'Tag',
+      local: 'Tag',
+    });
+    expect(valueImports).toContainEqual({
+      source: './lib/tag.component',
+      imported: 'Tag',
+      local: 'ɵngDep_Tag',
+    });
+    expect(dependencyNames(valueOut)).toContain('ɵngDep_Tag');
+    expect(dependencyNames(valueOut)).not.toContain('Tag');
+
+    const localDeclSrc = `
+      import { Component } from '@angular/core';
+      import { TagModule } from './lib/tag.component';
+
+      const Tag = { Default: 'x' };
+
+      @Component({
+        selector: 'app-root',
+        imports: [TagModule],
+        template: '<lib-tag>{{ fallback }}</lib-tag>',
+      })
+      export class AppComponent {
+        fallback = Tag.Default;
+      }
+    `;
+    const compiledLocal = compile(localDeclSrc, 'app.component.ts', registry);
+    expectCompiles(compiledLocal);
+    const localOut = transformSync('app.component.ts', compiledLocal).code;
+    const localImports = parseTransformedImports(localOut);
+    expect(localImports).toContainEqual({
+      source: './lib/tag.component',
+      imported: 'Tag',
+      local: 'ɵngDep_Tag',
+    });
+    expect(dependencyNames(localOut)).toContain('ɵngDep_Tag');
+    expect(dependencyNames(localOut)).not.toContain('Tag');
+  });
+
+  it('reuses an existing matching value import from the same defining module without duplicating it', () => {
+    const registry = buildRegistry({ 'lib/tag.component.ts': tagModuleSrc });
+    const appSrc = `
+      import { Component, viewChild } from '@angular/core';
+      import { Tag, TagModule } from './lib/tag.component';
+
+      @Component({
+        selector: 'app-root',
+        imports: [TagModule],
+        template: '<lib-tag />',
+      })
+      export class AppComponent {
+        tagRef = viewChild(Tag);
+      }
+    `;
+
+    const compiled = compile(appSrc, 'app.component.ts', registry);
+    expectCompiles(compiled);
+    const { code } = transformSync('app.component.ts', compiled);
+    const imports = parseTransformedImports(code);
+    const tagImports = imports.filter(
+      (i) => i.source === './lib/tag.component' && i.imported === 'Tag',
+    );
+    expect(tagImports).toEqual([
+      { source: './lib/tag.component', imported: 'Tag', local: 'Tag' },
+    ]);
+    expect(dependencyNames(code)).toContain('Tag');
+    expect(code).not.toContain('ɵngDep_Tag');
+  });
+
+  it('aliases shadowed directives, pipes, and non-standalone owning-module scope dependencies', () => {
+    const directiveSrc = `
+      import { Directive } from '@angular/core';
+      @Directive({ selector: '[highlight]', standalone: false })
+      export class Highlight {}
+    `;
+    const pipeSrc = `
+      import { Pipe } from '@angular/core';
+      @Pipe({ name: 'badge', standalone: false })
+      export class BadgePipe {}
+    `;
+    const sharedModSrc = `
+      import { NgModule } from '@angular/core';
+      import { Highlight } from './highlight.directive';
+      import { BadgePipe } from './badge.pipe';
+      @NgModule({
+        declarations: [Highlight, BadgePipe],
+        exports: [Highlight, BadgePipe],
+      })
+      export class SharedUiModule {}
+    `;
+    const legacyCompSrc = `
+      import { Component } from '@angular/core';
+      import { Highlight, BadgePipe } from './models';
+
+      @Component({
+        selector: 'app-legacy',
+        standalone: false,
+        template: '<div highlight>{{ name | badge }}</div>',
+      })
+      export class LegacyComponent {
+        name = 'ok';
+        h?: Highlight;
+        b?: BadgePipe;
+      }
+    `;
+    const legacyModSrc = `
+      import { NgModule } from '@angular/core';
+      import { LegacyComponent } from './legacy.component';
+      import { SharedUiModule } from './shared-ui.module';
+      @NgModule({
+        declarations: [LegacyComponent],
+        imports: [SharedUiModule],
+      })
+      export class LegacyModule {}
+    `;
+
+    const registry = buildRegistry({
+      'highlight.directive.ts': directiveSrc,
+      'badge.pipe.ts': pipeSrc,
+      'shared-ui.module.ts': sharedModSrc,
+      'legacy.component.ts': legacyCompSrc,
+      'legacy.module.ts': legacyModSrc,
+    });
+
+    const compiled = compile(legacyCompSrc, 'legacy.component.ts', registry);
+    expectCompiles(compiled);
+    const { code } = transformSync('legacy.component.ts', compiled);
+    const imports = parseTransformedImports(code);
+    const deps = dependencyNames(code);
+
+    expect(imports.filter((i) => i.source === './models')).toEqual([]);
+    expect(imports).toContainEqual({
+      source: './highlight.directive',
+      imported: 'Highlight',
+      local: 'ɵngDep_Highlight',
+    });
+    expect(imports).toContainEqual({
+      source: './badge.pipe',
+      imported: 'BadgePipe',
+      local: 'ɵngDep_BadgePipe',
+    });
+    expect(deps).toContain('ɵngDep_Highlight');
+    expect(deps).toContain('ɵngDep_BadgePipe');
+    expect(deps).not.toContain('Highlight');
+    expect(deps).not.toContain('BadgePipe');
+  });
+
+  it('does not bind a @defer dynamic import to a same-named type-only import', () => {
+    const registry = buildRegistry({ 'lib/tag.component.ts': tagModuleSrc });
+    const appSrc = `
+      import { Component } from '@angular/core';
+      import { TagModule } from './lib/tag.component';
+      import { Tag } from './models';
+
+      @Component({
+        selector: 'app-root',
+        imports: [TagModule],
+        template: '@defer { <lib-tag /> }',
+      })
+      export class AppComponent {
+        tags: Tag[] = [];
+      }
+    `;
+
+    const compiled = compile(appSrc, 'app.component.ts', registry);
+    expectCompiles(compiled);
+    const { code } = transformSync('app.component.ts', compiled);
+
+    expect(code).not.toContain('./models');
+    expect(dependencyNames(code)).toContain('ɵngDep_Tag');
+  });
+});
