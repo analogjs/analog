@@ -222,6 +222,30 @@ Dev transforms report diagnostics for their requested files. Set
 `relocateTcb: false` on the backend to keep template check blocks in their
 own files.
 
+### Background type checking
+
+By default, the NGP dev server holds a module's response until its type check
+finishes, so a type error fails the request. In a large app, the initial page
+load waits for every requested file to be checked. Set
+`backgroundTypeChecking: true` to serve modules immediately and run type checks
+in the background instead:
+
+```ts
+angular({
+  compilation: 'ngp',
+  jit: false,
+  backgroundTypeChecking: true,
+});
+```
+
+Type errors are logged to the terminal, and the newest open error is shown in
+Vite's error overlay. Once the reported files check clean, the overlay clears
+without reloading the page, including under component HMR (`liveReload: true`).
+
+The trade-off is that code with type errors runs in the browser until you fix
+it, which is why this option is opt-in. Production builds and Vitest are
+unaffected and always fail on type errors.
+
 ### Component HMR
 
 NGP reloads the page on every change by default. Set `liveReload: true` to

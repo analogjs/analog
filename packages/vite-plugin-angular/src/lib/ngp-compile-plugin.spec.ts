@@ -5,6 +5,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
@@ -130,12 +131,17 @@ describe('compilation selection', () => {
 describe('NGP type checker factories', () => {
   const source = 'export const value = 1;\n';
   let root: string;
+  let extraRoot: string | undefined;
   let server: ViteDevServer;
 
   afterEach(async () => {
     vi.unstubAllEnvs();
     await server?.close();
     rmSync(root, { recursive: true, force: true });
+    if (extraRoot) {
+      rmSync(extraRoot, { recursive: true, force: true });
+      extraRoot = undefined;
+    }
   });
 
   /** The plugin reads Vitest's environment when it is created; a dev server has none. */
@@ -144,8 +150,23 @@ describe('NGP type checker factories', () => {
     vi.stubEnv('NODE_ENV', 'development');
   }
 
-  function writeProject(files: Record<string, string> = { 'app.ts': source }) {
-    root = realpathSync(mkdtempSync(resolve(tmpdir(), 'ngp-checker-')));
+  function writeProject(
+    files: Record<string, string> = { 'app.ts': source },
+    symlinked = false,
+  ) {
+    if (symlinked) {
+      extraRoot = realpathSync(mkdtempSync(resolve(tmpdir(), 'ngp-checker-')));
+      const realRoot = resolve(extraRoot, 'real');
+      mkdirSync(realRoot);
+      root = normalizePath(resolve(extraRoot, 'link'));
+      symlinkSync(
+        realRoot,
+        root,
+        process.platform === 'win32' ? 'junction' : 'dir',
+      );
+    } else {
+      root = realpathSync(mkdtempSync(resolve(tmpdir(), 'ngp-checker-')));
+    }
     const tsconfig = resolve(root, 'tsconfig.json');
     writeFileSync(tsconfig, JSON.stringify({ files: Object.keys(files) }));
     for (const [file, text] of Object.entries(files)) {
@@ -161,9 +182,12 @@ describe('NGP type checker factories', () => {
       disableTypeChecking?: boolean;
       backgroundTypeChecking?: boolean;
       sourceFormat?: NgpSourceFormat;
+      symlinked?: boolean;
+      base?: string;
+      hmr?: boolean;
     } = {},
   ) {
-    const tsconfig = writeProject(options.files);
+    const tsconfig = writeProject(options.files, options.symlinked);
     const plugins = angular({
       compilation: 'ngp',
       jit: false,
@@ -177,9 +201,15 @@ describe('NGP type checker factories', () => {
     }
     server = await createServer({
       configFile: false,
+      base: options.base,
       root,
       logLevel: 'silent',
-      server: { middlewareMode: true, ws: false, watch: null },
+      server: {
+        middlewareMode: true,
+        ws: false,
+        watch: null,
+        hmr: options.hmr,
+      },
       optimizeDeps: { noDiscovery: true },
       plugins,
     });
@@ -417,7 +447,10 @@ describe('NGP type checker factories', () => {
     expect(messagesBeforeClean).toBe(1);
 
     await vi.waitFor(() =>
-      expect(sent).toHaveBeenLastCalledWith({ type: 'update', updates: [] }),
+      expect(sent).toHaveBeenLastCalledWith({
+        type: 'custom',
+        event: 'analog:clear-error-overlay',
+      }),
     );
   });
 
@@ -579,7 +612,10 @@ describe('NGP type checker factories', () => {
       event: 'delete',
     });
 
-    expect(sent).toHaveBeenLastCalledWith({ type: 'update', updates: [] });
+    expect(sent).toHaveBeenLastCalledWith({
+      type: 'custom',
+      event: 'analog:clear-error-overlay',
+    });
   });
 
   it('does not report the in-flight check of a file changed before it settles', async () => {
@@ -618,6 +654,451 @@ describe('NGP type checker factories', () => {
 
     expect(sent).not.toHaveBeenCalled();
     expect(logged).not.toHaveBeenCalled();
+  });
+
+  it('re-checks open background errors after cross-file TS edits', async () => {
+    outsideVitest();
+    await serve(
+      () => ({
+        updateDocument: vi.fn(),
+        closeDocument: vi.fn(),
+        async getDiagnostics(files) {
+          const diagnostics = new Map<string, TypeCheckerDiagnostic[]>();
+          const aPath = resolve(root, 'a.ts');
+          const cPath = resolve(root, 'c.ts');
+          if (
+            files.includes(aPath) &&
+            readFileSync(resolve(root, 'b.ts'), 'utf8').includes('"bad"')
+          ) {
+            diagnostics.set(aPath, [
+              { line: 1, character: 13, code: 2322, message: 'From B' },
+            ]);
+          }
+          if (
+            files.includes(cPath) &&
+            readFileSync(cPath, 'utf8').includes('"bad"')
+          ) {
+            diagnostics.set(cPath, [
+              { line: 0, character: 13, code: 2322, message: 'From C' },
+            ]);
+          }
+          return diagnostics;
+        },
+        close: vi.fn(),
+      }),
+      {
+        files: {
+          'a.ts': "import { b } from './b';\nexport const a: number = b;\n",
+          'b.ts': 'export const b: number | string = "bad";\n',
+          'c.ts': 'export const c = 1;\n',
+        },
+        backgroundTypeChecking: true,
+      },
+    );
+    const a = resolve(root, 'a.ts');
+    const b = resolve(root, 'b.ts');
+    const c = resolve(root, 'c.ts');
+    const sent = vi.spyOn(server.ws, 'send');
+    const plugin = server.config.plugins.find(
+      ({ name }) => name === '@analogjs/vite-plugin-angular-ngp',
+    )!;
+
+    await server.transformRequest('/a.ts');
+    await vi.waitFor(() =>
+      expect(sent).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          type: 'error',
+          err: expect.objectContaining({ id: normalizePath(a) }),
+        }),
+      ),
+    );
+
+    // Fix b.ts via watchChange + handleHotUpdate (only b.ts is invalidated in NGP)
+    const fixedB = 'export const b = 1;\n';
+    writeFileSync(b, fixedB);
+    await server.environments.client.pluginContainer.watchChange(b, {
+      event: 'update',
+    });
+    await (plugin.handleHotUpdate as any)({
+      file: b,
+      read: () => fixedB,
+      server,
+      modules: [],
+      timestamp: Date.now(),
+    });
+    await server.transformRequest('/a.ts');
+    await vi.waitFor(() =>
+      expect(sent).toHaveBeenLastCalledWith({
+        type: 'custom',
+        event: 'analog:clear-error-overlay',
+      }),
+    );
+
+    // Trigger and clear an unrelated error on c.ts; a.ts must not resurrect
+    const callsAfterFix = sent.mock.calls.length;
+    writeFileSync(c, 'export const c: number = "bad";\n');
+    await server.environments.client.pluginContainer.watchChange(c, {
+      event: 'update',
+    });
+    server.moduleGraph.invalidateAll();
+    await server.transformRequest('/c.ts');
+    await vi.waitFor(() =>
+      expect(sent).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          type: 'error',
+          err: expect.objectContaining({ id: normalizePath(c) }),
+        }),
+      ),
+    );
+    writeFileSync(c, 'export const c = 1;\n');
+    await server.environments.client.pluginContainer.watchChange(c, {
+      event: 'update',
+    });
+    server.moduleGraph.invalidateAll();
+    await server.transformRequest('/c.ts');
+    await vi.waitFor(() =>
+      expect(sent).toHaveBeenLastCalledWith({
+        type: 'custom',
+        event: 'analog:clear-error-overlay',
+      }),
+    );
+    expect(sent.mock.calls.slice(callsAfterFix)).not.toContainEqual([
+      expect.objectContaining({
+        type: 'error',
+        err: expect.objectContaining({ id: normalizePath(a) }),
+      }),
+    ]);
+  });
+
+  it('re-checks open background errors on output cache hits', async () => {
+    outsideVitest();
+    await serve(
+      () => ({
+        updateDocument: vi.fn(),
+        closeDocument: vi.fn(),
+        async getDiagnostics(files) {
+          const diagnostics = new Map<string, TypeCheckerDiagnostic[]>();
+          const aPath = resolve(root, 'a.ts');
+          if (
+            files.includes(aPath) &&
+            readFileSync(resolve(root, 'b.ts'), 'utf8').includes('"bad"')
+          ) {
+            diagnostics.set(aPath, [
+              { line: 1, character: 13, code: 2322, message: 'From B' },
+            ]);
+          }
+          return diagnostics;
+        },
+        close: vi.fn(),
+      }),
+      {
+        files: {
+          'a.ts': "import { b } from './b';\nexport const a: number = b;\n",
+          'b.ts': 'export const b: number | string = "bad";\n',
+        },
+        backgroundTypeChecking: true,
+      },
+    );
+    const a = resolve(root, 'a.ts');
+    const b = resolve(root, 'b.ts');
+    const sent = vi.spyOn(server.ws, 'send');
+
+    await server.transformRequest('/a.ts');
+    await vi.waitFor(() =>
+      expect(sent).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          type: 'error',
+          err: expect.objectContaining({ id: normalizePath(a) }),
+        }),
+      ),
+    );
+
+    // Fix b.ts without watchChange so a.ts stays in `output`, then reload /a.ts
+    sent.mockClear();
+    writeFileSync(b, 'export const b = 1;\n');
+    server.moduleGraph.invalidateAll();
+    await server.transformRequest('/a.ts');
+    await vi.waitFor(() =>
+      expect(sent).toHaveBeenCalledWith({
+        type: 'custom',
+        event: 'analog:clear-error-overlay',
+      }),
+    );
+  });
+
+  it('cancels in-flight checks on update under a symlinked workspace root', async () => {
+    outsideVitest();
+    const firstCheck = Promise.withResolvers<void>();
+    const firstCheckStarted = Promise.withResolvers<void>();
+    const notified = Promise.withResolvers<void>();
+    await serve(
+      () => ({
+        updateDocument: vi.fn(),
+        closeDocument: vi.fn(),
+        async getDiagnostics(files) {
+          const appTs = resolve(realpathSync(resolve(root, 'app.ts')));
+          if (!files.includes(appTs)) return new Map();
+          firstCheckStarted.resolve();
+          await firstCheck.promise;
+          return new Map([
+            [appTs, [{ line: 0, character: 1, code: 2322, message: 'Stale' }]],
+          ]);
+        },
+        notifyFileChanged: () => notified.resolve(),
+        close: vi.fn(),
+      }),
+      { backgroundTypeChecking: true, symlinked: true },
+    );
+    const app = resolve(root, 'app.ts');
+    const sent = vi.spyOn(server.ws, 'send');
+    const logged = vi.spyOn(server.config.logger, 'error');
+
+    try {
+      await server.transformRequest('/app.ts');
+      await firstCheckStarted.promise;
+      await server.environments.client.pluginContainer.watchChange(app, {
+        event: 'update',
+      });
+      firstCheck.resolve();
+      await notified.promise;
+      await new Promise((done) => setTimeout(done, 20));
+
+      expect(sent).not.toHaveBeenCalled();
+      expect(logged).not.toHaveBeenCalled();
+    } finally {
+      firstCheck.resolve();
+    }
+  });
+
+  it('clears reported background errors on delete under a symlinked workspace root', async () => {
+    outsideVitest();
+    await serve(
+      () => ({
+        updateDocument: vi.fn(),
+        closeDocument: vi.fn(),
+        async getDiagnostics(files) {
+          const appTs = resolve(realpathSync(resolve(root, 'app.ts')));
+          if (!files.includes(appTs)) return new Map();
+          return new Map([
+            [appTs, [{ line: 0, character: 1, code: 2322, message: 'Broken' }]],
+          ]);
+        },
+        close: vi.fn(),
+      }),
+      { backgroundTypeChecking: true, symlinked: true },
+    );
+    const app = resolve(root, 'app.ts');
+    const sent = vi.spyOn(server.ws, 'send');
+
+    await server.transformRequest('/app.ts');
+    await vi.waitFor(() =>
+      expect(sent).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          type: 'error',
+          err: expect.objectContaining({
+            id: normalizePath(realpathSync(app)),
+          }),
+        }),
+      ),
+    );
+
+    rmSync(app);
+    await server.environments.client.pluginContainer.watchChange(app, {
+      event: 'delete',
+    });
+
+    expect(sent).toHaveBeenLastCalledWith({
+      type: 'custom',
+      event: 'analog:clear-error-overlay',
+    });
+  });
+
+  it('discards in-flight diagnostics for a source-format importer when its dependency changes', async () => {
+    outsideVitest();
+    const checking = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    const notified = Promise.withResolvers<void>();
+    await serve(
+      () => ({
+        updateDocument: vi.fn(),
+        closeDocument: vi.fn(),
+        async getDiagnostics(files) {
+          const parentProgram = resolve(root, 'parent.tsrx.ts');
+          if (!files.includes(parentProgram)) return new Map();
+          checking.resolve();
+          await finish.promise;
+          return new Map([
+            [
+              parentProgram,
+              [{ line: 0, character: 1, code: 2322, message: 'Stale' }],
+            ],
+          ]);
+        },
+        notifyFileChanged: () => notified.resolve(),
+        close: vi.fn(),
+      }),
+      {
+        files: {
+          'app.ts': "import './parent.tsrx';\n",
+          'parent.tsrx': 'export const parent = 1;\n',
+          'child.ts': 'export const child = 1;\n',
+        },
+        backgroundTypeChecking: true,
+        sourceFormat: {
+          name: 'tsrx',
+          test: (path) => path.endsWith('.tsrx'),
+          include: '**/*.tsrx',
+          toScanSource: (code) => code,
+          async lower(_code, _path, ctx) {
+            await ctx.scanImports(['./child']);
+            return {
+              code: "import { child } from './child';\nexport const parent = child;\n",
+              mapToSource: (map) =>
+                typeof map === 'string' ? JSON.parse(map) : map,
+              toSourceLocation: (line, column) => ({ line, column }),
+            };
+          },
+        },
+      },
+    );
+    const child = resolve(root, 'child.ts');
+    const sent = vi.spyOn(server.ws, 'send');
+    const logged = vi.spyOn(server.config.logger, 'error');
+
+    try {
+      await server.transformRequest('/parent.tsrx');
+      await checking.promise;
+      writeFileSync(child, 'export const child = 2;\n');
+      await server.environments.client.pluginContainer.watchChange(child, {
+        event: 'update',
+      });
+      finish.resolve();
+      await notified.promise;
+      await new Promise<void>((done) => setImmediate(done));
+
+      expect(sent).not.toHaveBeenCalled();
+      expect(logged).not.toHaveBeenCalled();
+    } finally {
+      finish.resolve();
+    }
+  });
+
+  it('injects and transforms the overlay-clear client module for background checking', async () => {
+    outsideVitest();
+    await serve(
+      () => ({
+        updateDocument: vi.fn(),
+        closeDocument: vi.fn(),
+        async getDiagnostics() {
+          return new Map();
+        },
+        close: vi.fn(),
+      }),
+      { backgroundTypeChecking: true },
+    );
+
+    const html = await server.transformIndexHtml(
+      '/',
+      '<html><head></head><body></body></html>',
+    );
+    expect(html).toContain(
+      '<script type="module" src="/@analog/ngp-overlay-clear.js"></script>',
+    );
+
+    const transformed = await server.transformRequest(
+      '/@analog/ngp-overlay-clear.js',
+    );
+    expect(transformed?.code).toContain('createHotContext');
+    expect(transformed?.code).toContain('analog:clear-error-overlay');
+
+    const listeners = new Map<string, () => void>();
+    const withClose = { close: vi.fn(), remove: vi.fn() };
+    const withoutClose = { remove: vi.fn() };
+    const querySelectorAll = vi.fn(() => [withClose, withoutClose]);
+    const body = transformed!.code.replace(/^import .*?;\s*/, '');
+    new Function(
+      '__vite__createHotContext',
+      'importMeta',
+      'document',
+      body.replaceAll('import.meta', 'importMeta'),
+    )(
+      () => ({
+        on(event: string, cb: () => void) {
+          listeners.set(event, cb);
+        },
+      }),
+      {},
+      { querySelectorAll },
+    );
+
+    listeners.get('analog:clear-error-overlay')?.();
+    expect(querySelectorAll).toHaveBeenCalledWith('vite-error-overlay');
+    expect(withClose.close).toHaveBeenCalledOnce();
+    expect(withClose.remove).not.toHaveBeenCalled();
+    expect(withoutClose.remove).toHaveBeenCalledOnce();
+  });
+
+  it('respects custom base and omits overlay-clear script when disabled', async () => {
+    outsideVitest();
+    await serve(
+      () => ({
+        updateDocument: vi.fn(),
+        closeDocument: vi.fn(),
+        async getDiagnostics() {
+          return new Map();
+        },
+        close: vi.fn(),
+      }),
+      { backgroundTypeChecking: true, base: '/app/' },
+    );
+    expect(
+      await server.transformIndexHtml(
+        '/app/',
+        '<html><head></head><body></body></html>',
+      ),
+    ).toContain(
+      '<script type="module" src="/app/@analog/ngp-overlay-clear.js"></script>',
+    );
+
+    await server.close();
+    rmSync(root, { recursive: true, force: true });
+    await serve(
+      () => ({
+        updateDocument: vi.fn(),
+        closeDocument: vi.fn(),
+        async getDiagnostics() {
+          return new Map();
+        },
+        close: vi.fn(),
+      }),
+      { backgroundTypeChecking: false },
+    );
+    expect(
+      await server.transformIndexHtml(
+        '/',
+        '<html><head></head><body></body></html>',
+      ),
+    ).not.toContain('ngp-overlay-clear.js');
+
+    await server.close();
+    rmSync(root, { recursive: true, force: true });
+    await serve(
+      () => ({
+        updateDocument: vi.fn(),
+        closeDocument: vi.fn(),
+        async getDiagnostics() {
+          return new Map();
+        },
+        close: vi.fn(),
+      }),
+      { backgroundTypeChecking: true, hmr: false },
+    );
+    expect(
+      await server.transformIndexHtml(
+        '/',
+        '<html><head></head><body></body></html>',
+      ),
+    ).not.toContain('ngp-overlay-clear.js');
   });
 
   it('keeps unrelated dev transforms working while a whole-program error is fixed', async () => {
@@ -794,12 +1275,17 @@ describe('NGP component HMR', () => {
   const COMPILED_AFTER = /ɵɵtext\(\d+, ["']After["']\)/;
   const tmp = resolve(import.meta.dirname, '../../../../tmp');
   let root: string;
+  let extraRoot: string | undefined;
   let server: ViteDevServer | undefined;
 
   afterEach(async () => {
     await server?.close();
     server = undefined;
     rmSync(root, { recursive: true, force: true });
+    if (extraRoot) {
+      rmSync(extraRoot, { recursive: true, force: true });
+      extraRoot = undefined;
+    }
     vi.unstubAllEnvs();
   });
 
@@ -820,9 +1306,25 @@ export class App {${member}}
 export class Child {}
 `;
 
-  async function serve(liveReload?: boolean, typeChecker?: TypeCheckerFactory) {
+  async function serve(
+    liveReload?: boolean,
+    typeChecker?: TypeCheckerFactory,
+    symlinked = false,
+  ) {
     mkdirSync(tmp, { recursive: true });
-    root = normalizePath(mkdtempSync(resolve(tmp, 'ngp-hmr-')));
+    if (symlinked) {
+      extraRoot = realpathSync(mkdtempSync(resolve(tmp, 'ngp-hmr-')));
+      const realRoot = resolve(extraRoot, 'real');
+      mkdirSync(realRoot);
+      root = normalizePath(resolve(extraRoot, 'link'));
+      symlinkSync(
+        realRoot,
+        root,
+        process.platform === 'win32' ? 'junction' : 'dir',
+      );
+    } else {
+      root = normalizePath(mkdtempSync(resolve(tmp, 'ngp-hmr-')));
+    }
     writeFileSync(
       resolve(root, 'tsconfig.json'),
       JSON.stringify({
@@ -933,6 +1435,104 @@ export class Child {}
     } finally {
       finish.resolve();
     }
+  });
+
+  it('discards in-flight diagnostics when a watched template changes under a symlinked root', async () => {
+    const checking = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    const notified = Promise.withResolvers<void>();
+    const { send } = await serve(
+      false,
+      () => ({
+        updateDocument: vi.fn(),
+        closeDocument: vi.fn(),
+        async getDiagnostics(files) {
+          const appTs = resolve(realpathSync(resolve(root, 'app.ts')));
+          if (!files.includes(appTs)) return new Map();
+          checking.resolve();
+          await finish.promise;
+          return new Map([
+            [
+              appTs,
+              [{ line: 0, character: 1, code: 2322, message: 'Old template' }],
+            ],
+          ]);
+        },
+        notifyFileChanged: () => notified.resolve(),
+        close: vi.fn(),
+      }),
+      true,
+    );
+    const logger = vi.spyOn(server!.config.logger, 'error');
+    try {
+      await checking.promise;
+      const template = resolve(root, 'app.html');
+      writeFileSync(template, '<h1>After</h1>');
+      await server!.environments.client.pluginContainer.watchChange(template, {
+        event: 'update',
+      });
+      finish.resolve();
+      await notified.promise;
+      await new Promise<void>((done) => setImmediate(done));
+
+      expect(send).not.toHaveBeenCalled();
+      expect(logger).not.toHaveBeenCalled();
+    } finally {
+      finish.resolve();
+    }
+  });
+
+  it('clears the error overlay after component HMR without triggering a reload', async () => {
+    const { send, update } = await serve(true, () => ({
+      updateDocument: vi.fn(),
+      closeDocument: vi.fn(),
+      async getDiagnostics(files) {
+        const appTs = resolve(realpathSync(resolve(root, 'app.ts')));
+        const templateText = readFileSync(resolve(root, 'app.html'), 'utf8');
+        if (!files.includes(appTs) || !templateText.includes('missing')) {
+          return new Map();
+        }
+        return new Map([
+          [
+            appTs,
+            [{ line: 0, character: 1, code: 2339, message: 'Missing prop' }],
+          ],
+        ]);
+      },
+      close: vi.fn(),
+    }));
+    const template = resolve(root, 'app.html');
+    const brokenHtml = '<h1>{{ missing }}</h1><app-child />';
+    writeFileSync(template, brokenHtml);
+    await server!.environments.client.pluginContainer.watchChange(template, {
+      event: 'update',
+    });
+    await update('app.html', brokenHtml);
+    await vi.waitFor(() =>
+      expect(send).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'error' }),
+      ),
+    );
+
+    const fixedHtml = '<h1>After</h1><app-child />';
+    writeFileSync(template, fixedHtml);
+    await server!.environments.client.pluginContainer.watchChange(template, {
+      event: 'update',
+    });
+    await update('app.html', fixedHtml);
+    await vi.waitFor(() =>
+      expect(send).toHaveBeenCalledWith({
+        type: 'custom',
+        event: 'analog:clear-error-overlay',
+      }),
+    );
+
+    expect(send).toHaveBeenCalledWith('angular:component-update', {
+      id: encodeURIComponent(`${normalizePath(realpathSync(root))}/app.ts@App`),
+      timestamp: expect.any(Number),
+    });
+    expect(send).not.toHaveBeenCalledWith({ type: 'update', updates: [] });
+    expect(send).not.toHaveBeenCalledWith({ type: 'full-reload' });
   });
 
   it('recompiles the component after a template change', async () => {
