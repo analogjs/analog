@@ -176,6 +176,13 @@ describe('discoverFileRoutes', () => {
         'src/content/docs(v2)',
       ).map(({ name }) => name),
     ).toEqual(['about']);
+    expect(
+      getMatchingContentFilesWithFrontMatter(
+        workspaceRoot,
+        rootDir,
+        'src/content/*',
+      ).map(({ name }) => name),
+    ).toEqual(['about']);
   });
 
   it('prefers app-local routes over additional dirs with matching substrings and agrees with typedRoutes', () => {

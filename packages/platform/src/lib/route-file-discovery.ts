@@ -2,13 +2,13 @@ import { convertPathToPattern, globSync } from 'tinyglobby';
 import { isAbsolute, resolve } from 'node:path';
 import { normalizePath, searchForWorkspaceRoot } from 'vite';
 
+const escapeDir = (dir: string) => convertPathToPattern(normalizePath(dir));
 const pageGlobs = (dir: string): string[] => {
-  const base = convertPathToPattern(dir);
+  const base = escapeDir(dir);
   return [`${base}/**/*.page.ts`, `${base}/**/*.page.tsrx`];
 };
-const contentGlob = (dir: string) => `${convertPathToPattern(dir)}/**/*.md`;
-const serverGlob = (dir: string) =>
-  `${convertPathToPattern(dir)}/**/*.server.ts`;
+const contentGlob = (dir: string) => `${escapeDir(dir)}/**/*.md`;
+const serverGlob = (dir: string) => `${escapeDir(dir)}/**/*.server.ts`;
 
 export interface RouteFileDiscoveryOptions {
   root: string;
