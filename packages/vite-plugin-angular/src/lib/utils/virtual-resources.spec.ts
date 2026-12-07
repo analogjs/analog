@@ -356,19 +356,20 @@ describe('virtual raw module access control', () => {
       },
     });
 
-    const emittedId = (
-      plugin.resolveId as (id: string, importer?: string) => string | undefined
-    )('./app.component.html?raw', componentFile);
+    const resolveIdHook = plugin.resolveId as any;
+    const resolveId = (
+      typeof resolveIdHook === 'function'
+        ? resolveIdHook
+        : resolveIdHook.handler
+    ) as (id: string, importer?: string) => string | undefined;
+
+    const emittedId = resolveId('./app.component.html?raw', componentFile);
     expect(emittedId).toBe(toVirtualRawId(templateFile));
-    expect(
-      (plugin.resolveId as (id: string) => string | undefined)(emittedId!),
-    ).toBe(`\0${emittedId}`);
+    expect(resolveId(emittedId!)).toBe(`\0${emittedId}`);
 
     listeners.get('unlink')?.(templateFile);
 
-    expect(
-      (plugin.resolveId as (id: string) => string | undefined)(emittedId!),
-    ).toBeUndefined();
+    expect(resolveId(emittedId!)).toBeUndefined();
   });
 
   it('blocks arbitrary file reads over HTTP on a real Vite dev server', async () => {

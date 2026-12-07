@@ -359,7 +359,12 @@ describe('NGP type checker factories', () => {
     )!;
     const context = { addWatchFile: vi.fn() };
     const buildStart = (plugin.buildStart as any).bind(context);
-    const transform = (plugin.transform as any).bind(context);
+    const transformHook = plugin.transform as any;
+    const transform = (
+      typeof transformHook === 'function'
+        ? transformHook
+        : transformHook.handler
+    ).bind(context);
     const buildEnd = (plugin.buildEnd as any).bind(context);
     const closeBundle = (plugin.closeBundle as any).bind(context);
 

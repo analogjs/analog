@@ -14,6 +14,7 @@ import {
   type AngularBuildContextOptions,
 } from './angular-build-context.js';
 import {
+  COMPONENT_STYLE_SHEET_RE,
   getComponentStyleSheetMeta,
   getComponentStyleWrapperId,
   isComponentStyleSheet,
@@ -64,11 +65,21 @@ export function componentStylesPlugin(
     async configResolved(config) {
       await ctx.resolveConfig(config);
     },
-    resolveId(id) {
-      return ctx.styles.resolveComponentStyleId(id);
+    resolveId: {
+      filter: {
+        id: COMPONENT_STYLE_SHEET_RE,
+      },
+      handler(id) {
+        return ctx.styles.resolveComponentStyleId(id);
+      },
     },
-    load(id) {
-      return ctx.styles.loadComponentStyle(id);
+    load: {
+      filter: {
+        id: COMPONENT_STYLE_SHEET_RE,
+      },
+      handler(id) {
+        return ctx.styles.loadComponentStyle(id);
+      },
     },
     handleHotUpdate(hmrCtx) {
       if (/\.(css|less|sass|scss)$/.test(hmrCtx.file)) {

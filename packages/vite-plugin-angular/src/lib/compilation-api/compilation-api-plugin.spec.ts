@@ -133,8 +133,8 @@ describe('angularCompilationPlugin', () => {
     expect(plugin.configureServer).toBeTypeOf('function');
     expect(plugin.buildStart).toBeTypeOf('function');
     expect(plugin.handleHotUpdate).toBeTypeOf('function');
-    expect(plugin.resolveId).toBeTypeOf('function');
-    expect(plugin.load).toBeTypeOf('function');
+    expect(plugin.resolveId).toBeDefined();
+    expect(plugin.load).toBeDefined();
     expect(plugin.transform).toBeDefined();
     expect(plugin.closeBundle).toBeTypeOf('function');
   });
@@ -424,12 +424,20 @@ describe('angularCompilationPlugin', () => {
 
     expect(stylesheetId).toMatch(/^[a-f0-9]+\.css$/);
     expect(preprocessCSSMock).not.toHaveBeenCalled();
-    expect((plugin.resolveId as any)(`/${stylesheetId}?ngcomp=ng-c1&e=0`)).toBe(
+    const resolveId =
+      typeof plugin.resolveId === 'function'
+        ? plugin.resolveId
+        : (plugin.resolveId as any).handler;
+    const load =
+      typeof plugin.load === 'function'
+        ? plugin.load
+        : (plugin.load as any).handler;
+    expect(resolveId(`/${stylesheetId}?ngcomp=ng-c1&e=0`)).toBe(
       `${resourceFile}?ngcomp=ng-c1&e=0`,
     );
-    await expect(
-      (plugin.load as any)(`${resourceFile}?ngcomp=ng-c1&e=0`),
-    ).resolves.toBe('.demo { @apply sa:flex; }');
+    await expect(load(`${resourceFile}?ngcomp=ng-c1&e=0`)).resolves.toBe(
+      '.demo { @apply sa:flex; }',
+    );
   });
 
   it('maps templateUpdates to HMR metadata', async () => {
@@ -631,16 +639,18 @@ describe('angularCompilationPlugin', () => {
     const secondMiddleware = second.find(
       (plugin) => plugin.name === 'analogjs-live-reload-plugin',
     )!;
-    expect((firstMiddleware.load as any)('\0' + request, { ssr: true })).toBe(
-      hmrCode,
-    );
-    expect((secondMiddleware.load as any)('\0' + request, { ssr: true })).toBe(
-      '',
-    );
+    const firstLoad =
+      typeof firstMiddleware.load === 'function'
+        ? firstMiddleware.load
+        : (firstMiddleware.load as any).handler;
+    const secondLoad =
+      typeof secondMiddleware.load === 'function'
+        ? secondMiddleware.load
+        : (secondMiddleware.load as any).handler;
+    expect(firstLoad('\0' + request, { ssr: true })).toBe(hmrCode);
+    expect(secondLoad('\0' + request, { ssr: true })).toBe('');
     await (compiler.closeBundle as any)();
-    expect((firstMiddleware.load as any)('\0' + request, { ssr: true })).toBe(
-      '',
-    );
+    expect(firstLoad('\0' + request, { ssr: true })).toBe('');
   });
 
   it('serves separate HMR updates for multiple components declared in the same file', async () => {
@@ -688,11 +698,13 @@ describe('angularCompilationPlugin', () => {
       '\0file:///@ng/component?c=' +
       encodeURIComponent(`${filename}@OtherComponent`);
 
-    expect((middleware.load as any)(dateReq, { ssr: true })).toBe(dateUpdate);
-    expect((middleware.load as any)(resizableReq, { ssr: true })).toBe(
-      resizableUpdate,
-    );
-    expect((middleware.load as any)(unknownReq, { ssr: true })).toBe('');
+    const middlewareLoad =
+      typeof middleware.load === 'function'
+        ? middleware.load
+        : (middleware.load as any).handler;
+    expect(middlewareLoad(dateReq, { ssr: true })).toBe(dateUpdate);
+    expect(middlewareLoad(resizableReq, { ssr: true })).toBe(resizableUpdate);
+    expect(middlewareLoad(unknownReq, { ssr: true })).toBe('');
     await (compiler.closeBundle as any)();
   });
 
@@ -886,8 +898,12 @@ describe('angularCompilationPlugin', () => {
       id: componentFile,
       isSelfAccepting: true,
     });
+    const middlewareLoad =
+      typeof middleware.load === 'function'
+        ? middleware.load
+        : (middleware.load as any).handler;
     expect(
-      (middleware.load as any)(
+      middlewareLoad(
         '\0file:///@ng/component?c=' +
           encodeURIComponent(`${componentFile}@AppComponent`),
         { ssr: true },

@@ -131,18 +131,22 @@ describe('composable Angular Vite plugins', () => {
 
       const reloadA = liveReloadPlugin(ctxA);
       const reloadB = liveReloadPlugin(ctxB);
+      const loadA =
+        typeof reloadA.load === 'function'
+          ? reloadA.load
+          : (reloadA.load as any).handler;
+      const loadB =
+        typeof reloadB.load === 'function'
+          ? reloadB.load
+          : (reloadB.load as any).handler;
 
       const reqA = `\0file:///@ng/component?c=${encodeURIComponent(`${fileA}@AComponent`)}`;
       const reqB = `\0file:///@ng/component?c=${encodeURIComponent(`${fileB}@BComponent`)}`;
 
-      expect((reloadA.load as any)(reqA, { ssr: true })).toBe(
-        'export const a = 1;',
-      );
-      expect((reloadA.load as any)(reqB, { ssr: true })).toBe('');
-      expect((reloadB.load as any)(reqB, { ssr: true })).toBe(
-        'export const b = 2;',
-      );
-      expect((reloadB.load as any)(reqA, { ssr: true })).toBe('');
+      expect(loadA(reqA, { ssr: true })).toBe('export const a = 1;');
+      expect(loadA(reqB, { ssr: true })).toBe('');
+      expect(loadB(reqB, { ssr: true })).toBe('export const b = 2;');
+      expect(loadB(reqA, { ssr: true })).toBe('');
 
       // Clearing ctxA must not wipe ctxB's HMR registry
       ctxA.hmr.clear();
@@ -276,32 +280,35 @@ describe('composable Angular Vite plugins', () => {
       );
       (plugin.configResolved as any)(resolvedConfig);
 
+      const resolveId =
+        typeof plugin.resolveId === 'function'
+          ? plugin.resolveId
+          : (plugin.resolveId as any).handler;
+      const load =
+        typeof plugin.load === 'function'
+          ? plugin.load
+          : (plugin.load as any).handler;
+
       // .html?raw rewrite + load
-      const rawId = (plugin.resolveId as any)(
-        './card.component.html?raw',
-        tsFile,
-      );
+      const rawId = resolveId('./card.component.html?raw', tsFile);
       expect(rawId).toBeDefined();
-      const loadedRaw = await (plugin.load as any).call(
-        { addWatchFile: vi.fn() },
-        rawId,
-      );
+      const loadedRaw = await load.call({ addWatchFile: vi.fn() }, rawId);
       expect(loadedRaw).toContain('<div class=\\"card\\">Hello</div>');
 
       // angular:jit:template:file rewrite + load
-      const jitTplId = (plugin.resolveId as any)(
+      const jitTplId = resolveId(
         'angular:jit:template:file;./card.component.html',
         tsFile,
       );
-      const jitTplResolved = (plugin.resolveId as any)(jitTplId, tsFile);
-      const loadedJitTpl = await (plugin.load as any).call(
+      const jitTplResolved = resolveId(jitTplId, tsFile);
+      const loadedJitTpl = await load.call(
         { addWatchFile: vi.fn() },
         jitTplResolved,
       );
       expect(loadedJitTpl).toContain('Hello');
 
       // angular:jit:style:file marks style path safe and delegates to ?inline
-      const jitStyleId = (plugin.resolveId as any)(
+      const jitStyleId = resolveId(
         'angular:jit:style:file;./card.component.scss',
         tsFile,
       );
@@ -312,7 +319,7 @@ describe('composable Angular Vite plugins', () => {
       ).toContain(normalizePath(scssFile));
 
       // Vitest load fallback marks un-resolved ?inline style paths safe and returns undefined
-      const fallbackResult = await (plugin.load as any).call(
+      const fallbackResult = await load.call(
         { addWatchFile: vi.fn() },
         `${fallbackScssFile}?inline`,
       );

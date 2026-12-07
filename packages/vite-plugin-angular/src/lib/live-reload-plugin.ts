@@ -11,6 +11,8 @@ import { debugHmr } from './utils/debug.js';
 
 const ANGULAR_COMPONENT_PREFIX = '/@ng/component';
 const FILE_PREFIX = 'file:';
+const ANGULAR_COMPONENT_RE = /\/@ng\/component/;
+const RESOLVE_ANGULAR_COMPONENT_RE = /^file:[\s\S]*\/@ng\/component/;
 
 export interface ComponentUpdates {
   classNames: Map<string, Set<string>>;
@@ -232,38 +234,49 @@ export function liveReloadPlugin(
 
       server.middlewares.use(angularComponentMiddleware);
     },
-    resolveId(id, _importer, options) {
-      if (
-        options?.ssr &&
-        id.startsWith(FILE_PREFIX) &&
-        id.includes(ANGULAR_COMPONENT_PREFIX)
-      ) {
-        return `\0${id}`;
-      }
+    resolveId: {
+      filter: {
+        id: RESOLVE_ANGULAR_COMPONENT_RE,
+      },
+      handler(id, _importer, options) {
+        if (
+          options?.ssr &&
+          id.startsWith(FILE_PREFIX) &&
+          id.includes(ANGULAR_COMPONENT_PREFIX)
+        ) {
+          return `\0${id}`;
+        }
 
-      return undefined;
+        return undefined;
+      },
     },
-    load(id, options) {
-      if (options?.ssr && id.includes(ANGULAR_COMPONENT_PREFIX)) {
-        const requestUrl = new URL(id.slice(1), 'http://localhost');
-        const componentId = requestUrl.searchParams.get('c');
+    load: {
+      filter: {
+        id: ANGULAR_COMPONENT_RE,
+      },
+      handler(id, options) {
+        if (options?.ssr && id.includes(ANGULAR_COMPONENT_PREFIX)) {
+          const requestUrl = new URL(id.slice(1), 'http://localhost');
+          const componentId = requestUrl.searchParams.get('c');
 
-        if (!componentId) {
-          return;
+          if (!componentId) {
+            return;
+          }
+
+          const [fileId, className] =
+            decodeURIComponent(componentId).split('@');
+          const resolvedId = resolveFileId(fileId);
+          const pendingCode = updates.getPendingUpdate?.(resolvedId, className);
+          if (pendingCode !== undefined) {
+            return pendingCode;
+          }
+          const result = updates.fileEmitter(resolvedId, className);
+
+          return result?.hmrUpdateCode || '';
         }
 
-        const [fileId, className] = decodeURIComponent(componentId).split('@');
-        const resolvedId = resolveFileId(fileId);
-        const pendingCode = updates.getPendingUpdate?.(resolvedId, className);
-        if (pendingCode !== undefined) {
-          return pendingCode;
-        }
-        const result = updates.fileEmitter(resolvedId, className);
-
-        return result?.hmrUpdateCode || '';
-      }
-
-      return;
+        return;
+      },
     },
   };
 }

@@ -2,10 +2,12 @@ import { encapsulateStyle } from '@angular/compiler';
 import { describe, expect, it } from 'vitest';
 import { encapsulationPlugin } from './encapsulation-plugin.js';
 
-const transform = (code: string, id: string) =>
-  (encapsulationPlugin().transform as any)(code, id) as
+const transform = (code: string, id: string) => {
+  const hook = encapsulationPlugin().transform as any;
+  return (typeof hook === 'function' ? hook : hook.handler)(code, id) as
     | { code: string }
     | undefined;
+};
 
 describe('encapsulationPlugin', () => {
   it('rewrites :host for emulated component stylesheet requests', () => {

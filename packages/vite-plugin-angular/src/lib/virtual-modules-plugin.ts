@@ -18,6 +18,13 @@ export interface VirtualModulesPluginOptions {
   jit?: boolean;
 }
 
+export const RESOLVE_ANGULAR_VIRTUAL_ID_RE: RegExp =
+  /^(?:virtual:@analogjs\/vite-plugin-angular:raw:|angular:jit:)|\.html\?(?:[\s\S]*[?&])?raw(?:=|&|$)|\.(?:css|scss|sass|less)\?inline$/;
+
+// eslint-disable-next-line no-control-regex
+export const LOAD_ANGULAR_VIRTUAL_ID_RE: RegExp =
+  /^\0?virtual:@analogjs\/vite-plugin-angular:raw:|\.(?:css|scss|sass|less)\?inline$/;
+
 const FS_PREFIX = '/@fs/';
 
 function isDirectory(path: string): boolean {
@@ -173,20 +180,30 @@ export function virtualModulesPlugin(
         allowedVirtualRawPaths.clear();
       });
     },
-    resolveId(id, importer) {
-      return resolveAngularVirtualId(id, importer, {
-        jit: sharedCtx ? sharedCtx.options.jit : standaloneJit,
-        resolvedConfig: sharedCtx?.resolvedConfig ?? localConfig,
-        allowedVirtualRawPaths,
-      });
+    resolveId: {
+      filter: {
+        id: RESOLVE_ANGULAR_VIRTUAL_ID_RE,
+      },
+      handler(id, importer) {
+        return resolveAngularVirtualId(id, importer, {
+          jit: sharedCtx ? sharedCtx.options.jit : standaloneJit,
+          resolvedConfig: sharedCtx?.resolvedConfig ?? localConfig,
+          allowedVirtualRawPaths,
+        });
+      },
     },
-    async load(id) {
-      return loadAngularVirtualModule(
-        this,
-        id,
-        sharedCtx?.resolvedConfig ?? localConfig,
-        allowedVirtualRawPaths,
-      );
+    load: {
+      filter: {
+        id: LOAD_ANGULAR_VIRTUAL_ID_RE,
+      },
+      async handler(id) {
+        return loadAngularVirtualModule(
+          this,
+          id,
+          sharedCtx?.resolvedConfig ?? localConfig,
+          allowedVirtualRawPaths,
+        );
+      },
     },
   };
 }
