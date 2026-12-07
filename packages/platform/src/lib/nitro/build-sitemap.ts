@@ -52,7 +52,10 @@ export async function buildSitemap(
   const i18n = buildOptions.i18n;
   const hasI18n = !!i18n && i18n.locales.length > 1;
   const sitemap = createXml('urlset', hasI18n);
-  const sitemapLocs = new Set(sitemapData.map((item) => item.loc));
+  // Keyed without a trailing slash, so alternates match locs either way.
+  const sitemapLocs = new Map(
+    sitemapData.map((item) => [withoutTrailingSlash(item.loc), item.loc]),
+  );
 
   for (const item of sitemapData) {
     const page = sitemap.ele('url');
@@ -73,7 +76,8 @@ export async function buildSitemap(
     if (hasI18n) {
       for (const alt of getHreflangAlternates(item.loc, host, i18n)) {
         // Only link to pages that are in the sitemap, so excluded routes stay out.
-        if (!sitemapLocs.has(alt.href)) {
+        const href = sitemapLocs.get(withoutTrailingSlash(alt.href));
+        if (!href) {
           continue;
         }
 
@@ -81,7 +85,7 @@ export async function buildSitemap(
           .ele('xhtml:link')
           .att('rel', 'alternate')
           .att('hreflang', alt.locale)
-          .att('href', alt.href);
+          .att('href', href);
       }
     }
   }
@@ -366,6 +370,10 @@ export function getHreflangAlternates(
  * Strips a locale prefix from a URL path.
  * E.g., '/fr/about' -> '/about', '/en' -> '/'
  */
+function withoutTrailingSlash(url: string): string {
+  return url.length > 1 ? url.replace(/\/+$/, '') : url;
+}
+
 export function stripLocalePrefix(path: string, locales: string[]): string {
   const segments = path.split('/').filter(Boolean);
   if (segments.length > 0 && locales.includes(segments[0])) {

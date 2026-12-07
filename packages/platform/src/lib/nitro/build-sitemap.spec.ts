@@ -105,6 +105,27 @@ describe('build sitemap', () => {
     );
   });
 
+  it('should keep trailing slashes in hreflang alternates', async () => {
+    existsSyncMock.mockReturnValue(true);
+
+    await buildSitemap(
+      config,
+      { host: 'https://host.com' },
+      ['/en/about/', '/fr/about/'],
+      '/tmp/analog/public',
+      {},
+      { i18n: { defaultLocale: 'en', locales: ['en', 'fr'] } },
+    );
+
+    const xml = writeFileSyncMock.mock.calls[0]?.[1] as string;
+    expect(xml).toContain(
+      '<xhtml:link rel="alternate" hreflang="fr" href="https://host.com/fr/about/" />',
+    );
+    expect(xml).toContain(
+      '<xhtml:link rel="alternate" hreflang="x-default" href="https://host.com/en/about/" />',
+    );
+  });
+
   it('should not write hreflang alternates for a single locale', async () => {
     existsSyncMock.mockReturnValue(true);
 
