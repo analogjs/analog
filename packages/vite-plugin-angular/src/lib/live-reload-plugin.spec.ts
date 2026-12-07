@@ -823,7 +823,9 @@ describe('liveReload compiler integration', () => {
       const liveReload = server.config.plugins.find(
         (p) => p.name === 'analogjs-live-reload-plugin',
       )!;
-      const ssrInitial = (liveReload.load as any)(
+      const loadHook = liveReload.load as any;
+      const load = typeof loadHook === 'function' ? loadHook : loadHook.handler;
+      const ssrInitial = load(
         `\0file:///@ng/component?c=${encodeURIComponent('src/app.component.ts@AppComponent')}&t=1`,
         { ssr: true },
       );

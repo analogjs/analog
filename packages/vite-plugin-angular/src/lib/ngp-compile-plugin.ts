@@ -53,13 +53,18 @@ import {
 import { isRolldown } from './utils/rolldown.js';
 import type { ComponentUpdates } from './live-reload-plugin.js';
 import {
+  LOAD_ANGULAR_VIRTUAL_ID_RE,
   loadAngularVirtualModule,
+  RESOLVE_ANGULAR_VIRTUAL_ID_RE,
   resolveAngularVirtualId,
 } from './virtual-modules-plugin.js';
 
 const CLEAR_OVERLAY_EVENT = 'analog:clear-error-overlay';
 const CLEAR_OVERLAY_MODULE_ID = '/@analog/ngp-overlay-clear.js';
 const RESOLVED_CLEAR_OVERLAY_ID = `\0${CLEAR_OVERLAY_MODULE_ID}`;
+const RESOLVE_CLEAR_OVERLAY_ID_RE = /^\/@analog\/ngp-overlay-clear\.js$/;
+// eslint-disable-next-line no-control-regex
+const LOAD_CLEAR_OVERLAY_ID_RE = /^\0\/@analog\/ngp-overlay-clear\.js$/;
 const CLEAR_OVERLAY_CLIENT_CODE = `if (import.meta.hot) {
   import.meta.hot.on(${JSON.stringify(CLEAR_OVERLAY_EVENT)}, () => {
     if (typeof document === 'undefined') return;
@@ -363,6 +368,17 @@ export function ngpCompilePlugin(
   ];
   const filter = vite.createFilter(TS_EXT_REGEX, excluded);
   const sourceFilter = vite.createFilter(null, excluded);
+  const transformHookFilter: {
+    id: {
+      include?: RegExp[];
+      exclude: RegExp[];
+    };
+  } = {
+    id: {
+      include: [TS_EXT_REGEX],
+      exclude: excluded,
+    },
+  };
 
   // Source formats registered through `api.ngp`, the component registry their
   // lowering looks selectors up in, and their modules by program file
@@ -414,6 +430,10 @@ export function ngpCompilePlugin(
       if (!sourceFormats.includes(format)) {
         sourceFormats.push(format);
         scanner.registerSourceFormat(format);
+        // Custom source formats expose a runtime `test(path)` predicate rather
+        // than a static regex, so drop the `.ts`-only include filter when any
+        // format is registered.
+        delete transformHookFilter.id.include;
       }
     },
   };
@@ -1085,7 +1105,7 @@ export function ngpCompilePlugin(
     api: compilerApi,
     config(config, { command, mode }) {
       watchMode = command === 'serve';
-      const isProd = isProdMode(config.mode);
+      const isProd = isProdMode(config.mode ?? mode);
       if (sharedCtx) {
         sharedCtx.initConfig(config, { command, mode });
       } else {
@@ -1247,165 +1267,189 @@ export function ngpCompilePlugin(
         },
       ];
     },
-    resolveId(id, importer) {
-      if (backgroundTypeChecking() && id === CLEAR_OVERLAY_MODULE_ID) {
-        return RESOLVED_CLEAR_OVERLAY_ID;
-      }
-      return resolveAngularVirtualId(id, importer, {
-        jit: false,
-        resolvedConfig: sharedCtx?.resolvedConfig ?? resolvedConfig,
-        allowedVirtualRawPaths,
-      });
-    },
-    async load(id) {
-      if (backgroundTypeChecking() && id === RESOLVED_CLEAR_OVERLAY_ID) {
-        return CLEAR_OVERLAY_CLIENT_CODE;
-      }
-      return loadAngularVirtualModule(
-        this,
-        id,
-        sharedCtx?.resolvedConfig ?? resolvedConfig,
-        allowedVirtualRawPaths,
-      );
-    },
-    async transform(code, id) {
-      const activeTransformFilter =
-        sharedCtx?.transformFilter ?? transformFilter;
-      const filePath = vite.normalizePath(id.split('?')[0]);
-      const sourceFormat = scanner.sourceFormatOf(filePath);
-      if (
-        !(sourceFormat ? sourceFilter(id) : filter(id)) ||
-        activeTransformFilter?.(code, id) === false
-      ) {
-        return;
-      }
-      const backgroundCheck =
-        !sourceFormat && !filesByPath.has(filePath) && backgroundTypeChecking()
-          ? beginBackgroundCheck(checkKey(filePath))
-          : undefined;
-      await pending;
-      let lowered: NgpLoweredModule | undefined;
-      let compiledFile = filePath;
-      if (sourceFormat) {
-        const sourceFile = canonicalPath(filePath);
-        const format = moduleFormatOf(sourceFile);
-        if (!format) {
-          this.error(
-            `${filePath} is outside ${dirname(resolveTsConfigPath())}, where '${sourceFormat.name}' modules are compiled from.`,
-          );
+    resolveId: {
+      filter: {
+        id: [RESOLVE_ANGULAR_VIRTUAL_ID_RE, RESOLVE_CLEAR_OVERLAY_ID_RE],
+      },
+      handler(id, importer) {
+        if (backgroundTypeChecking() && id === CLEAR_OVERLAY_MODULE_ID) {
+          return RESOLVED_CLEAR_OVERLAY_ID;
         }
-        lowered = await withSourceLock(async () => {
-          const result = await lowerForTransform(
-            sourceFile,
-            format,
-            code,
-            (spec, importer) =>
-              this.resolve(spec, importer, { skipSelf: true }),
-          );
-          await syncProgramFiles();
-          return result;
+        return resolveAngularVirtualId(id, importer, {
+          jit: false,
+          resolvedConfig: sharedCtx?.resolvedConfig ?? resolvedConfig,
+          allowedVirtualRawPaths,
         });
-        if (!lowered) {
-          this.error(`${filePath} was removed while it was compiled.`);
+      },
+    },
+    load: {
+      filter: {
+        id: [LOAD_ANGULAR_VIRTUAL_ID_RE, LOAD_CLEAR_OVERLAY_ID_RE],
+      },
+      async handler(id) {
+        if (backgroundTypeChecking() && id === RESOLVED_CLEAR_OVERLAY_ID) {
+          return CLEAR_OVERLAY_CLIENT_CODE;
         }
-        if (lowered.error) {
-          this.error({
-            message: lowered.error.message,
-            id: filePath,
-            loc: lowered.error.loc && { file: filePath, ...lowered.error.loc },
-          });
-        }
-        compiledFile = `${sourceFile}.ts`;
-        // Transform the module again when a component it looked up changes
-        for (const dependency of scanner.dependenciesOf(sourceFile)) {
-          this.addWatchFile(dependency);
-        }
-      }
-      const compiledCode = lowered ? lowered.code : code;
-      const watch = (path: string) => this.addWatchFile(path);
-      const hadCachedOutput = output.has(compiledFile);
-      let result: NgpResult | undefined;
-      try {
-        result = await compileFile(compiledFile, watch);
-      } catch (error) {
-        // A failed compile stays cached until its file is updated, so only
-        // report it if it compiled this content
+        return loadAngularVirtualModule(
+          this,
+          id,
+          sharedCtx?.resolvedConfig ?? resolvedConfig,
+          allowedVirtualRawPaths,
+        );
+      },
+    },
+    transform: {
+      filter: transformHookFilter,
+      async handler(code, id) {
+        const activeTransformFilter =
+          sharedCtx?.transformFilter ?? transformFilter;
+        const filePath = vite.normalizePath(id.split('?')[0]);
+        const sourceFormat = scanner.sourceFormatOf(filePath);
         if (
-          !sources.has(compiledFile) ||
-          sources.get(compiledFile) === compiledCode
+          !(sourceFormat ? sourceFilter(id) : filter(id)) ||
+          activeTransformFilter?.(code, id) === false
         ) {
-          throw error;
+          return;
         }
-      }
-      if (
-        filesByPath.has(compiledFile) &&
-        sources.get(compiledFile) !== compiledCode
-      ) {
-        if (lowered) analyzed.set(compiledFile, compiledCode);
-        await enqueueIndex(() =>
-          analyzer!.updateFileContent([
-            {
-              filePath: toAnalyzerPath(compiledFile),
-              content: compiledCode,
-            },
-          ]),
-        );
-        result = await compileFile(compiledFile, watch);
-      } else if (
-        hadCachedOutput &&
-        result &&
-        backgroundTypeChecking() &&
-        options.disableTypeChecking !== true
-      ) {
-        const entry = filesByPath.get(compiledFile);
-        const key = checkKey(compiledFile);
-        if (entry && backgroundErrors.has(key) && !backgroundChecks.has(key)) {
-          const recheck = beginBackgroundCheck(key);
-          await checkTypes(
-            fromAnalyzerPath(entry.file.filePath),
-            compiledCode,
-            result.tcb?.code,
-            recheck,
+        const backgroundCheck =
+          !sourceFormat &&
+          !filesByPath.has(filePath) &&
+          backgroundTypeChecking()
+            ? beginBackgroundCheck(checkKey(filePath))
+            : undefined;
+        await pending;
+        let lowered: NgpLoweredModule | undefined;
+        let compiledFile = filePath;
+        if (sourceFormat) {
+          const sourceFile = canonicalPath(filePath);
+          const format = moduleFormatOf(sourceFile);
+          if (!format) {
+            this.error(
+              `${filePath} is outside ${dirname(resolveTsConfigPath())}, where '${sourceFormat.name}' modules are compiled from.`,
+            );
+          }
+          lowered = await withSourceLock(async () => {
+            const result = await lowerForTransform(
+              sourceFile,
+              format,
+              code,
+              (spec, importer) =>
+                this.resolve(spec, importer, { skipSelf: true }),
+            );
+            await syncProgramFiles();
+            return result;
+          });
+          if (!lowered) {
+            this.error(`${filePath} was removed while it was compiled.`);
+          }
+          if (lowered.error) {
+            this.error({
+              message: lowered.error.message,
+              id: filePath,
+              loc: lowered.error.loc && {
+                file: filePath,
+                ...lowered.error.loc,
+              },
+            });
+          }
+          compiledFile = `${sourceFile}.ts`;
+          // Transform the module again when a component it looked up changes
+          for (const dependency of scanner.dependenciesOf(sourceFile)) {
+            this.addWatchFile(dependency);
+          }
+        }
+        const compiledCode = lowered ? lowered.code : code;
+        const watch = (path: string) => this.addWatchFile(path);
+        const hadCachedOutput = output.has(compiledFile);
+        let result: NgpResult | undefined;
+        try {
+          result = await compileFile(compiledFile, watch);
+        } catch (error) {
+          // A failed compile stays cached until its file is updated, so only
+          // report it if it compiled this content
+          if (
+            !sources.has(compiledFile) ||
+            sources.get(compiledFile) === compiledCode
+          ) {
+            throw error;
+          }
+        }
+        if (
+          filesByPath.has(compiledFile) &&
+          sources.get(compiledFile) !== compiledCode
+        ) {
+          if (lowered) analyzed.set(compiledFile, compiledCode);
+          await enqueueIndex(() =>
+            analyzer!.updateFileContent([
+              {
+                filePath: toAnalyzerPath(compiledFile),
+                content: compiledCode,
+              },
+            ]),
+          );
+          result = await compileFile(compiledFile, watch);
+        } else if (
+          hadCachedOutput &&
+          result &&
+          backgroundTypeChecking() &&
+          options.disableTypeChecking !== true
+        ) {
+          const entry = filesByPath.get(compiledFile);
+          const key = checkKey(compiledFile);
+          if (
+            entry &&
+            backgroundErrors.has(key) &&
+            !backgroundChecks.has(key)
+          ) {
+            const recheck = beginBackgroundCheck(key);
+            await checkTypes(
+              fromAnalyzerPath(entry.file.filePath),
+              compiledCode,
+              result.tcb?.code,
+              recheck,
+            );
+          }
+        } else if (!result && lowered) {
+          this.error(
+            `${filePath} is not part of the TypeScript program of ${resolveTsConfigPath()}. Import it, or add it to the tsconfig's \`include\`.`,
+          );
+        } else if (!result && options.disableTypeChecking !== true) {
+          await checkTypes(filePath, code, undefined, backgroundCheck);
+        }
+        let source = result?.magicString.toString() ?? code;
+        if (result) {
+          const analyzerFile = filesByPath.get(compiledFile)!.file.filePath;
+          if (analyzerFile !== filePath) {
+            // Component HMR ids name the analyzer's file; the dev server knows the module
+            source = source.replaceAll(
+              encodeURIComponent(`${analyzerFile}@`),
+              encodeURIComponent(`${filePath}@`),
+            );
+          }
+        }
+        const map = result?.magicString.generateMap({
+          source: compiledFile,
+          includeContent: true,
+          hires: true,
+        });
+        const transpiled = await transpile(source, compiledFile, map);
+        const outputMap =
+          lowered && transpiled.map
+            ? lowered.mapToSource(JSON.stringify(transpiled.map))
+            : transpiled.map;
+        if (outputMap) {
+          emittedMaps.set(
+            filePath,
+            typeof outputMap === 'string'
+              ? outputMap
+              : JSON.stringify(outputMap),
           );
         }
-      } else if (!result && lowered) {
-        this.error(
-          `${filePath} is not part of the TypeScript program of ${resolveTsConfigPath()}. Import it, or add it to the tsconfig's \`include\`.`,
-        );
-      } else if (!result && options.disableTypeChecking !== true) {
-        await checkTypes(filePath, code, undefined, backgroundCheck);
-      }
-      let source = result?.magicString.toString() ?? code;
-      if (result) {
-        const analyzerFile = filesByPath.get(compiledFile)!.file.filePath;
-        if (analyzerFile !== filePath) {
-          // Component HMR ids name the analyzer's file; the dev server knows the module
-          source = source.replaceAll(
-            encodeURIComponent(`${analyzerFile}@`),
-            encodeURIComponent(`${filePath}@`),
-          );
-        }
-      }
-      const map = result?.magicString.generateMap({
-        source: compiledFile,
-        includeContent: true,
-        hires: true,
-      });
-      const transpiled = await transpile(source, compiledFile, map);
-      const outputMap =
-        lowered && transpiled.map
-          ? lowered.mapToSource(JSON.stringify(transpiled.map))
-          : transpiled.map;
-      if (outputMap) {
-        emittedMaps.set(
-          filePath,
-          typeof outputMap === 'string' ? outputMap : JSON.stringify(outputMap),
-        );
-      }
-      return {
-        code: transpiled.code,
-        map: outputMap as vite.Rollup.SourceMapInput,
-      };
+        return {
+          code: transpiled.code,
+          map: outputMap as vite.Rollup.SourceMapInput,
+        };
+      },
     },
     async handleHotUpdate(ctx) {
       if (

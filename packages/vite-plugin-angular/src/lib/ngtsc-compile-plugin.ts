@@ -81,6 +81,7 @@ import { toJitInlineStyleId } from './utils/jit-inline-styles.js';
 import {
   createDepOptimizerConfig,
   EXCLUDED_TS_EXT_REGEX,
+  isProdMode,
   TS_EXT_REGEX,
 } from './utils/plugin-config.js';
 import { getJsTransformConfigKey } from './utils/rolldown.js';
@@ -88,7 +89,9 @@ import { markStylePathSafe } from './utils/safe-module-paths.js';
 import type { SourceFileCache as SourceFileCacheType } from './utils/source-file-cache.js';
 import { registerVirtualRawPath } from './utils/virtual-resources.js';
 import {
+  LOAD_ANGULAR_VIRTUAL_ID_RE,
   loadAngularVirtualModule,
+  RESOLVE_ANGULAR_VIRTUAL_ID_RE,
   resolveAngularVirtualId,
 } from './virtual-modules-plugin.js';
 
@@ -378,7 +381,7 @@ export function ngtscCompilePlugin(
     ids?: string[],
     changedFiles?: string[],
   ): Promise<void> {
-    const isProd = config.mode === 'production';
+    const isProd = isProdMode(config.mode);
     const previousProgram = nextProgram;
     const actualChangedFiles = changedFiles?.length
       ? changedFiles
@@ -1287,30 +1290,40 @@ export function ngtscCompilePlugin(
       ctx.hmr.clearPendingUpdates();
       return hmrCtx.modules;
     },
-    resolveId(id, importer) {
-      const virtualId = resolveAngularVirtualId(id, importer, {
-        jit,
-        resolvedConfig: ctx.resolvedConfig,
-        allowedVirtualRawPaths: ctx.virtualRawPaths,
-      });
-      if (virtualId !== undefined) {
-        return virtualId;
-      }
+    resolveId: {
+      filter: {
+        id: [RESOLVE_ANGULAR_VIRTUAL_ID_RE, COMPONENT_STYLE_SHEET_RE],
+      },
+      handler(id, importer) {
+        const virtualId = resolveAngularVirtualId(id, importer, {
+          jit,
+          resolvedConfig: ctx.resolvedConfig,
+          allowedVirtualRawPaths: ctx.virtualRawPaths,
+        });
+        if (virtualId !== undefined) {
+          return virtualId;
+        }
 
-      return ctx.styles.resolveComponentStyleId(id);
+        return ctx.styles.resolveComponentStyleId(id);
+      },
     },
-    async load(id) {
-      const virtualModule = await loadAngularVirtualModule(
-        this,
-        id,
-        ctx.resolvedConfig,
-        ctx.virtualRawPaths,
-      );
-      if (virtualModule !== undefined) {
-        return virtualModule;
-      }
+    load: {
+      filter: {
+        id: [LOAD_ANGULAR_VIRTUAL_ID_RE, COMPONENT_STYLE_SHEET_RE],
+      },
+      async handler(id) {
+        const virtualModule = await loadAngularVirtualModule(
+          this,
+          id,
+          ctx.resolvedConfig,
+          ctx.virtualRawPaths,
+        );
+        if (virtualModule !== undefined) {
+          return virtualModule;
+        }
 
-      return ctx.styles.loadComponentStyle(id);
+        return ctx.styles.loadComponentStyle(id);
+      },
     },
     transform: {
       filter: {

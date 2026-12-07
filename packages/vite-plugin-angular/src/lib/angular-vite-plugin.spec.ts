@@ -993,7 +993,10 @@ describe('JIT resolveId', () => {
     );
     expect(mainPlugin).toBeDefined();
 
-    const resolveId = (mainPlugin as any).resolveId;
+    const resolveId =
+      typeof mainPlugin!.resolveId === 'function'
+        ? mainPlugin!.resolveId
+        : (mainPlugin!.resolveId as any)?.handler;
     expect(resolveId).toBeDefined();
 
     // configResolved is required so markStylePathSafe has a config to use
@@ -1020,7 +1023,10 @@ describe('JIT resolveId', () => {
     );
     expect(mainPlugin).toBeDefined();
 
-    const resolveId = (mainPlugin as any).resolveId;
+    const resolveId =
+      typeof mainPlugin!.resolveId === 'function'
+        ? mainPlugin!.resolveId
+        : (mainPlugin!.resolveId as any)?.handler;
     expect(resolveId).toBeDefined();
 
     const result = resolveId(
@@ -1040,7 +1046,10 @@ describe('JIT resolveId', () => {
     );
     expect(mainPlugin).toBeDefined();
 
-    const resolveId = (mainPlugin as any).resolveId;
+    const resolveId =
+      typeof mainPlugin!.resolveId === 'function'
+        ? mainPlugin!.resolveId
+        : (mainPlugin!.resolveId as any)?.handler;
     const emittedId = resolveId(
       'angular:jit:template:file;./my-component.html',
       '/project/src/app/my-component.ts',
@@ -1058,7 +1067,10 @@ describe('JIT resolveId', () => {
       (p) => p.name === '@analogjs/vite-plugin-angular:virtual-modules',
     );
 
-    const resolveId = (mainPlugin as any).resolveId;
+    const resolveId =
+      typeof mainPlugin!.resolveId === 'function'
+        ? mainPlugin!.resolveId
+        : (mainPlugin!.resolveId as any)?.handler;
 
     // Relative path with importer
     const result = resolveId(
@@ -1083,7 +1095,10 @@ describe('JIT resolveId', () => {
       (p) => p.name === '@analogjs/vite-plugin-angular:virtual-modules',
     );
 
-    const resolveId = (mainPlugin as any).resolveId;
+    const resolveId =
+      typeof mainPlugin!.resolveId === 'function'
+        ? mainPlugin!.resolveId
+        : (mainPlugin!.resolveId as any)?.handler;
 
     const result = resolveId(
       './my-component.html?raw',
@@ -1099,7 +1114,10 @@ describe('JIT resolveId', () => {
       (p) => p.name === '@analogjs/vite-plugin-angular:virtual-modules',
     );
 
-    const resolveId = (mainPlugin as any).resolveId;
+    const resolveId =
+      typeof mainPlugin!.resolveId === 'function'
+        ? mainPlugin!.resolveId
+        : (mainPlugin!.resolveId as any)?.handler;
     const virtualId = resolveId(
       'angular:jit:template:file;./my-component.svg',
       '/project/src/app/my-component.ts',
@@ -1152,7 +1170,10 @@ describe('JIT resolveId', () => {
       safeModulePaths: new Set(),
     });
 
-    const resolveId = (mainPlugin as any).resolveId;
+    const resolveId =
+      typeof mainPlugin!.resolveId === 'function'
+        ? mainPlugin!.resolveId
+        : (mainPlugin!.resolveId as any)?.handler;
     const importer = '/project/src/app/my-component.ts';
 
     // Relative .scss?inline
@@ -1190,10 +1211,13 @@ describe('JIT resolveId', () => {
         safeModulePaths: new Set(),
       });
 
+      const resolveIdHook =
+        typeof mainPlugin!.resolveId === 'function'
+          ? mainPlugin!.resolveId
+          : (mainPlugin!.resolveId as any)?.handler;
+
       try {
-        test(root, (url) =>
-          (mainPlugin as any).resolveId(url, join(root, 'index.html')),
-        );
+        test(root, (url) => resolveIdHook(url, join(root, 'index.html')));
       } finally {
         rmSync(root, { recursive: true, force: true });
       }
@@ -1274,7 +1298,10 @@ describe('JIT resolveId', () => {
       safeModulePaths: new Set(),
     });
 
-    const resolveId = (mainPlugin as any).resolveId;
+    const resolveId =
+      typeof mainPlugin!.resolveId === 'function'
+        ? mainPlugin!.resolveId
+        : (mainPlugin!.resolveId as any)?.handler;
 
     const result = resolveId(
       './my-component.scss?inline',
@@ -1296,7 +1323,10 @@ describe('JIT resolveId', () => {
       safeModulePaths: new Set(),
     });
 
-    const resolveId = (mainPlugin as any).resolveId;
+    const resolveId =
+      typeof mainPlugin!.resolveId === 'function'
+        ? mainPlugin!.resolveId
+        : (mainPlugin!.resolveId as any)?.handler;
     const result = resolveId(
       'angular:jit:style:file;./my-component.scss',
       '/project/src/app/my-component.ts',
@@ -1322,7 +1352,11 @@ describe('load ?inline style imports', () => {
       server: { watch: {} },
       safeModulePaths: new Set(),
     });
-    return (mainPlugin as any).load.bind({});
+    const loadHook =
+      typeof mainPlugin!.load === 'function'
+        ? mainPlugin!.load
+        : (mainPlugin!.load as any)?.handler;
+    return loadHook.bind({});
   }
 
   it('does not handle ?inline style imports (delegates to Vite CSS pipeline)', async () => {
@@ -1365,7 +1399,11 @@ describe('load virtual raw template imports', () => {
       server: { watch: {} },
       safeModulePaths: new Set(),
     });
-    return (mainPlugin as any).load.bind({ addWatchFile: vi.fn() });
+    const hook =
+      typeof mainPlugin!.load === 'function'
+        ? mainPlugin!.load
+        : (mainPlugin!.load as any)?.handler;
+    return hook.bind({ addWatchFile: vi.fn() });
   }
 
   it('loads an .svg templateUrl via its virtual raw id', async () => {
@@ -1380,7 +1418,10 @@ describe('load virtual raw template imports', () => {
 
     try {
       const { vmPlugin, mainPlugin } = getPlugins();
-      const resolveId = (vmPlugin as any).resolveId;
+      const resolveId =
+        typeof vmPlugin!.resolveId === 'function'
+          ? vmPlugin!.resolveId
+          : (vmPlugin!.resolveId as any)?.handler;
       const virtualId = resolveId(
         `angular:jit:template:file;./${path.basename(svgPath)}`,
         path.join(tmpDir, 'host.component.ts'),
@@ -1394,7 +1435,11 @@ describe('load virtual raw template imports', () => {
         safeModulePaths: new Set(),
       });
       const addWatchFile = vi.fn();
-      const load = (mainPlugin as any).load.bind({ addWatchFile });
+      const mainLoad =
+        typeof mainPlugin!.load === 'function'
+          ? mainPlugin!.load
+          : (mainPlugin!.load as any)?.handler;
+      const load = mainLoad.bind({ addWatchFile });
       const result = await load(`\0${virtualId}`);
 
       expect(result).toBeDefined();
@@ -1418,7 +1463,10 @@ describe('load virtual raw template imports', () => {
 
     try {
       const { vmPlugin, mainPlugin } = getPlugins();
-      const resolveId = (vmPlugin as any).resolveId;
+      const resolveId =
+        typeof vmPlugin!.resolveId === 'function'
+          ? vmPlugin!.resolveId
+          : (vmPlugin!.resolveId as any)?.handler;
       const virtualId = resolveId(
         `angular:jit:template:file;./${path.basename(htmlPath)}`,
         path.join(tmpDir, 'host.component.ts'),
@@ -1427,7 +1475,11 @@ describe('load virtual raw template imports', () => {
         server: { watch: {} },
         safeModulePaths: new Set(),
       });
-      const load = (mainPlugin as any).load.bind({ addWatchFile: vi.fn() });
+      const mainLoad =
+        typeof mainPlugin!.load === 'function'
+          ? mainPlugin!.load
+          : (mainPlugin!.load as any)?.handler;
+      const load = mainLoad.bind({ addWatchFile: vi.fn() });
 
       const result = await load(virtualId);
       expect(result).toBeDefined();

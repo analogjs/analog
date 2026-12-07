@@ -131,18 +131,22 @@ describe('composable Angular Vite plugins', () => {
 
       const reloadA = liveReloadPlugin(ctxA);
       const reloadB = liveReloadPlugin(ctxB);
+      const loadA =
+        typeof reloadA.load === 'function'
+          ? reloadA.load
+          : (reloadA.load as any).handler;
+      const loadB =
+        typeof reloadB.load === 'function'
+          ? reloadB.load
+          : (reloadB.load as any).handler;
 
       const reqA = `\0file:///@ng/component?c=${encodeURIComponent(`${fileA}@AComponent`)}`;
       const reqB = `\0file:///@ng/component?c=${encodeURIComponent(`${fileB}@BComponent`)}`;
 
-      expect((reloadA.load as any)(reqA, { ssr: true })).toBe(
-        'export const a = 1;',
-      );
-      expect((reloadA.load as any)(reqB, { ssr: true })).toBe('');
-      expect((reloadB.load as any)(reqB, { ssr: true })).toBe(
-        'export const b = 2;',
-      );
-      expect((reloadB.load as any)(reqA, { ssr: true })).toBe('');
+      expect(loadA(reqA, { ssr: true })).toBe('export const a = 1;');
+      expect(loadA(reqB, { ssr: true })).toBe('');
+      expect(loadB(reqB, { ssr: true })).toBe('export const b = 2;');
+      expect(loadB(reqA, { ssr: true })).toBe('');
 
       // Clearing ctxA must not wipe ctxB's HMR registry
       ctxA.hmr.clear();
@@ -276,32 +280,35 @@ describe('composable Angular Vite plugins', () => {
       );
       (plugin.configResolved as any)(resolvedConfig);
 
+      const resolveId =
+        typeof plugin.resolveId === 'function'
+          ? plugin.resolveId
+          : (plugin.resolveId as any).handler;
+      const load =
+        typeof plugin.load === 'function'
+          ? plugin.load
+          : (plugin.load as any).handler;
+
       // .html?raw rewrite + load
-      const rawId = (plugin.resolveId as any)(
-        './card.component.html?raw',
-        tsFile,
-      );
+      const rawId = resolveId('./card.component.html?raw', tsFile);
       expect(rawId).toBeDefined();
-      const loadedRaw = await (plugin.load as any).call(
-        { addWatchFile: vi.fn() },
-        rawId,
-      );
+      const loadedRaw = await load.call({ addWatchFile: vi.fn() }, rawId);
       expect(loadedRaw).toContain('<div class=\\"card\\">Hello</div>');
 
       // angular:jit:template:file rewrite + load
-      const jitTplId = (plugin.resolveId as any)(
+      const jitTplId = resolveId(
         'angular:jit:template:file;./card.component.html',
         tsFile,
       );
-      const jitTplResolved = (plugin.resolveId as any)(jitTplId, tsFile);
-      const loadedJitTpl = await (plugin.load as any).call(
+      const jitTplResolved = resolveId(jitTplId, tsFile);
+      const loadedJitTpl = await load.call(
         { addWatchFile: vi.fn() },
         jitTplResolved,
       );
       expect(loadedJitTpl).toContain('Hello');
 
       // angular:jit:style:file marks style path safe and delegates to ?inline
-      const jitStyleId = (plugin.resolveId as any)(
+      const jitStyleId = resolveId(
         'angular:jit:style:file;./card.component.scss',
         tsFile,
       );
@@ -312,7 +319,7 @@ describe('composable Angular Vite plugins', () => {
       ).toContain(normalizePath(scssFile));
 
       // Vitest load fallback marks un-resolved ?inline style paths safe and returns undefined
-      const fallbackResult = await (plugin.load as any).call(
+      const fallbackResult = await load.call(
         { addWatchFile: vi.fn() },
         `${fallbackScssFile}?inline`,
       );
@@ -1260,5 +1267,109 @@ export class App {
         }
       }
     });
+  });
+
+  describe('config() env.mode fallback (#2962)', () => {
+    function createLibFixture(): {
+      root: string;
+      devTsconfig: string;
+      prodTsconfig: string;
+    } {
+      const root = makeTempDir('analog-env-mode-');
+      const devTsconfig = resolve(root, 'tsconfig.lib.json');
+      const prodTsconfig = resolve(root, 'tsconfig.lib.prod.json');
+      writeFileSync(devTsconfig, JSON.stringify({ compilerOptions: {} }));
+      writeFileSync(prodTsconfig, JSON.stringify({ compilerOptions: {} }));
+      return { root, devTsconfig, prodTsconfig };
+    }
+
+    it('falls back to env.mode in AngularBuildContext.initConfig and preserves explicit config.mode precedence', () => {
+      const { root, devTsconfig, prodTsconfig } = createLibFixture();
+
+      vi.stubEnv('NODE_ENV', 'development');
+      vi.stubEnv('VITEST', '');
+      const prodCtx = createAngularBuildContext({
+        workspaceRoot: root,
+        jit: false,
+      });
+      const prodRes = prodCtx.initConfig(
+        { root, build: { lib: { entry: 'index.ts' } } },
+        { command: 'build', mode: 'production' },
+      );
+      expect(prodRes.isProd).toBe(true);
+      expect(prodCtx.resolveTsConfigPath()).toBe(prodTsconfig);
+
+      vi.stubEnv('NODE_ENV', 'production');
+      const devCtx = createAngularBuildContext({
+        workspaceRoot: root,
+        jit: false,
+      });
+      const devRes = devCtx.initConfig(
+        { root, mode: 'development', build: { lib: { entry: 'index.ts' } } },
+        { command: 'build', mode: 'production' },
+      );
+      expect(devRes.isProd).toBe(false);
+      expect(devCtx.resolveTsConfigPath()).toBe(devTsconfig);
+    });
+
+    it('falls back to env.mode when ngtscCompilePlugin runs via resolveConfig without userConfig.mode', async () => {
+      const { root, prodTsconfig } = createLibFixture();
+      vi.stubEnv('NODE_ENV', 'development');
+      vi.stubEnv('VITEST', '');
+
+      const ctx = createAngularBuildContext({
+        workspaceRoot: root,
+        jit: false,
+      });
+      const plugin = ngtscCompilePlugin(ctx);
+
+      await resolveConfig(
+        {
+          configFile: false,
+          root,
+          build: { lib: { entry: 'index.ts' } },
+          plugins: [plugin],
+        },
+        'build',
+        'production',
+      );
+
+      expect(ctx.resolveTsConfigPath()).toBe(prodTsconfig);
+    });
+
+    it.each([
+      ['fastCompilePlugin', fastCompilePlugin],
+      ['ngpCompilePlugin', ngpCompilePlugin],
+    ] as const)(
+      'falls back to env.mode and preserves explicit config.mode in standalone %s',
+      async (_name, createPlugin) => {
+        const { root, devTsconfig, prodTsconfig } = createLibFixture();
+        const standaloneOpts = {
+          tsconfigGetter: () => '',
+          workspaceRoot: root,
+          inlineStylesExtension: 'css',
+          jit: false,
+          liveReload: false,
+          isTest: false,
+          isAstroIntegration: false,
+        };
+
+        vi.stubEnv('NODE_ENV', 'development');
+        const prodPlugin = createPlugin(standaloneOpts);
+        await (prodPlugin.config as any)(
+          { root, build: { lib: { entry: 'index.ts' } } },
+          { command: 'build', mode: 'production' },
+        );
+        expect(prodPlugin.api.getTsConfigPath()).toBe(prodTsconfig);
+
+        vi.stubEnv('NODE_ENV', 'production');
+        const devPlugin = createPlugin(standaloneOpts);
+        await (devPlugin.config as any)(
+          { root, mode: 'development', build: { lib: { entry: 'index.ts' } } },
+          { command: 'build', mode: 'production' },
+        );
+        expect(devPlugin.api.getTsConfigPath()).toBe(devTsconfig);
+      },
+    );
   });
 });

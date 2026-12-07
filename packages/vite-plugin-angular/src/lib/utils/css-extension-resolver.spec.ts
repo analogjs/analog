@@ -58,7 +58,8 @@ async function callResolveId(
   id: string,
   importer?: string,
 ) {
-  const resolveId = (plugin as any).resolveId as (
+  const hook = (plugin as any).resolveId;
+  const resolveId = (typeof hook === 'function' ? hook : hook.handler) as (
     this: { environment?: { name: string } },
     id: string,
     importer: string | undefined,

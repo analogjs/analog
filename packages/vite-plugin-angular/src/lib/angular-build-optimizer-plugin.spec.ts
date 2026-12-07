@@ -196,6 +196,48 @@ describe('buildOptimizerPlugin config()', () => {
 
     expect(config.define).toEqual({});
   });
+
+  it('falls back to env.mode when userConfig.mode is undefined under NODE_ENV=development (#2962)', async () => {
+    process.env['NODE_ENV'] = 'development';
+    const config = await resolveConfig(
+      {
+        configFile: false,
+        environments: { ssr: {} },
+        plugins: [createPlugin()],
+      },
+      'build',
+      'production',
+    );
+
+    expect(config.define).toEqual(
+      expect.objectContaining({
+        ngJitMode: 'false',
+        ngI18nClosureMode: 'false',
+        ngDevMode: 'false',
+        ngServerMode: 'false',
+      }),
+    );
+    expect(config.environments['ssr'].define?.['ngServerMode']).toBe('true');
+  });
+
+  it('preserves explicit userConfig.mode precedence over env.mode (#2962)', () => {
+    process.env['NODE_ENV'] = 'production';
+    const plugin = createPlugin() as Plugin & {
+      config: (
+        c: UserConfig,
+        env: { command: 'build' | 'serve'; mode: string },
+      ) => UserConfig;
+    };
+
+    const explicitDev = plugin.config(
+      { mode: 'development' },
+      { command: 'build', mode: 'production' },
+    );
+    expect(explicitDev.define).toEqual({});
+
+    const envDev = plugin.config({}, { command: 'build', mode: 'development' });
+    expect(envDev.define).toEqual({});
+  });
 });
 
 describe('buildOptimizerPlugin transform filter', () => {

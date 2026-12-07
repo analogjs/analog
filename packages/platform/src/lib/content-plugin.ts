@@ -318,64 +318,71 @@ export function contentPlugin(
     {
       name: 'analogjs-content-file',
       enforce: 'post',
-      async load(id) {
-        if (!id.includes('analog-content-file=true')) {
-          return;
-        }
-
-        if (!markedHighlighter) {
-          if (highlighter === 'shiki') {
-            const { getShikiHighlighter } =
-              await import('./content/shiki/index.js');
-            markedHighlighter = getShikiHighlighter(shikiOptions);
-          } else {
-            const { getPrismHighlighter } =
-              await import('./content/prism/index.js');
-            markedHighlighter = getPrismHighlighter();
-
-            const langs = [
-              'bash',
-              'css',
-              'javascript',
-              'json',
-              'markup',
-              'typescript',
-            ];
-
-            if (
-              Array.isArray(prismOptions?.additionalLangs) &&
-              prismOptions?.additionalLangs?.length > 0
-            ) {
-              langs.push(...prismOptions.additionalLangs);
-            }
-
-            const loadLanguages = await import('prismjs/components/index.js');
-
-            (
-              loadLanguages as unknown as { default: (...args: any[]) => any }
-            ).default(langs);
+      load: {
+        filter: {
+          id: /analog-content-file=true/,
+        },
+        async handler(id) {
+          if (!id.includes('analog-content-file=true')) {
+            return;
           }
-        }
 
-        const fm: any = await import('front-matter');
-        // The `default` property will be available in CommonJS environment, for instance,
-        // when running unit tests. It's safe to retrieve `default` first, since we still
-        // fallback to the original implementation.
-        const frontmatterFn = fm.default || fm;
-        const fileContents = readFileSync(id.split('?')[0], 'utf8');
-        const { body, attributes } = frontmatterFn(fileContents);
+          if (!markedHighlighter) {
+            if (highlighter === 'shiki') {
+              const { getShikiHighlighter } =
+                await import('./content/shiki/index.js');
+              markedHighlighter = getShikiHighlighter(shikiOptions);
+            } else {
+              const { getPrismHighlighter } =
+                await import('./content/prism/index.js');
+              markedHighlighter = getPrismHighlighter();
 
-        // parse markdown and highlight
-        const { getMarkedSetup } = await import('./content/marked/index.js');
-        const markedSetupService = getMarkedSetup(
-          { mangle: true, ...(markedOptions || {}) },
-          markedHighlighter,
-        );
-        const mdContent = (await markedSetupService
-          .getMarkedInstance()
-          .parse(body)) as unknown as string;
+              const langs = [
+                'bash',
+                'css',
+                'javascript',
+                'json',
+                'markup',
+                'typescript',
+              ];
 
-        return `export default ${JSON.stringify(mdContent)};\nexport const metadata = ${toModuleValue(attributes)};`;
+              if (
+                Array.isArray(prismOptions?.additionalLangs) &&
+                prismOptions?.additionalLangs?.length > 0
+              ) {
+                langs.push(...prismOptions.additionalLangs);
+              }
+
+              const loadLanguages = await import('prismjs/components/index.js');
+
+              (
+                loadLanguages as unknown as {
+                  default: (...args: any[]) => any;
+                }
+              ).default(langs);
+            }
+          }
+
+          const fm: any = await import('front-matter');
+          // The `default` property will be available in CommonJS environment, for instance,
+          // when running unit tests. It's safe to retrieve `default` first, since we still
+          // fallback to the original implementation.
+          const frontmatterFn = fm.default || fm;
+          const fileContents = readFileSync(id.split('?')[0], 'utf8');
+          const { body, attributes } = frontmatterFn(fileContents);
+
+          // parse markdown and highlight
+          const { getMarkedSetup } = await import('./content/marked/index.js');
+          const markedSetupService = getMarkedSetup(
+            { mangle: true, ...(markedOptions || {}) },
+            markedHighlighter,
+          );
+          const mdContent = (await markedSetupService
+            .getMarkedInstance()
+            .parse(body)) as unknown as string;
+
+          return `export default ${JSON.stringify(mdContent)};\nexport const metadata = ${toModuleValue(attributes)};`;
+        },
       },
     },
     ...contentDiscoveryPlugins,
