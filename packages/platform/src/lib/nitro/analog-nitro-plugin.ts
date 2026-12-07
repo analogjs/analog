@@ -67,7 +67,7 @@ export function analogNitroPlugin(options: Options = {}): Plugin {
   // Only active alongside `nitro()` from `nitro/vite`; apps on Nitro v2 use
   // `@analogjs/vite-plugin-nitro` instead.
   let enabled = false;
-  let nitroH3Resolver: Plugin;
+  let nitroH3Resolver: NitroH3Plugin;
   const ssrDepsReady = new WeakMap<DevEnvironment, Promise<void>>();
   // The document the client environment emitted for this build, captured in
   // `writeBundle` below. A build must render around this rather than the
@@ -248,29 +248,41 @@ export function analogNitroPlugin(options: Options = {}): Plugin {
       }
     },
 
-    resolveId(id, importer, resolveOptions) {
-      if (enabled && id === 'h3') {
-        return (nitroH3Resolver.resolveId as ResolveIdHook).call(
-          this,
-          id,
-          importer,
-          resolveOptions,
-        );
-      }
-      if (id === ssrEntryMarkerPath || id === SSR_ENTRY_VIRTUAL_ID) {
-        if (ssr && !isBuild && this.environment.name === 'ssr') {
-          return waitForSsrDeps(this.environment as DevEnvironment).then(
-            () => SSR_ENTRY_VIRTUAL_ID,
+    resolveId: {
+      filter: {
+        // eslint-disable-next-line no-control-regex
+        id: /^(?:h3|\0virtual:@analogjs\/nitro\/ssr-entry)$|[\\/]\.analog[\\/]__ssr-entry\.mjs$/,
+      },
+      handler(id, importer, resolveOptions) {
+        if (enabled && id === 'h3') {
+          return nitroH3Resolver.resolveId.handler.call(
+            this,
+            id,
+            importer,
+            resolveOptions,
           );
         }
-        return SSR_ENTRY_VIRTUAL_ID;
-      }
-      return null;
+        if (id === ssrEntryMarkerPath || id === SSR_ENTRY_VIRTUAL_ID) {
+          if (ssr && !isBuild && this.environment.name === 'ssr') {
+            return waitForSsrDeps(this.environment as DevEnvironment).then(
+              () => SSR_ENTRY_VIRTUAL_ID,
+            );
+          }
+          return SSR_ENTRY_VIRTUAL_ID;
+        }
+        return null;
+      },
     },
 
-    load(id) {
-      if (id !== SSR_ENTRY_VIRTUAL_ID) return null;
-      return generateSsrEntryWrapper(resolveEntryServer(), readIndexHtml());
+    load: {
+      filter: {
+        // eslint-disable-next-line no-control-regex
+        id: /^\0virtual:@analogjs\/nitro\/ssr-entry$/,
+      },
+      handler(id) {
+        if (id !== SSR_ENTRY_VIRTUAL_ID) return null;
+        return generateSsrEntryWrapper(resolveEntryServer(), readIndexHtml());
+      },
     },
 
     // Take the rendered-around document from the client environment's own
@@ -644,27 +656,36 @@ function hasNitroVitePlugin(userConfig: UserConfig): boolean {
   return plugins.some((plugin) => plugin?.name === 'nitro:main');
 }
 
-type ResolveIdHook = Extract<NonNullable<Plugin['resolveId']>, Function>;
+type ResolveIdObjectHook = Extract<
+  NonNullable<Plugin['resolveId']>,
+  { handler: unknown }
+>;
+type NitroH3Plugin = Plugin & { resolveId: ResolveIdObjectHook };
 
 /**
  * Resolves `h3` from Nitro's own package, so server code always uses the h3
  * version the server runs on.
  */
-function nitroH3Plugin(root: string): Plugin {
+function nitroH3Plugin(root: string): NitroH3Plugin {
   let nitroPackageJson: string | undefined;
   return {
     name: 'analogjs-nitro-h3',
-    resolveId(id, _importer, resolveOptions) {
-      if (id !== 'h3') {
-        return null;
-      }
-      nitroPackageJson ??= createRequire(join(root, 'noop.js')).resolve(
-        'nitro/package.json',
-      );
-      return this.resolve(id, nitroPackageJson, {
-        ...resolveOptions,
-        skipSelf: true,
-      });
+    resolveId: {
+      filter: {
+        id: /^h3$/,
+      },
+      handler(id, _importer, resolveOptions) {
+        if (id !== 'h3') {
+          return null;
+        }
+        nitroPackageJson ??= createRequire(join(root, 'noop.js')).resolve(
+          'nitro/package.json',
+        );
+        return this.resolve(id, nitroPackageJson, {
+          ...resolveOptions,
+          skipSelf: true,
+        });
+      },
     },
   };
 }
@@ -694,18 +715,23 @@ function registerServerFns(nitro: Nitro, context: NitroPluginContext): void {
  * Stamps the derived id into each `serverFn` in the Nitro server bundle, so it
  * registers under the route the client calls.
  */
-function serverFnIdPlugin(projectRoot: string): {
-  name: string;
-  transform(code: string, id: string): { code: string; map: null } | undefined;
-} {
+function serverFnIdPlugin(projectRoot: string): Plugin {
   return {
     name: 'analogjs-server-fn-id',
-    transform(code, id) {
-      if (!id.endsWith('.server.ts')) {
-        return;
-      }
-      const injected = injectServerFnIds(code, serverFnFileId(id, projectRoot));
-      return injected ? { code: injected.code, map: null } : undefined;
+    transform: {
+      filter: {
+        id: /\.server\.ts$/,
+      },
+      handler(code, id) {
+        if (!id.endsWith('.server.ts')) {
+          return;
+        }
+        const injected = injectServerFnIds(
+          code,
+          serverFnFileId(id, projectRoot),
+        );
+        return injected ? { code: injected.code, map: null } : undefined;
+      },
     },
   };
 }
