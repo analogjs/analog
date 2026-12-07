@@ -3,6 +3,7 @@ import * as fs from 'node:fs';
 
 vi.mock('fs');
 vi.mock('tinyglobby', () => ({
+  convertPathToPattern: (path: string) => path,
   globSync: vi.fn(() => []),
 }));
 

@@ -1,6 +1,7 @@
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { globSync } from 'tinyglobby';
 import { normalizePath } from 'vite';
+import { serverGlob } from './route-file-discovery.js';
 
 type GetPageEndpointsArgs = {
   workspaceRoot: string;
@@ -37,9 +38,9 @@ export function getPageEndpoints({
 
   const endpointFiles: string[] = globSync(
     [
-      `${root}/${sourceRoot}/app/pages/**/*.server.ts`,
-      ...(additionalPagesDirs || []).map(
-        (dir) => `${workspaceRoot}${dir}/**/*.server.ts`,
+      serverGlob(join(root, sourceRoot, 'app/pages')),
+      ...(additionalPagesDirs || []).map((dir) =>
+        serverGlob(join(workspaceRoot, dir)),
       ),
     ],
     { dot: true, absolute: true },

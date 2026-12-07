@@ -74,4 +74,48 @@ describe('getMatchingContentFilesWithFrontMatter', () => {
     expect(byName['willkommen'].relativePath).toBe('erste-schritte');
     expect(byName['hochladen'].relativePath).toBe('assets');
   });
+
+  it('matches wildcard contentDir patterns beneath a project root with parentheses', () => {
+    const appRoot = join(workspaceRoot, 'app(qa)');
+    const leakedRoot = join(workspaceRoot, 'appqa');
+    mkdirSync(join(appRoot, 'src/content/en'), { recursive: true });
+    mkdirSync(join(appRoot, 'src/content/docs(v2)/guides'), {
+      recursive: true,
+    });
+    mkdirSync(join(leakedRoot, 'src/content/en'), { recursive: true });
+
+    writeFileSync(
+      join(appRoot, 'src/content/en/welcome.md'),
+      '---\ntitle: Welcome\n---\n# Welcome',
+    );
+    writeFileSync(
+      join(appRoot, 'src/content/docs(v2)/overview.md'),
+      '---\ntitle: Overview\n---\n# Overview',
+    );
+    writeFileSync(
+      join(appRoot, 'src/content/docs(v2)/guides/install.md'),
+      '---\ntitle: Install\n---\n# Install',
+    );
+    writeFileSync(
+      join(leakedRoot, 'src/content/en/leaked.md'),
+      '---\ntitle: Leaked\n---\n# Leaked',
+    );
+
+    const wildcardFiles = getMatchingContentFilesWithFrontMatter(
+      workspaceRoot,
+      'app(qa)',
+      'src/content/*',
+    );
+    expect(wildcardFiles.map((f) => f.name).sort()).toEqual([
+      'overview',
+      'welcome',
+    ]);
+
+    const nestedWildcardFiles = getMatchingContentFilesWithFrontMatter(
+      workspaceRoot,
+      'app(qa)',
+      'src/content/docs(v2)/*',
+    );
+    expect(nestedWildcardFiles.map((f) => f.name)).toEqual(['install']);
+  });
 });

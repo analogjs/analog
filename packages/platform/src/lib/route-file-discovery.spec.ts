@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { createRouteFileDiscovery } from './route-file-discovery.js';
+import {
+  contentGlob,
+  createRouteFileDiscovery,
+  pageGlobs,
+  serverGlob,
+} from './route-file-discovery.js';
 
 describe('createRouteFileDiscovery', () => {
   const discovery = createRouteFileDiscovery({
@@ -179,5 +184,28 @@ describe('watcher scope', () => {
     expect(
       discovery.getDiscoveredFileKind('/src/app/pages/about.server.ts'),
     ).toBe('server');
+  });
+});
+
+describe('glob builders', () => {
+  it('normalizes directory paths before escaping glob characters', () => {
+    const rawDir = '/workspace/@acme/tmp/../app(qa)/src';
+
+    expect(pageGlobs(rawDir)).toEqual([
+      '/workspace/@acme/app\\(qa\\)/src/**/*.page.ts',
+      '/workspace/@acme/app\\(qa\\)/src/**/*.page.tsrx',
+    ]);
+    expect(contentGlob(rawDir)).toBe(
+      '/workspace/@acme/app\\(qa\\)/src/**/*.md',
+    );
+    expect(serverGlob(rawDir)).toBe(
+      '/workspace/@acme/app\\(qa\\)/src/**/*.server.ts',
+    );
+
+    if (process.platform === 'win32') {
+      expect(serverGlob('C:\\work\\@acme\\app(qa)\\src')).toBe(
+        'C:/work/@acme/app\\(qa\\)/src/**/*.server.ts',
+      );
+    }
   });
 });

@@ -1,3 +1,4 @@
+import { contentGlob, pageGlobs, serverGlob } from './route-file-discovery.js';
 import { normalizePath, Plugin, UserConfig, ViteDevServer } from 'vite';
 import { globSync } from 'tinyglobby';
 import { readFileSync } from 'node:fs';
@@ -91,14 +92,7 @@ export function routerPlugin(options?: Options): Plugin[] {
   };
   const discoverRouteFiles = () => {
     routeFilesCache ??= globSync(
-      [
-        `${root}/src/app/pages/**/*.page.ts`,
-        `${root}/src/app/pages/**/*.page.tsrx`,
-        ...additionalPagesDirs.flatMap((dir) => [
-          `${dir}/**/*.page.ts`,
-          `${dir}/**/*.page.tsrx`,
-        ]),
-      ],
+      [`${root}/src/app/pages`, ...additionalPagesDirs].flatMap(pageGlobs),
       { dot: true, absolute: true },
     );
 
@@ -107,10 +101,10 @@ export function routerPlugin(options?: Options): Plugin[] {
   const discoverContentRouteFiles = () => {
     contentRouteFilesCache ??= globSync(
       [
-        `${root}/src/app/pages/**/*.md`,
-        `${root}/src/content/**/*.md`,
-        ...additionalContentDirs.map((dir) => `${dir}/**/*.md`),
-      ],
+        `${root}/src/app/pages`,
+        `${root}/src/content`,
+        ...additionalContentDirs,
+      ].map(contentGlob),
       { dot: true, absolute: true },
     );
 
@@ -118,10 +112,7 @@ export function routerPlugin(options?: Options): Plugin[] {
   };
   const discoverEndpointFiles = () => {
     endpointFilesCache ??= globSync(
-      [
-        `${root}/src/app/pages/**/*.server.ts`,
-        ...additionalPagesDirs.map((dir) => `${dir}/**/*.server.ts`),
-      ],
+      [`${root}/src/app/pages`, ...additionalPagesDirs].map(serverGlob),
       { dot: true, absolute: true },
     );
 

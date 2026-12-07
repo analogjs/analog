@@ -1,9 +1,10 @@
+import { join, resolve } from 'node:path';
 import { readFileSync } from 'node:fs';
 import { parseSync } from 'oxc-parser';
-import { resolve } from 'node:path';
 import { globSync } from 'tinyglobby';
 
 import { normalizePath } from 'vite';
+import { serverGlob } from '../route-file-discovery.js';
 
 export type GetServerFnHandlersArgs = {
   workspaceRoot: string;
@@ -56,9 +57,9 @@ export function getServerFnHandlers({
 
   const files = globSync(
     [
-      `${root}/${sourceRoot}/**/*.server.ts`,
-      ...(additionalServerFnDirs || []).map(
-        (dir) => `${workspaceRoot}${dir}/**/*.server.ts`,
+      serverGlob(join(root, sourceRoot)),
+      ...(additionalServerFnDirs || []).map((dir) =>
+        serverGlob(join(workspaceRoot, dir)),
       ),
     ],
     { dot: true, absolute: true },
