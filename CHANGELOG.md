@@ -1,3 +1,9 @@
+# [3.1.0-beta.25](https://github.com/analogjs/analog/compare/v3.1.0-beta.24...v3.1.0-beta.25) (2026-12-07)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** align HMR lifecycle, gating, and style updates ([#2953](https://github.com/analogjs/analog/issues/2953)) ([1718d1a](https://github.com/analogjs/analog/commit/1718d1ad5373b16deee20ab26251dd5d829c0610))
+
 # [3.1.0-beta.24](https://github.com/analogjs/analog/compare/v3.1.0-beta.23...v3.1.0-beta.24) (2026-12-07)
 
 ### Bug Fixes
