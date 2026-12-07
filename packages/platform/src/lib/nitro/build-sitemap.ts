@@ -52,6 +52,7 @@ export async function buildSitemap(
   const i18n = buildOptions.i18n;
   const hasI18n = !!i18n && i18n.locales.length > 1;
   const sitemap = createXml('urlset', hasI18n);
+  const sitemapLocs = new Set(sitemapData.map((item) => item.loc));
 
   for (const item of sitemapData) {
     const page = sitemap.ele('url');
@@ -71,6 +72,11 @@ export async function buildSitemap(
 
     if (hasI18n) {
       for (const alt of getHreflangAlternates(item.loc, host, i18n)) {
+        // Only link to pages that are in the sitemap, so excluded routes stay out.
+        if (!sitemapLocs.has(alt.href)) {
+          continue;
+        }
+
         page
           .ele('xhtml:link')
           .att('rel', 'alternate')
