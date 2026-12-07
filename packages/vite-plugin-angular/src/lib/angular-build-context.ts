@@ -109,8 +109,9 @@ export interface PluginOptions {
    * Dev server only, with `compilation: 'ngp'`: run the type check in the
    * background instead of holding each module's response until its check
    * finishes. Type errors are reported to the terminal and Vite's error
-   * overlay rather than failing the module's request. Builds always fail on
-   * type errors.
+   * overlay rather than failing the module's request: the terminal keeps every
+   * error, and the overlay shows the newest one still open until the next
+   * update. Builds and Vitest always fail on type errors.
    */
   backgroundTypeChecking?: boolean;
   /**

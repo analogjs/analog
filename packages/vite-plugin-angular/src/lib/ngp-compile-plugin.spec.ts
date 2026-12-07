@@ -132,9 +132,16 @@ describe('NGP type checker factories', () => {
   let server: ViteDevServer;
 
   afterEach(async () => {
+    vi.unstubAllEnvs();
     await server?.close();
     rmSync(root, { recursive: true, force: true });
   });
+
+  /** The plugin reads Vitest's environment when it is created; a dev server has none. */
+  function outsideVitest() {
+    vi.stubEnv('VITEST', '');
+    vi.stubEnv('NODE_ENV', 'development');
+  }
 
   function writeProject(files: Record<string, string> = { 'app.ts': source }) {
     root = realpathSync(mkdtempSync(resolve(tmpdir(), 'ngp-checker-')));
@@ -218,6 +225,7 @@ describe('NGP type checker factories', () => {
   });
 
   it('reports background type errors to the logger and overlay without failing the transform', async () => {
+    outsideVitest();
     const checked = Promise.withResolvers<void>();
     await serve(
       () => ({
@@ -257,6 +265,7 @@ describe('NGP type checker factories', () => {
   });
 
   it('reports only the newest background check of a file', async () => {
+    outsideVitest();
     const firstCheck = Promise.withResolvers<void>();
     const firstCheckStarted = Promise.withResolvers<void>();
     let checks = 0;
@@ -300,6 +309,7 @@ describe('NGP type checker factories', () => {
   });
 
   it('handles a file change without waiting for running background checks', async () => {
+    outsideVitest();
     const firstCheck = Promise.withResolvers<void>();
     const firstCheckStarted = Promise.withResolvers<void>();
     const notifyFileChanged = vi.fn();
@@ -330,6 +340,112 @@ describe('NGP type checker factories', () => {
     await vi.waitFor(() =>
       expect(notifyFileChanged).toHaveBeenCalledExactlyOnceWith(app, 'update'),
     );
+  });
+
+  it('keeps failing the transform under Vitest even with background checking', async () => {
+    await serve(
+      () => ({
+        updateDocument: vi.fn(),
+        closeDocument: vi.fn(),
+        async getDiagnostics() {
+          return new Map([
+            [
+              resolve(root, 'app.ts'),
+              [{ line: 0, character: 1, code: 2322, message: 'Under test' }],
+            ],
+          ]);
+        },
+        close: vi.fn(),
+      }),
+      { backgroundTypeChecking: true },
+    );
+
+    await expect(server.transformRequest('/app.ts')).rejects.toThrow(
+      'error TS2322: Under test',
+    );
+  });
+
+  it('clears the error overlay when a file reported in the background checks clean', async () => {
+    outsideVitest();
+    let broken = true;
+    await serve(
+      () => ({
+        updateDocument: vi.fn(),
+        closeDocument: vi.fn(),
+        async getDiagnostics() {
+          return new Map(
+            broken
+              ? [
+                  [
+                    resolve(root, 'app.ts'),
+                    [{ line: 0, character: 1, code: 2322, message: 'Broken' }],
+                  ],
+                ]
+              : [],
+          );
+        },
+        close: vi.fn(),
+      }),
+      { backgroundTypeChecking: true },
+    );
+    const app = resolve(root, 'app.ts');
+    const sent = vi.spyOn(server.ws, 'send');
+
+    await server.transformRequest('/app.ts');
+    await vi.waitFor(() =>
+      expect(sent).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'error' }),
+      ),
+    );
+    broken = false;
+    writeFileSync(app, 'export const value = 2;\n');
+    await server.environments.client.pluginContainer.watchChange(app, {
+      event: 'update',
+    });
+    server.moduleGraph.invalidateAll();
+    await server.transformRequest('/app.ts');
+
+    await vi.waitFor(() =>
+      expect(sent).toHaveBeenLastCalledWith({ type: 'update', updates: [] }),
+    );
+  });
+
+  it('does not report the in-flight check of a file changed before it settles', async () => {
+    outsideVitest();
+    const firstCheck = Promise.withResolvers<void>();
+    const firstCheckStarted = Promise.withResolvers<void>();
+    await serve(
+      () => ({
+        updateDocument: vi.fn(),
+        closeDocument: vi.fn(),
+        async getDiagnostics() {
+          firstCheckStarted.resolve();
+          await firstCheck.promise;
+          return new Map([
+            [
+              resolve(root, 'app.ts'),
+              [{ line: 0, character: 1, code: 2322, message: 'Old text' }],
+            ],
+          ]);
+        },
+        close: vi.fn(),
+      }),
+      { backgroundTypeChecking: true },
+    );
+    const app = resolve(root, 'app.ts');
+    const sent = vi.spyOn(server.ws, 'send');
+    const logged = vi.spyOn(server.config.logger, 'error');
+
+    await server.transformRequest('/app.ts');
+    await firstCheckStarted.promise;
+    await server.environments.client.pluginContainer.watchChange(app, {
+      event: 'delete',
+    });
+    firstCheck.resolve();
+    await new Promise((done) => setTimeout(done, 20));
+
+    expect(sent).not.toHaveBeenCalled();
+    expect(logged).not.toHaveBeenCalled();
   });
 
   it('keeps unrelated dev transforms working while a whole-program error is fixed', async () => {
