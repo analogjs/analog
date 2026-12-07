@@ -1,3 +1,15 @@
+# [3.1.0-beta.28](https://github.com/analogjs/analog/compare/v3.1.0-beta.27...v3.1.0-beta.28) (2026-12-07)
+
+### Bug Fixes
+
+- **router:** avoid Rolldown IMPORT_IS_UNDEFINED warning for h3.createEvent ([#2965](https://github.com/analogjs/analog/issues/2965)) ([d99f46b](https://github.com/analogjs/analog/commit/d99f46beaf97100239a6b25662bbb15e2c834c67))
+- **vite-plugin-angular:** fall back to env.mode in config hooks ([#2964](https://github.com/analogjs/analog/issues/2964)) ([9003f51](https://github.com/analogjs/analog/commit/9003f516912b8bbd6395d489557552a22eb1bf66))
+
+### Performance Improvements
+
+- **platform:** add Vite 8 / Rolldown hook filters to platform plugins ([#2966](https://github.com/analogjs/analog/issues/2966)) ([0b0aec5](https://github.com/analogjs/analog/commit/0b0aec5f230a1062d6b3ec8d315767190dfa0198))
+- **vite-plugin-angular:** add Vite 8 / Rolldown hook filters ([#2967](https://github.com/analogjs/analog/issues/2967)) ([fe5cd89](https://github.com/analogjs/analog/commit/fe5cd89ed192b6291369b0c36d25d4bb43e8f161))
+
 # [3.1.0-beta.27](https://github.com/analogjs/analog/compare/v3.1.0-beta.26...v3.1.0-beta.27) (2026-12-07)
 
 ### Bug Fixes
