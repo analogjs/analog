@@ -421,7 +421,7 @@ describe('NGP type checker factories', () => {
     );
   });
 
-  it('shows the latest changed diagnostic and falls back to another open error', async () => {
+  it('shows the latest error even if its text is unchanged and falls back to another open error', async () => {
     outsideVitest();
     const errors = new Map<string, string>();
     await serve(
@@ -469,11 +469,10 @@ describe('NGP type checker factories', () => {
     await server.transformRequest('/b.ts');
     await showed('B error');
 
-    errors.set(a, 'New A error');
     writeFileSync(a, 'export const value = 2;\n');
     server.moduleGraph.invalidateAll();
     await server.transformRequest('/a.ts');
-    await showed('New A error');
+    await showed('First A error');
 
     errors.delete(a);
     writeFileSync(a, 'export const value = 3;\n');
@@ -821,7 +820,7 @@ export class App {${member}}
 export class Child {}
 `;
 
-  async function serve(liveReload?: boolean) {
+  async function serve(liveReload?: boolean, typeChecker?: TypeCheckerFactory) {
     mkdirSync(tmp, { recursive: true });
     root = normalizePath(mkdtempSync(resolve(tmp, 'ngp-hmr-')));
     writeFileSync(
@@ -851,7 +850,9 @@ export class Child {}
       plugins: angular({
         compilation: 'ngp',
         jit: false,
-        disableTypeChecking: true,
+        disableTypeChecking: !typeChecker,
+        backgroundTypeChecking: !!typeChecker,
+        typeChecker,
         tsconfig: resolve(root, 'tsconfig.json'),
         liveReload,
       }),
@@ -893,6 +894,45 @@ export class Child {}
     expect(code).not.toContain('angular:component-update');
     await update('app.html', '<h1>After</h1><app-child />');
     expect(send).toHaveBeenCalledWith({ type: 'full-reload' });
+  });
+
+  it('discards in-flight diagnostics when a watched template changes', async () => {
+    const checking = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    const notified = Promise.withResolvers<void>();
+    const { send } = await serve(false, () => ({
+      updateDocument: vi.fn(),
+      closeDocument: vi.fn(),
+      async getDiagnostics() {
+        checking.resolve();
+        await finish.promise;
+        return new Map([
+          [
+            resolve(root, 'app.ts'),
+            [{ line: 0, character: 1, code: 2322, message: 'Old template' }],
+          ],
+        ]);
+      },
+      notifyFileChanged: () => notified.resolve(),
+      close: vi.fn(),
+    }));
+    const logger = vi.spyOn(server!.config.logger, 'error');
+    try {
+      await checking.promise;
+      const template = resolve(root, 'app.html');
+      writeFileSync(template, '<h1>After</h1>');
+      await server!.environments.client.pluginContainer.watchChange(template, {
+        event: 'update',
+      });
+      finish.resolve();
+      await notified.promise;
+      await new Promise<void>((done) => setImmediate(done));
+
+      expect(send).not.toHaveBeenCalled();
+      expect(logger).not.toHaveBeenCalled();
+    } finally {
+      finish.resolve();
+    }
   });
 
   it('recompiles the component after a template change', async () => {

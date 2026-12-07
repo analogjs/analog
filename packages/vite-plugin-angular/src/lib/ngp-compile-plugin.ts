@@ -861,16 +861,12 @@ export function ngpCompilePlugin(
     key: string,
     message: string | undefined,
   ): void {
-    const previous = backgroundErrors.get(key);
     if (message === undefined) {
-      if (previous === undefined) return;
-      backgroundErrors.delete(key);
+      if (!backgroundErrors.delete(key)) return;
     } else {
       const known = [...backgroundErrors.values()].includes(message);
-      if (previous !== message) {
-        backgroundErrors.delete(key);
-        backgroundErrors.set(key, message);
-      }
+      backgroundErrors.delete(key);
+      backgroundErrors.set(key, message);
       if (!known) resolvedConfig.logger.error(message, { timestamp: true });
     }
     refreshErrorOverlay();
@@ -1129,6 +1125,9 @@ export function ngpCompilePlugin(
           const programFile = programFileOf(canonicalPath(id)) ?? id;
           const key = checkKey(programFile);
           backgroundChecks.delete(key);
+          for (const dependent of dependents.get(checkKey(id)) ?? []) {
+            backgroundChecks.delete(checkKey(dependent));
+          }
           if (event === 'delete' && backgroundErrors.delete(key)) {
             refreshErrorOverlay();
           }
