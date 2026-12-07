@@ -1,4 +1,4 @@
-import { resolve } from 'node:path';
+import { posix, resolve } from 'node:path';
 import { Plugin, normalizePath } from 'vite';
 
 export const SERVER_MODE_ID = 'virtual:@analogjs/platform/server-mode';
@@ -14,10 +14,9 @@ function buildEntryServerFilter(entryPath: string): RegExp {
 }
 
 function buildInitialEntryServerFilter(entryServer?: string): RegExp {
-  const normalized = (entryServer ?? 'src/main.server.ts')
-    .replace(/\\/g, '/')
-    .replace(/\/+$/, '');
-  const filename = normalized.split('/').pop() || 'main.server.ts';
+  const filename =
+    posix.basename((entryServer ?? 'src/main.server.ts').replace(/\\/g, '/')) ||
+    'main.server.ts';
   return new RegExp(`(?:^|[\\\\/])${escapeRegExp(filename)}$`);
 }
 
