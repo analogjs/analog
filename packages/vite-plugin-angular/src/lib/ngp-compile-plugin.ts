@@ -976,7 +976,7 @@ export function ngpCompilePlugin(
     api: compilerApi,
     config(config, { command, mode }) {
       watchMode = command === 'serve';
-      const isProd = isProdMode(config.mode);
+      const isProd = isProdMode(config.mode ?? mode);
       if (sharedCtx) {
         sharedCtx.initConfig(config, { command, mode });
       } else {

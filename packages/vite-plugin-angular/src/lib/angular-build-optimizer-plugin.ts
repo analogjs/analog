@@ -57,8 +57,8 @@ export function buildOptimizerPlugin(
         env.command === 'build' || process.env['NODE_ENV'] === 'production'
       );
     },
-    config(userConfig) {
-      isProd = isProdMode(userConfig.mode);
+    config(userConfig, env) {
+      isProd = isProdMode(userConfig.mode ?? env?.mode);
       // Advanced optimizations paired with dev-mode defines would strip
       // dev-only code the debug API needs, so both key off `isProd`.
       return {

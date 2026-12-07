@@ -798,9 +798,9 @@ export function createAngularBuildContext(
     componentRegistries: [],
     externalizeStylesRequested: false,
 
-    initConfig(config, { command }) {
+    initConfig(config, { command, mode }) {
       ctx.watchMode = command === 'serve';
-      const isProd = isProdMode(config.mode);
+      const isProd = isProdMode(config.mode ?? mode);
       ctx.tsConfigResolutionContext = {
         root: config.root || '.',
         isProd,
