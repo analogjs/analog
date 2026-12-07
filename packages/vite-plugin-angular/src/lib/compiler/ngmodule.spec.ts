@@ -1319,4 +1319,203 @@ describe('NgModule export name collisions (#2958)', () => {
     expect(code).not.toContain('./models');
     expect(dependencyNames(code)).toContain('ɵngDep_Tag');
   });
+
+  it('reuses and emits default imports for default-exported NgModule components', () => {
+    const defaultTagModuleSrc = `
+      import { Component, NgModule } from '@angular/core';
+      @Component({ selector: 'lib-tag', template: '<ng-content />', standalone: false })
+      export default class Tag {}
+      @NgModule({ declarations: [Tag], exports: [Tag] })
+      export class TagModule {}
+    `;
+    const registry = buildRegistry({
+      'lib/tag.component.ts': defaultTagModuleSrc,
+    });
+
+    // 1. Existing `default as Tag` or default import is reused directly
+    for (const imp of [
+      `import { default as Tag, TagModule } from './lib/tag.component';`,
+      `import Tag, { TagModule } from './lib/tag.component';`,
+    ]) {
+      const appSrc = `
+        import { Component, viewChild } from '@angular/core';
+        ${imp}
+
+        @Component({
+          selector: 'app-root',
+          imports: [TagModule],
+          template: '<lib-tag />',
+        })
+        export class AppComponent {
+          tagRef = viewChild(Tag);
+        }
+      `;
+      const compiled = compile(appSrc, 'app.component.ts', registry);
+      expectCompiles(compiled);
+      const { code } = transformSync('app.component.ts', compiled);
+      const imports = parseTransformedImports(code);
+
+      expect(
+        imports.filter(
+          (i) => i.source === './lib/tag.component' && i.imported === 'default',
+        ),
+      ).toEqual([
+        { source: './lib/tag.component', imported: 'default', local: 'Tag' },
+      ]);
+      expect(
+        imports.filter(
+          (i) => i.source === './lib/tag.component' && i.imported === 'Tag',
+        ),
+      ).toEqual([]);
+      expect(dependencyNames(code)).toContain('Tag');
+      expect(code).not.toContain('ɵngDep_Tag');
+    }
+
+    // 2. Unimported default export emits `default as Tag`
+    const unimportedSrc = `
+      import { Component } from '@angular/core';
+      import { TagModule } from './lib/tag.component';
+
+      @Component({
+        selector: 'app-root',
+        imports: [TagModule],
+        template: '<lib-tag />',
+      })
+      export class AppComponent {}
+    `;
+    const compiledUnimported = compile(
+      unimportedSrc,
+      'app.component.ts',
+      registry,
+    );
+    expectCompiles(compiledUnimported);
+    const unimportedOut = transformSync(
+      'app.component.ts',
+      compiledUnimported,
+    ).code;
+    expect(parseTransformedImports(unimportedOut)).toContainEqual({
+      source: './lib/tag.component',
+      imported: 'default',
+      local: 'Tag',
+    });
+    expect(dependencyNames(unimportedOut)).toContain('Tag');
+
+    // 3. Shadowed by a type-only import emits `default as ɵngDep_Tag`
+    const shadowedSrc = `
+      import { Component } from '@angular/core';
+      import { TagModule } from './lib/tag.component';
+      import { Tag } from './models';
+
+      @Component({
+        selector: 'app-root',
+        imports: [TagModule],
+        template: '<lib-tag />',
+      })
+      export class AppComponent {
+        tags: Tag[] = [];
+      }
+    `;
+    const compiledShadowed = compile(shadowedSrc, 'app.component.ts', registry);
+    expectCompiles(compiledShadowed);
+    const shadowedOut = transformSync(
+      'app.component.ts',
+      compiledShadowed,
+    ).code;
+    const shadowedImports = parseTransformedImports(shadowedOut);
+    expect(shadowedImports.filter((i) => i.source === './models')).toEqual([]);
+    expect(shadowedImports).toContainEqual({
+      source: './lib/tag.component',
+      imported: 'default',
+      local: 'ɵngDep_Tag',
+    });
+    expect(dependencyNames(shadowedOut)).toContain('ɵngDep_Tag');
+    expect(dependencyNames(shadowedOut)).not.toContain('Tag');
+  });
+
+  it('excludes aliased synthetic eager declarations and imports when used only inside @defer', () => {
+    const standaloneTagSrc = `
+      import { Component } from '@angular/core';
+      @Component({ selector: 'lib-tag', template: '<ng-content />' })
+      export class Tag {}
+    `;
+    const barrelSrc = `
+      import { Tag } from './tag.component';
+      export { Tag };
+      export const TAG_IMPORTS = [Tag] as const;
+    `;
+    const registry = buildRegistry({
+      'lib/tag.component.ts': standaloneTagSrc,
+      'lib/public-api.ts': barrelSrc,
+    });
+
+    // Defer-only consumer: synthetic eager import and declaration must both be omitted
+    const deferOnlySrc = `
+      import { Component } from '@angular/core';
+      import { TAG_IMPORTS, Tag } from './lib/public-api';
+
+      @Component({
+        selector: 'app-root',
+        imports: [TAG_IMPORTS, Tag],
+        template: '@defer { <lib-tag /> }',
+      })
+      export class AppComponent {}
+    `;
+    const compiledDeferOnly = compile(
+      deferOnlySrc,
+      'app.component.ts',
+      registry,
+    );
+    expectCompiles(compiledDeferOnly);
+    const deferOnlyOut = transformSync(
+      'app.component.ts',
+      compiledDeferOnly,
+    ).code;
+    const deferOnlyImports = parseTransformedImports(deferOnlyOut);
+
+    expect(
+      deferOnlyImports.filter((i) => i.source === './lib/tag.component'),
+    ).toEqual([]);
+    expect(deferOnlyOut).toContain('import("./lib/public-api")');
+    expect(deferOnlyOut).toContain('ɵsetClassMetadataAsync');
+    expect(deferOnlyOut).not.toContain('ɵngDep_Tag');
+
+    // Mixed file: one component defers Tag, another uses it eagerly via TAG_IMPORTS
+    const mixedSrc = `
+      import { Component } from '@angular/core';
+      import { TAG_IMPORTS, Tag } from './lib/public-api';
+
+      @Component({
+        selector: 'app-defer-host',
+        imports: [TAG_IMPORTS, Tag],
+        template: '@defer { <lib-tag /> }',
+      })
+      export class DeferHostComponent {}
+
+      @Component({
+        selector: 'app-eager-host',
+        imports: [TAG_IMPORTS],
+        template: '<lib-tag />',
+      })
+      export class EagerHostComponent {}
+    `;
+    const compiledMixed = compile(mixedSrc, 'app.component.ts', registry);
+    expectCompiles(compiledMixed);
+    const mixedOut = transformSync('app.component.ts', compiledMixed).code;
+    const mixedImports = parseTransformedImports(mixedOut);
+
+    expect(mixedImports).toContainEqual({
+      source: './lib/tag.component',
+      imported: 'Tag',
+      local: 'ɵngDep_Tag',
+    });
+    const deferHostBlock = mixedOut.slice(
+      mixedOut.indexOf('class DeferHostComponent'),
+      mixedOut.indexOf('class EagerHostComponent'),
+    );
+    expect(deferHostBlock).not.toContain('ɵngDep_Tag');
+    const eagerHostBlock = mixedOut.slice(
+      mixedOut.indexOf('class EagerHostComponent'),
+    );
+    expect(eagerHostBlock).toContain('ɵngDep_Tag');
+  });
 });
