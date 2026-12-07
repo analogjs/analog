@@ -1,3 +1,9 @@
+# [3.1.0-beta.26](https://github.com/analogjs/analog/compare/v3.1.0-beta.25...v3.1.0-beta.26) (2026-12-07)
+
+### Bug Fixes
+
+- **platform:** escape directory paths in route discovery globs ([#2939](https://github.com/analogjs/analog/issues/2939)) ([152ac6c](https://github.com/analogjs/analog/commit/152ac6c4fca036af01125fa83932b9070f0104d0))
+
 # [3.1.0-beta.25](https://github.com/analogjs/analog/compare/v3.1.0-beta.24...v3.1.0-beta.25) (2026-12-07)
 
 ### Bug Fixes
