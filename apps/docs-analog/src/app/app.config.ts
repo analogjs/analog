@@ -109,6 +109,7 @@ export const appConfig: ApplicationConfig = {
           { code: 'de', label: 'Deutsch' },
           { code: 'pt-br', label: 'Português (Brasil)' },
           { code: 'zh-hans', label: '简体中文' },
+          { code: 'ar', label: 'العربية' },
         ],
         // Legacy locales (fr/ko/tr) still appear in the Algolia index
         // even though we no longer ship those translations; list them
