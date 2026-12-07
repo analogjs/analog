@@ -154,7 +154,6 @@ catalog:
   md4x: ^0.0.30
   mermaid: ^11.13.0
   minimist: ^1.2.8
-  ng-packagr: 22.2.1
   h3: ^2.0.8
   nitro: 3.0.261103-rc
   nx: 24.0.7

@@ -13,12 +13,6 @@
     "rootDir": ".",
     "composite": false
   },
-  "exclude": [
-    "**/tests/**",
-    "**/*.spec.ts",
-    "**/*.test.ts",
-    "vite.config.lib.ts",
-    "vite.config.ts"
-  ],
+  "exclude": ["**/tests/**", "**/*.spec.ts", "**/*.test.ts", "vite.config.ts"],
   "include": ["src/**/*.ts"]
 }

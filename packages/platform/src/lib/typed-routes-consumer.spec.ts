@@ -39,7 +39,7 @@ describe('typed routing consumer integration', { timeout: 20_000 }, () => {
       );
     }
     symlinkSync(
-      resolve(import.meta.dirname, '../../../router'),
+      resolve(import.meta.dirname, '../../../router/dist'),
       join(root, 'node_modules/@analogjs/router'),
       'dir',
     );

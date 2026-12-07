@@ -7,12 +7,7 @@
     "useDefineForClassFields": false,
     "composite": false,
     "declaration": false,
-    "declarationMap": false,
-    "paths": {
-      "@analogjs/router/signals": [
-        "../../packages/router/dist/types/signals/src/index.d.ts"
-      ]
-    }
+    "declarationMap": false
   },
   "files": [
     "src/main.ts",

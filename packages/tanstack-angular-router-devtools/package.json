@@ -39,7 +39,6 @@
   "devDependencies": {
     "@analogjs/vite-plugin-angular": "workspace:*",
     "@analogjs/vitest-angular": "workspace:*",
-    "ng-packagr": "catalog:",
     "@analogjs/tanstack-angular-router": "workspace:*",
     "typescript": "catalog:"
   },
@@ -49,10 +48,10 @@
     "./package.json": {
       "default": "./package.json"
     },
-    ".": {
-      "types": "./dist/types/src/index.d.ts",
-      "import": "./dist/fesm2022/analogjs-tanstack-angular-router-devtools.mjs",
-      "default": "./dist/fesm2022/analogjs-tanstack-angular-router-devtools.mjs"
-    }
+    ".": "./src/index.ts"
+  },
+  "publishConfig": {
+    "directory": "dist",
+    "linkDirectory": true
   }
 }

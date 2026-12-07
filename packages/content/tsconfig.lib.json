@@ -15,7 +15,6 @@
     "**/*.test.ts",
     "**/test-setup.ts",
     "oxlint.config.ts",
-    "vite.config.lib.ts",
     "vite.config.ts"
   ],
   "include": ["**/*.ts"]

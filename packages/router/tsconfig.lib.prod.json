@@ -12,7 +12,7 @@
     "**/*.spec.ts",
     "**/test-setup.ts",
     "vite.config.ts",
-    "vite.config.lib.ts",
+    "vite.config.migrations.ts",
     "oxlint.config.ts"
   ],
   "include": ["**/*.ts"]

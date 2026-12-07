@@ -1,16 +1,28 @@
 #!/usr/bin/env node
 
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Architect } from '@angular-devkit/architect';
+import { WorkspaceNodeModulesArchitectHost } from '@angular-devkit/architect/node';
+import { type json, logging, schema } from '@angular-devkit/core';
 
 const root = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 
-type Step = {
-  label: string;
-  command: string;
-  args: string[];
-};
+type Step =
+  | {
+      label: string;
+      command: string;
+      args: string[];
+    }
+  | {
+      label: string;
+      architect: {
+        project: string;
+        target: string;
+      };
+    };
 
 const steps: Step[] = [
   {
@@ -137,19 +149,11 @@ const steps: Step[] = [
     args: ['tools/scripts/verify-package-artifacts.mts', 'create-analog'],
   },
   {
-    label: 'content:assert-deps',
-    command: 'node',
-    args: [
-      'tools/scripts/assert-project-dependency.mts',
-      'content',
-      'build-self',
-      'vite-plugin-angular:build',
-    ],
-  },
-  {
     label: 'content:build-self',
-    command: 'node',
-    args: ['tools/scripts/build-lib.mts', 'content'],
+    architect: {
+      project: 'content',
+      target: 'build-self',
+    },
   },
   {
     label: 'content-plugin:build',
@@ -169,9 +173,32 @@ const steps: Step[] = [
     args: ['tools/scripts/verify-package-artifacts.mts', 'content'],
   },
   {
-    label: 'router:build',
+    label: 'router:assert-deps',
     command: 'node',
-    args: ['tools/scripts/build-lib.mts', 'router'],
+    args: [
+      'tools/scripts/assert-project-dependency.mts',
+      'router',
+      'build-self',
+      'content:build',
+    ],
+  },
+  {
+    label: 'router:build-self',
+    architect: {
+      project: 'router',
+      target: 'build-self',
+    },
+  },
+  {
+    label: 'router:build-migrations',
+    command: 'pnpm',
+    args: [
+      'exec',
+      'vite',
+      'build',
+      '--config',
+      'packages/router/vite.config.migrations.ts',
+    ],
   },
   {
     label: 'router:verify',
@@ -207,8 +234,77 @@ const steps: Step[] = [
   },
 ];
 
-function runStep(step: Step): void {
+async function runArchitectTarget(
+  projectName: string,
+  targetName: string,
+): Promise<void> {
+  const projectRoot = `packages/${projectName}`;
+  const projectJson = JSON.parse(
+    readFileSync(resolve(root, projectRoot, 'project.json'), 'utf8'),
+  ) as {
+    sourceRoot?: string;
+    prefix?: string;
+    targets?: Record<
+      string,
+      { executor?: string; options?: Record<string, unknown> }
+    >;
+  };
+  const target = projectJson.targets?.[targetName];
+  if (!target?.executor) {
+    throw new Error(
+      `Missing executor for ${projectName}:${targetName} in ${projectRoot}/project.json`,
+    );
+  }
+
+  const host = new WorkspaceNodeModulesArchitectHost(
+    {
+      getBuilderName: async () => target.executor!,
+      getOptions: async () => (target.options ?? {}) as json.JsonObject,
+      getMetadata: async () => ({
+        root: projectRoot,
+        sourceRoot: projectJson.sourceRoot ?? `${projectRoot}/src`,
+        prefix: projectJson.prefix ?? '',
+      }),
+      hasTarget: async (_project, name) => name === targetName,
+      getDefaultConfigurationName: async () => undefined,
+    },
+    root,
+  );
+  const registry = new schema.CoreSchemaRegistry();
+  registry.addPostTransform(schema.transforms.addUndefinedDefaults);
+  const architect = new Architect(host, registry);
+  const logger = new logging.Logger(`build-release:${projectName}`);
+  logger.subscribe((entry) => {
+    const stream =
+      entry.level === 'error' || entry.level === 'fatal'
+        ? process.stderr
+        : process.stdout;
+    stream.write(`${entry.message}\n`);
+  });
+
+  const run = await architect.scheduleTarget(
+    { project: projectName, target: targetName },
+    undefined,
+    { logger },
+  );
+  let output;
+  try {
+    output = await run.result;
+  } finally {
+    await run.stop();
+  }
+  if (!output.success) {
+    throw new Error(output.error ?? `${projectName}:${targetName} failed`);
+  }
+}
+
+async function runStep(step: Step): Promise<void> {
   process.stdout.write(`\n> ${step.label}\n`);
+  if ('architect' in step) {
+    await runArchitectTarget(step.architect.project, step.architect.target);
+    return;
+  }
+
   execFileSync(step.command, step.args, {
     cwd: root,
     stdio: 'inherit',
@@ -234,5 +330,5 @@ try {
 }
 
 for (const step of steps) {
-  runStep(step);
+  await runStep(step);
 }

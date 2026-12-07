@@ -137,6 +137,7 @@ const packageConfigs: Record<string, PackageValidationConfig> = {
       'packages/router/dist/fesm2022/analogjs-router-signals.mjs',
       'packages/router/dist/migrations/migration.json',
       'packages/router/dist/migrations/remove-request-context-interceptor/remove-request-context-interceptor.js',
+      'packages/router/dist/migrations/migrate-deprecated-router-apis/migrate-deprecated-router-apis.js',
     ],
   },
   'storybook-angular': {
@@ -420,11 +421,29 @@ function validatePackage(packageName: string) {
     const errors: string[] = [];
     const packageJsonPath = resolve(root, config.packageJsonPath);
 
-    // Resolve any catalog: protocol references in the dist package.json
+    // Resolve any catalog: protocol references in the dist package.json and
+    // strip workspace-only pnpm publishConfig linking fields.
     yield* Effect.try({
       try: () => {
         const raw = JSON.parse(readFileSync(packageJsonPath, 'utf-8'));
         const resolved = resolveCatalogReferences(raw, root);
+        const publishConfig = resolved['publishConfig'];
+        if (
+          publishConfig &&
+          typeof publishConfig === 'object' &&
+          !Array.isArray(publishConfig)
+        ) {
+          const {
+            directory: _directory,
+            linkDirectory: _linkDirectory,
+            ...restPublishConfig
+          } = publishConfig as Record<string, unknown>;
+          if (Object.keys(restPublishConfig).length > 0) {
+            resolved['publishConfig'] = restPublishConfig;
+          } else {
+            delete resolved['publishConfig'];
+          }
+        }
         const unresolved = hasUnresolvedCatalogReferences(resolved);
         if (unresolved.length > 0) {
           for (const entry of unresolved) {

@@ -7,27 +7,38 @@
   "prefix": "analogjs",
   "tags": [],
   "targets": {
-    "assert-deps": {
-      "executor": "nx:run-commands",
+    "build-self": {
+      "executor": "@angular/build:library",
+      "cache": true,
+      "outputs": ["{projectRoot}/dist"],
       "options": {
-        "command": "node tools/scripts/assert-project-dependency.mts tanstack-angular-router build vite-plugin-angular:build"
+        "tsConfig": "packages/tanstack-angular-router/tsconfig.lib.prod.json",
+        "outputPath": "packages/tanstack-angular-router/dist",
+        "compilationMode": "partial",
+        "allowedNonPeerDependencies": [
+          "@tanstack/angular-store",
+          "@tanstack/router-core",
+          "@tanstack/history",
+          "jsesc",
+          "tiny-invariant",
+          "tiny-warning"
+        ],
+        "assets": [
+          {
+            "glob": "LICENSE",
+            "input": ".",
+            "output": "."
+          }
+        ]
       }
     },
     "build": {
       "executor": "nx:run-commands",
       "cache": true,
-      "dependsOn": [
-        "assert-deps",
-        "vite-plugin-angular:build",
-        "vitest-angular:build"
-      ],
+      "dependsOn": ["build-self"],
       "outputs": ["{projectRoot}/dist"],
       "options": {
-        "commands": [
-          "node tools/scripts/build-lib.mts tanstack-angular-router",
-          "node tools/scripts/verify-package-artifacts.mts tanstack-angular-router"
-        ],
-        "parallel": false
+        "command": "node tools/scripts/verify-package-artifacts.mts tanstack-angular-router"
       }
     },
     "test": {

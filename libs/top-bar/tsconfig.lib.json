@@ -6,12 +6,7 @@
     "declarationMap": true,
     "inlineSources": true,
     "types": [],
-    "composite": false,
-    "paths": {
-      "@analogjs/router/signals": [
-        "../../packages/router/dist/types/signals/src/index.d.ts"
-      ]
-    }
+    "composite": false
   },
   "exclude": ["src/test-setup.ts", "src/**/*.spec.ts", "src/**/*.test.ts"],
   "include": ["src/**/*.ts"]

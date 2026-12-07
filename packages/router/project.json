@@ -10,24 +10,54 @@
     "assert-deps": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "node tools/scripts/assert-project-dependency.mts router build vite-plugin-angular:build content:build"
+        "command": "node tools/scripts/assert-project-dependency.mts router build-self content:build"
+      }
+    },
+    "build-self": {
+      "executor": "@angular/build:library",
+      "cache": true,
+      "dependsOn": ["assert-deps", "content:build"],
+      "outputs": ["{projectRoot}/dist"],
+      "options": {
+        "tsConfig": "packages/router/tsconfig.lib.prod.json",
+        "outputPath": "packages/router/dist",
+        "compilationMode": "partial",
+        "allowedNonPeerDependencies": [
+          "@standard-schema/spec",
+          "es-toolkit",
+          "ofetch",
+          "radix3"
+        ],
+        "assets": [
+          {
+            "glob": "*.md",
+            "input": "packages/router",
+            "output": "."
+          },
+          {
+            "glob": "migration.json",
+            "input": "packages/router/migrations",
+            "output": "migrations"
+          }
+        ]
+      }
+    },
+    "build-migrations": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "dependsOn": ["build-self"],
+      "outputs": ["{projectRoot}/dist/migrations"],
+      "options": {
+        "command": "vite build --config packages/router/vite.config.migrations.ts"
       }
     },
     "build": {
       "executor": "nx:run-commands",
       "cache": true,
-      "dependsOn": [
-        "assert-deps",
-        "vite-plugin-angular:build",
-        "content:build"
-      ],
+      "dependsOn": ["build-self", "build-migrations"],
       "outputs": ["{projectRoot}/dist"],
       "options": {
-        "commands": [
-          "node tools/scripts/build-lib.mts router",
-          "node tools/scripts/verify-package-artifacts.mts router"
-        ],
-        "parallel": false
+        "command": "node tools/scripts/verify-package-artifacts.mts router"
       }
     },
     "test": {
