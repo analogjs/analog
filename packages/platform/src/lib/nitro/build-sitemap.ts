@@ -371,7 +371,11 @@ export function getHreflangAlternates(
  * E.g., '/fr/about' -> '/about', '/en' -> '/'
  */
 function withoutTrailingSlash(url: string): string {
-  return url.length > 1 ? url.replace(/\/+$/, '') : url;
+  // Only the path's trailing slash; a query or hash is kept as it is.
+  const suffixStart = url.search(/[?#]/);
+  const path = suffixStart === -1 ? url : url.slice(0, suffixStart);
+  const suffix = suffixStart === -1 ? '' : url.slice(suffixStart);
+  return (path.length > 1 ? path.replace(/\/+$/, '') : path) + suffix;
 }
 
 export function stripLocalePrefix(path: string, locales: string[]): string {

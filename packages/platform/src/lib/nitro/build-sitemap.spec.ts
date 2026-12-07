@@ -126,6 +126,24 @@ describe('build sitemap', () => {
     );
   });
 
+  it('should not match alternates whose query differs only by a slash', async () => {
+    existsSyncMock.mockReturnValue(true);
+
+    await buildSitemap(
+      config,
+      { host: 'https://host.com' },
+      ['/en/about?next=docs', '/fr/about?next=docs/'],
+      '/tmp/analog/public',
+      {},
+      { i18n: { defaultLocale: 'en', locales: ['en', 'fr'] } },
+    );
+
+    const xml = writeFileSyncMock.mock.calls[0]?.[1] as string;
+    expect(xml).not.toContain(
+      'hreflang="fr" href="https://host.com/fr/about?next=docs/"',
+    );
+  });
+
   it('should not write hreflang alternates for a single locale', async () => {
     existsSyncMock.mockReturnValue(true);
 
