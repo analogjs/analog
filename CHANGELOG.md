@@ -1,3 +1,11 @@
+# [3.1.0-beta.30](https://github.com/analogjs/analog/compare/v3.1.0-beta.29...v3.1.0-beta.30) (2026-12-08)
+
+### Bug Fixes
+
+- **platform:** opt glob-expanded route and content placeholders out of Vitest fsModuleCache ([#2973](https://github.com/analogjs/analog/issues/2973)) ([95b557d](https://github.com/analogjs/analog/commit/95b557d619c498f44ec99d61d50a5d231ad632ec))
+- **vite-plugin-angular:** prevent stale Vitest fsModuleCache and watch-mode transforms ([#2971](https://github.com/analogjs/analog/issues/2971)) ([74a1458](https://github.com/analogjs/analog/commit/74a1458e1eea8b47bd0790c42140449a13619e62))
+- **vitest-angular:** disable Vitest fsModuleCache in pre-bundled build builder ([#2972](https://github.com/analogjs/analog/issues/2972)) ([dd22c7d](https://github.com/analogjs/analog/commit/dd22c7d1ca893873c9f35b2236a5f80166c12301))
+
 # [3.1.0-beta.29](https://github.com/analogjs/analog/compare/v3.1.0-beta.28...v3.1.0-beta.29) (2026-12-08)
 
 ### Features
