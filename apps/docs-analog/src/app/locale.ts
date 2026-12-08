@@ -6,7 +6,13 @@ import { injectRequest } from '@analogjs/router/tokens';
  * matcher in app.config.ts (which runs pre-bootstrap, before any
  * provider is available to inject).
  */
-export const SUPPORTED_LOCALES = ['de', 'es', 'pt-br', 'zh-hans'] as const;
+export const SUPPORTED_LOCALES = [
+  'ar',
+  'de',
+  'es',
+  'pt-br',
+  'zh-hans',
+] as const;
 
 export type SupportedLocale = (typeof SUPPORTED_LOCALES)[number];
 
