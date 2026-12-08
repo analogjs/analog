@@ -297,4 +297,29 @@ describe('augmentHostWithResources', () => {
       expect(stylesheetRegistry.externalCount).toBe(1);
     },
   );
+
+  it('reports transitive style dependencies from eager stylesheet transforms', async () => {
+    const host = { readFile: vi.fn() } as unknown as ts.CompilerHost;
+    const transform = vi.fn().mockResolvedValue({
+      code: 'p { color: red; }',
+      deps: new Set(['/project/src/styles/_vars.scss']),
+    });
+    const onStyleDependencies = vi.fn();
+
+    augmentHostWithResources(host, transform as any, {
+      inlineStylesExtension: 'scss',
+      onStyleDependencies,
+    });
+
+    await (host as any).transformResource("@use '../styles/vars';", {
+      type: 'style',
+      resourceFile: '/project/src/app/demo.component.scss',
+      containingFile: '/project/src/app/demo.component.ts',
+    });
+
+    expect(onStyleDependencies).toHaveBeenCalledWith(
+      '/project/src/app/demo.component.ts',
+      new Set(['/project/src/styles/_vars.scss']),
+    );
+  });
 });

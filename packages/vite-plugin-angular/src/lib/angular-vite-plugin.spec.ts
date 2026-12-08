@@ -2852,4 +2852,90 @@ export class AppComponent {}
     expect(result).toBeUndefined();
     expect(ctx.warn).not.toHaveBeenCalled();
   }, 60_000);
+
+  it('recompiles edited templateUrl in Vitest watch mode when HMR is disabled', async () => {
+    const templatePath = normalizePath(
+      path.join(fixtureDir, 'src/app.component.html'),
+    );
+    const componentCode = `
+      import { Component } from '@angular/core';
+      @Component({ selector: 'app-root', standalone: true, templateUrl: './app.component.html' })
+      export class AppComponent {}
+    `;
+    realFs.writeFileSync(templatePath, '<p>v1</p>', 'utf-8');
+    realFs.writeFileSync(componentPath, componentCode, 'utf-8');
+
+    const plugins = angular({
+      tsconfig: path.join(fixtureDir, 'tsconfig.json'),
+      jit: false,
+      workspaceRoot: fixtureDir,
+    });
+    const mainPlugin = plugins.find(
+      (plugin) => plugin.name === '@analogjs/vite-plugin-angular',
+    ) as any;
+
+    await mainPlugin.config({ root: fixtureDir }, { command: 'serve' });
+    const resolvedConfig = await resolveConfig(
+      {
+        configFile: false,
+        root: fixtureDir,
+        mode: 'test',
+        server: { hmr: false },
+      },
+      'serve',
+    );
+    (resolvedConfig as any).test = { watch: true };
+    mainPlugin.configResolved(resolvedConfig);
+
+    const changeListeners: Array<(file: string) => void> = [];
+    const compMod = { id: componentPath, lastInvalidationTimestamp: 0 };
+    mainPlugin.configureServer({
+      watcher: {
+        on: (event: string, listener: (file: string) => void) => {
+          if (event === 'change') changeListeners.push(listener);
+        },
+      },
+      moduleGraph: {
+        getModuleById: (id: string) => (id === componentPath ? compMod : null),
+      },
+    });
+
+    const ctx = {
+      environment: { config: resolvedConfig },
+      warn: vi.fn(),
+      error: vi.fn(),
+      addWatchFile: vi.fn(),
+    };
+
+    try {
+      await mainPlugin.buildStart.call(ctx);
+      const first = await mainPlugin.transform.handler.call(
+        ctx,
+        componentCode,
+        componentPath,
+      );
+      expect(first?.code).toContain('v1');
+      expect(ctx.addWatchFile).toHaveBeenCalledWith(templatePath);
+
+      // Simulate Vitest watch mode: watcher emits 'change' on templateUrl,
+      // Vitest invalidates the owning component module, and re-transforms it
+      // without invoking Vite's handleHotUpdate (server.hmr is false).
+      realFs.writeFileSync(templatePath, '<p>v2</p>', 'utf-8');
+      for (const listener of changeListeners) {
+        listener(templatePath);
+      }
+      compMod.lastInvalidationTimestamp = Date.now();
+
+      const second = await mainPlugin.transform.handler.call(
+        ctx,
+        componentCode,
+        componentPath,
+      );
+      expect(second?.code).toContain('v2');
+      expect(second?.code).not.toContain('v1');
+    } finally {
+      await mainPlugin.buildEnd.call(ctx);
+      await mainPlugin.closeBundle();
+    }
+  }, 60_000);
 });

@@ -284,6 +284,8 @@ export function ngtscCompilePlugin(
   const buildErrors = new Map<string, Set<string>>();
   const declarationFiles: DeclarationFile[] = [];
   const fileTransformMap = new Map<string, string>();
+  const pendingWatcherChangedFiles = new Set<string>();
+  const componentStyleDeps = new Map<string, Set<string>>();
   let styleTransform: (
     code: string,
     filename: string,
@@ -310,6 +312,8 @@ export function ngtscCompilePlugin(
     outputFiles.clear();
     fileTransformMap.clear();
     pendingChangedFiles.clear();
+    pendingWatcherChangedFiles.clear();
+    componentStyleDeps.clear();
     tsSourceFileCache.clear();
     sourceFileCache.clear();
     sourceFileCache.modifiedFiles.clear();
@@ -383,9 +387,16 @@ export function ngtscCompilePlugin(
   ): Promise<void> {
     const isProd = isProdMode(config.mode);
     const previousProgram = nextProgram;
+    const watcherChangedFiles =
+      !changedFiles?.length && pendingWatcherChangedFiles.size > 0
+        ? [...pendingWatcherChangedFiles]
+        : [];
+    if (watcherChangedFiles.length > 0) {
+      pendingWatcherChangedFiles.clear();
+    }
     const actualChangedFiles = changedFiles?.length
       ? changedFiles
-      : (ids ?? []);
+      : [...(ids ?? []), ...watcherChangedFiles];
     const staleSourceFiles = new Map<string, ts.SourceFile>();
     if (previousProgram && actualChangedFiles.length > 0) {
       const prevTsProgram = previousProgram.compiler.getCurrentProgram();
@@ -409,6 +420,7 @@ export function ngtscCompilePlugin(
       fileTransformMap.delete(file);
       fileTransformMap.delete(normalized);
       fileTransformMap.delete(realFile);
+      componentStyleDeps.delete(realFile);
     }
     invalidateSourceFiles(modifiedFiles);
 
@@ -524,6 +536,17 @@ export function ngtscCompilePlugin(
         stylePreprocessor: ctx.stylePreprocessor,
         logger: ctx.resolvedConfig?.logger,
         isBuild: ctx.resolvedConfig?.command === 'build',
+        onStyleDependencies: (containingFile, deps) => {
+          const owner = toRealPath(containingFile);
+          let tracked = componentStyleDeps.get(owner);
+          if (!tracked) {
+            tracked = new Set<string>();
+            componentStyleDeps.set(owner, tracked);
+          }
+          for (const dep of deps) {
+            tracked.add(normalizePath(dep));
+          }
+        },
       });
     }
 
@@ -949,6 +972,7 @@ export function ngtscCompilePlugin(
         const id = normalizePath(file);
         outputFiles.delete(id);
         tsSourceFileCache.delete(id);
+        componentStyleDeps.delete(toRealPath(file));
         sourceFileCache.invalidate(new Set([id]));
         ctx.hmr.removeComponentPath(id);
         ctx.hmr.deletePendingUpdate(id);
@@ -960,8 +984,16 @@ export function ngtscCompilePlugin(
         return invalidateCompilationOnFsChange();
       });
       server.watcher.on('change', (file) => {
+        const normalized = normalizePath(file);
+        const realFile = toRealPath(file);
+        fileTransformMap.delete(file);
+        fileTransformMap.delete(normalized);
+        fileTransformMap.delete(realFile);
         if (file.includes('tsconfig')) {
           invalidateTsconfigCaches();
+        }
+        if (isTest || !ctx.hasViteHmrTransport()) {
+          pendingWatcherChangedFiles.add(normalized);
         }
       });
     },
@@ -1421,6 +1453,17 @@ export function ngtscCompilePlugin(
           pendingCompilation = null;
         }
         await hotUpdates.wait();
+
+        if (ctx.watchMode) {
+          const styleDeps = componentStyleDeps.get(
+            normalizeEmitterLookupId(id),
+          );
+          if (styleDeps) {
+            for (const dep of styleDeps) {
+              this.addWatchFile(dep);
+            }
+          }
+        }
 
         const typescriptResult = fileEmitter(id);
         if (!typescriptResult) {
