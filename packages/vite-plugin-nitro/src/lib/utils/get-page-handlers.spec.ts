@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { getPageHandlers } from './get-page-handlers';
@@ -40,5 +40,30 @@ describe('getPageHandlers', () => {
     });
 
     expect(handler.route).toBe('/services/_analog/pages/users/:id');
+  });
+
+  it('rewrites route groups in every segment', () => {
+    for (const file of [
+      '(marketing).server.ts',
+      '(group)/page/index.server.ts',
+      '(a)/b/(c)/d.server.ts',
+    ]) {
+      const path = join(workspaceRoot, 'src/app/pages', file);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, 'export const load = async () => ({});');
+    }
+
+    const routes = getPageHandlers({
+      workspaceRoot,
+      sourceRoot: 'src',
+      rootDir: '.',
+    }).map(({ route }) => route);
+
+    expect(routes.sort()).toEqual([
+      '/api/_analog/pages/-a-/b/-c-/d',
+      '/api/_analog/pages/-group-/page/index',
+      '/api/_analog/pages/-marketing-',
+      '/api/_analog/pages/users/:id',
+    ]);
   });
 });
