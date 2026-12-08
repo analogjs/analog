@@ -5,7 +5,7 @@ import { filter, map, startWith, tap } from 'rxjs/operators';
 import { injectDocsConfig } from '../config';
 import { useLocaleSignal } from '../locale';
 import type { SidebarCategory, SidebarNode } from '../sidebar';
-import { LinkTo, toRoute } from '@analogjs/router';
+import { LinkTo, toUrlTree } from '@analogjs/router';
 import { docsLink } from '../routes';
 
 @Component({
@@ -111,9 +111,7 @@ export class Sidebar {
 
   protected hrefFor(id: string): string {
     const link = docsLink(id, this.locale());
-    return this.router.serializeUrl(
-      this.router.createUrlTree(toRoute(link.path, link).path),
-    );
+    return this.router.serializeUrl(toUrlTree(link.path, link));
   }
 
   protected nodeKey(node: SidebarNode, index: number): string {

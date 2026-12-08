@@ -50,7 +50,7 @@ export type {
   StandardSchemaV1,
 } from './lib/server-fn/types';
 
-export { toRoute } from './lib/to-route';
+export { toRoute, toUrlTree } from './lib/to-route';
 export { LinkTo, type LinkToInput } from './lib/link-to.directive';
 export type {
   AnalogRouteTable,

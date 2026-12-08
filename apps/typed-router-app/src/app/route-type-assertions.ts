@@ -6,13 +6,14 @@ import {
   injectResources,
   injectRouteData,
   injectRouteResources,
-  toRoute,
+  toUrlTree,
   type LinkToInput,
   type RouteDataOutput,
   type RouteMeta,
   type RouteResourcesOutput,
 } from '@analogjs/router';
 import { resource, type ResourceRef } from '@angular/core';
+import type { UrlTree } from '@angular/router';
 
 import type { Org, Team, User } from './data';
 
@@ -215,9 +216,12 @@ export function routeTypeAssertions() {
   // @ts-expect-error the new postId param is required
   const partial: LinkToInput<'/users/[userId]'> = './posts/[postId]';
 
-  const commands: string[] = toRoute('/docs/[...slug]', {
+  const tree: UrlTree = toUrlTree('/docs/[...slug]', {
     params: { slug: ['a b'] },
-  }).path;
-  // @ts-expect-error toRoute checks params too
-  toRoute('/users/[userId]');
+    query: { page: 2 },
+    hash: 'top',
+  });
+  void tree;
+  // @ts-expect-error toUrlTree checks params too
+  toUrlTree('/users/[userId]');
 }

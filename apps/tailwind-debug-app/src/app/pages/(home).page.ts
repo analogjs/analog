@@ -1,5 +1,5 @@
 import type { RouteMeta } from '@analogjs/router';
-import { toRoute } from '@analogjs/router';
+import { toUrlTree } from '@analogjs/router';
 import { ChangeDetectionStrategy, Component } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import type { WebPage, WithContext } from 'schema-dts';
@@ -22,7 +22,7 @@ export const routeMeta: RouteMeta = {
   imports: [RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    @let probeLink = toRoute('/probe');
+    @let probeLink = toUrlTree('/probe');
     <main class="home-shell">
       <section class="hero-card">
         <p class="eyebrow">Analog SSR debug home</p>
@@ -33,7 +33,7 @@ export const routeMeta: RouteMeta = {
           stays on a client-only route so CSS HMR can keep exercising external
           Angular component styles.
         </p>
-        <a class="cta" [routerLink]="probeLink.path">Open the HMR probe</a>
+        <a class="cta" [routerLink]="probeLink">Open the HMR probe</a>
       </section>
     </main>
   `,
@@ -105,5 +105,5 @@ export const routeMeta: RouteMeta = {
   ],
 })
 export default class HomeComponent {
-  protected readonly toRoute = toRoute;
+  protected readonly toUrlTree = toUrlTree;
 }
