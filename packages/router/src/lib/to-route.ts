@@ -15,10 +15,12 @@ import {
 } from '@angular/router';
 
 import {
+  type AnalogRoutePath,
   type AnalogRouteTable,
   buildRouteLink,
   type RouteLoadOutput,
   type RouteParamsOutput,
+  type RoutePathArgs,
   type RoutePathOptionsBase,
   type RouteQueryOutput,
 } from './route-table';
@@ -225,19 +227,50 @@ export type RouteActivatedRouteSnapshot<P extends string = string> = Omit<
     : RouterData;
 };
 
+/**
+ * Builds a typed Angular `UrlTree` from a route path pattern and options.
+ * Pure — does not require an injection context.
+ */
+export function toUrlTree<P extends AnalogRoutePath>(
+  path: P,
+  ...args: RoutePathArgs<P>
+): UrlTree {
+  const options = args[0] as RoutePathOptionsBase | undefined;
+  return buildUrlTree(path as string, options);
+}
+
+/**
+ * Internal: builds an Angular `UrlTree` from path and options without generic
+ * constraints. Exported for direct use in tests.
+ */
+export function buildUrlTree(
+  path: string,
+  options?: RoutePathOptionsBase,
+): UrlTree {
+  const link = buildRouteLink(path, options);
+  const segments = link.path
+    .slice(1)
+    .map((segment) => new UrlSegment(segment, {}));
+  // Root `/` has no primary outlet child so exact UrlTree/isActive checks match router.parseUrl('/').
+  const root =
+    segments.length > 0
+      ? new UrlSegmentGroup([], {
+          [PRIMARY_OUTLET]: new UrlSegmentGroup(segments, {}),
+        })
+      : new UrlSegmentGroup([], {});
+  const queryParams: Params = {};
+  if (link.queryParams) {
+    for (const [key, value] of Object.entries(link.queryParams)) {
+      if (value == null) continue;
+      queryParams[key] = Array.isArray(value)
+        ? value.map(String)
+        : String(value);
+    }
+  }
+  return new UrlTree(root, queryParams, link.fragment ?? null);
+}
+
 /** Internal URL serialization for programmatic navigation. */
 export function buildUrl(path: string, options?: RoutePathOptionsBase): string {
-  const link = buildRouteLink(path, options);
-  const segments = link.path.slice(1).map((path) => new UrlSegment(path, {}));
-  const root = new UrlSegmentGroup([], {
-    [PRIMARY_OUTLET]: new UrlSegmentGroup(segments, {}),
-  });
-  const queryParams = link.queryParams
-    ? Object.fromEntries(
-        Object.entries(link.queryParams).filter(([, value]) => value != null),
-      )
-    : {};
-  return new DefaultUrlSerializer().serialize(
-    new UrlTree(root, queryParams, link.fragment ?? null),
-  );
+  return new DefaultUrlSerializer().serialize(buildUrlTree(path, options));
 }

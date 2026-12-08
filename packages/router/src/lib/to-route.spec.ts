@@ -1,13 +1,25 @@
+import { Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { provideRouter, Router } from '@angular/router';
+import {
+  containsTree,
+  DefaultUrlSerializer,
+  exactMatchOptions,
+  provideRouter,
+  RedirectCommand,
+  Router,
+  RouterLink,
+  RouterLinkActive,
+  UrlSerializer,
+  UrlTree,
+} from '@angular/router';
 import { describe, expect, it } from 'vitest';
 
 import {
   buildRouteLink,
   buildUrl,
+  buildUrlTree,
   resolveRoutePath,
   resolveScopedRoute,
-  type RoutePathOptionsBase,
 } from './to-route';
 
 describe('buildUrl', () => {
@@ -353,5 +365,180 @@ describe('resolveScopedRoute', () => {
       current,
     );
     expect(buildUrl(path, options)).toBe('/docs/a/b');
+  });
+});
+
+// Test buildUrlTree directly (same logic as toUrlTree, without generic constraints).
+describe('buildUrlTree', () => {
+  it('builds a root UrlTree with no primary outlet child matching router.parseUrl("/")', () => {
+    const rootTree = buildUrlTree('/');
+    expect(rootTree).toBeInstanceOf(UrlTree);
+    expect(rootTree.root.segments).toEqual([]);
+    expect(rootTree.root.numberOfChildren).toBe(0);
+    expect(rootTree.queryParams).toEqual({});
+    expect(rootTree.fragment).toBeNull();
+
+    const optionalRoot = buildUrlTree('/[[...slug]]');
+    expect(optionalRoot.root.numberOfChildren).toBe(0);
+
+    const parsedRoot = new DefaultUrlSerializer().parse('/');
+    expect(containsTree(parsedRoot, rootTree, exactMatchOptions)).toBe(true);
+    expect(containsTree(parsedRoot, optionalRoot, exactMatchOptions)).toBe(
+      true,
+    );
+  });
+
+  it('normalizes query params by omitting null/undefined and stringifying values', () => {
+    const tree = buildUrlTree('/items/[id]', {
+      params: { id: 'a b/c' },
+      query: {
+        page: 2,
+        archived: true,
+        tag: ['first', 42],
+        skip: undefined,
+        omit: null,
+      },
+      hash: 'detail',
+    });
+
+    expect(tree.root.children['primary'].segments.map((s) => s.path)).toEqual([
+      'items',
+      'a b/c',
+    ]);
+    expect(tree.queryParams).toEqual({
+      page: '2',
+      archived: 'true',
+      tag: ['first', '42'],
+    });
+    expect(tree.fragment).toBe('detail');
+    expect(new DefaultUrlSerializer().serialize(tree)).toBe(
+      '/items/a%20b%2Fc?page=2&archived=true&tag=first&tag=42#detail',
+    );
+  });
+
+  it('preserves empty-string fragment and converts omitted fragment to null', () => {
+    expect(buildUrlTree('/about', { hash: '' }).fragment).toBe('');
+    expect(buildUrlTree('/about').fragment).toBeNull();
+  });
+
+  it('keeps special-character param values in a single segment', () => {
+    for (const id of ['hello world', 'a/b', '%', '(aux)', '..']) {
+      const tree = buildUrlTree('/users/[id]', { params: { id } });
+      expect(tree.root.children['primary'].segments[1].path).toBe(id);
+    }
+  });
+
+  it('works directly with RouterLink, RouterLinkActive, isActive, navigateByUrl, guards, and RedirectCommand', async () => {
+    @Component({ standalone: true, template: 'dummy' })
+    class DummyPage {}
+
+    const loginTree = buildUrlTree('/login', { query: { next: '/admin' } });
+    const homeTree = buildUrlTree('/');
+    const userTree = buildUrlTree('/users/[id]', {
+      params: { id: 42 },
+      query: { page: 2, archived: true },
+      hash: 'bio',
+    });
+
+    @Component({
+      standalone: true,
+      imports: [RouterLink, RouterLinkActive],
+      template: `
+        <a
+          id="home"
+          [routerLink]="homeTree"
+          routerLinkActive="active"
+          [routerLinkActiveOptions]="{ exact: true }"
+          >Home</a
+        >
+        <a id="user" [routerLink]="userTree" routerLinkActive="active">User</a>
+      `,
+    })
+    class HostComponent {
+      readonly homeTree = homeTree;
+      readonly userTree = userTree;
+    }
+
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([
+          { path: '', component: DummyPage },
+          { path: 'login', component: DummyPage },
+          { path: 'users/:id', component: DummyPage },
+          {
+            path: 'guarded-tree',
+            component: DummyPage,
+            canActivate: [() => loginTree],
+          },
+          {
+            path: 'guarded-redirect',
+            component: DummyPage,
+            canActivate: [() => new RedirectCommand(userTree)],
+          },
+        ]),
+      ],
+    });
+
+    const router = TestBed.inject(Router);
+    const fixture = TestBed.createComponent(HostComponent);
+    fixture.detectChanges();
+
+    const homeAnchor = fixture.nativeElement.querySelector(
+      '#home',
+    ) as HTMLAnchorElement;
+    const userAnchor = fixture.nativeElement.querySelector(
+      '#user',
+    ) as HTMLAnchorElement;
+    expect(homeAnchor.getAttribute('href')).toBe('/');
+    expect(userAnchor.getAttribute('href')).toBe(
+      '/users/42?page=2&archived=true#bio',
+    );
+
+    await router.navigateByUrl(homeTree);
+    fixture.detectChanges();
+    expect(router.isActive(homeTree, exactMatchOptions)).toBe(true);
+    expect(homeAnchor.classList.contains('active')).toBe(true);
+    expect(userAnchor.classList.contains('active')).toBe(false);
+
+    await router.navigateByUrl(userTree);
+    fixture.detectChanges();
+    expect(router.url).toBe('/users/42?page=2&archived=true#bio');
+    expect(
+      router.isActive(userTree, {
+        paths: 'exact',
+        queryParams: 'exact',
+        fragment: 'exact',
+        matrixParams: 'ignored',
+      }),
+    ).toBe(true);
+    expect(homeAnchor.classList.contains('active')).toBe(false);
+    expect(userAnchor.classList.contains('active')).toBe(true);
+
+    await router.navigateByUrl('/guarded-tree');
+    expect(router.url).toBe('/login?next=%2Fadmin');
+
+    await router.navigateByUrl('/guarded-redirect');
+    expect(router.url).toBe('/users/42?page=2&archived=true#bio');
+  });
+
+  it('honors a custom UrlSerializer via router.serializeUrl()', () => {
+    class CustomUrlSerializer extends DefaultUrlSerializer {
+      override serialize(tree: UrlTree): string {
+        return `/custom${super.serialize(tree)}`;
+      }
+    }
+
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([]),
+        { provide: UrlSerializer, useClass: CustomUrlSerializer },
+      ],
+    });
+    const router = TestBed.inject(Router);
+    const tree = buildUrlTree('/users/[id]', {
+      params: { id: 42 },
+      query: { tab: 'profile' },
+    });
+    expect(router.serializeUrl(tree)).toBe('/custom/users/42?tab=profile');
   });
 });

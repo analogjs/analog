@@ -627,5 +627,5 @@ Keep automated migration tooling focused on the breaking changes above:
 - rename `defineServerRoute` to `defineApiRoute` and `ServerRouteHandler` to `ApiRouteHandler` in `@analogjs/router/server/actions` imports
 - remove `angular({ supportedBrowsers })`, which had no effect
 - flag `@analogjs/trpc` as a removed package that needs a manual migration plan
-- typed routing keeps the v3 `experimental.typedRouting`, `toRoute`, and `LinkTo` APIs; see the [typed routing guide](/docs/features/routing/typed-routes) for migration from earlier v3 alphas
+- typed routing keeps the v3 `experimental.typedRouting`, `toUrlTree`, and `LinkTo` APIs; see the [typed routing guide](/docs/features/routing/typed-routes) for migration from earlier v3 alphas
 - treat `withDebugRoutes` and `liveReload` as opt-in rather than mandatory rewrites

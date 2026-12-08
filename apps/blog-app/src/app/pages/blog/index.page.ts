@@ -2,7 +2,7 @@ import { isPlatformBrowser } from '@angular/common';
 import { Component, inject, OnInit, PLATFORM_ID } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { contentFilesResource } from '@analogjs/content/resources';
-import { toRoute } from '@analogjs/router';
+import { toUrlTree } from '@analogjs/router';
 
 import { PostAttributes } from './models';
 
@@ -16,17 +16,17 @@ import { PostAttributes } from './models';
       @for (post of contentFilesResource.value(); track post.slug) {
         <li>
           @let postLink =
-            toRoute('/blog/[slug]', {
+            toUrlTree('/blog/[slug]', {
               params: { slug: post.slug },
             });
-          <a [routerLink]="postLink.path"> {{ post.attributes.title }}</a>
+          <a [routerLink]="postLink"> {{ post.attributes.title }}</a>
         </li>
       }
     </ul>
   `,
 })
 export default class BlogComponent implements OnInit {
-  readonly toRoute = toRoute;
+  readonly toUrlTree = toUrlTree;
   private readonly platformId = inject(PLATFORM_ID);
   private readonly router = inject(Router);
   readonly contentFilesResource = contentFilesResource<PostAttributes>(
