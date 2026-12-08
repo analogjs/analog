@@ -162,6 +162,15 @@ describe('Vite / Rolldown hook filters', () => {
       expect(loadFilter).toBeDefined();
       expect(transformFilter).toBeDefined();
 
+      expect(
+        matchesIdFilter(resolveIdFilter, '/@analog/ngp-overlay-clear.js'),
+      ).toBe(true);
+      expect(matchesIdFilter(resolveIdFilter, '/src/app.ts')).toBe(false);
+      expect(
+        matchesIdFilter(loadFilter, '\0/@analog/ngp-overlay-clear.js'),
+      ).toBe(true);
+      expect(matchesIdFilter(loadFilter, '/src/app.ts')).toBe(false);
+
       // Default transform filter: TS files only, excluding node_modules/raw/type=script/@ng/component
       expect(matchesIdFilter(transformFilter, '/src/app.component.ts')).toBe(
         true,

@@ -2,7 +2,7 @@ import * as compilerCli from '@angular/compiler-cli';
 import { normalizeSelectorWhitespace } from './utils/normalize-selector-whitespace.js';
 import { existsSync, promises as fsPromises, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, resolve } from 'node:path';
+import { dirname, posix, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type MagicString from 'magic-string';
 import { glob } from 'tinyglobby';
@@ -58,6 +58,23 @@ import {
   RESOLVE_ANGULAR_VIRTUAL_ID_RE,
   resolveAngularVirtualId,
 } from './virtual-modules-plugin.js';
+
+const CLEAR_OVERLAY_EVENT = 'analog:clear-error-overlay';
+const CLEAR_OVERLAY_MODULE_ID = '/@analog/ngp-overlay-clear.js';
+const RESOLVED_CLEAR_OVERLAY_ID = `\0${CLEAR_OVERLAY_MODULE_ID}`;
+const RESOLVE_CLEAR_OVERLAY_ID_RE = /^\/@analog\/ngp-overlay-clear\.js$/;
+// eslint-disable-next-line no-control-regex
+const LOAD_CLEAR_OVERLAY_ID_RE = /^\0\/@analog\/ngp-overlay-clear\.js$/;
+const CLEAR_OVERLAY_CLIENT_CODE = `if (import.meta.hot) {
+  import.meta.hot.on(${JSON.stringify(CLEAR_OVERLAY_EVENT)}, () => {
+    if (typeof document === 'undefined') return;
+    document.querySelectorAll('vite-error-overlay').forEach((overlay) => {
+      if (typeof overlay.close === 'function') overlay.close();
+      else overlay.remove();
+    });
+  });
+}
+`;
 
 // The unpublished NGP API is loaded at runtime. Model only the surface we use.
 interface NgpDiagnostic {
@@ -276,6 +293,10 @@ export function ngpCompilePlugin(
   let analyzer: NgpAnalyzer | undefined;
   let compiler: NgpCompiler | undefined;
   let typeChecker: NgpTypeChecker | undefined;
+  /** The most recent compilation eligible to report errors for each file. */
+  const backgroundChecks = new Map<string, symbol>();
+  /** Each file's reported background type errors, until a newer check of it is clean. */
+  const backgroundErrors = new Map<string, string>();
   let api: NgpApi;
   let toAnalyzerPath = (path: string) => path;
   let fromAnalyzerPath = vite.normalizePath;
@@ -792,11 +813,33 @@ export function ngpCompilePlugin(
     return context;
   }
 
+  function backgroundTypeChecking(): boolean {
+    return (
+      watchMode && options.backgroundTypeChecking === true && !options.isTest
+    );
+  }
+
+  function beginBackgroundCheck(key: string): symbol | undefined {
+    if (!backgroundTypeChecking() || options.disableTypeChecking === true)
+      return;
+    const check = Symbol();
+    backgroundChecks.set(key, check);
+    return check;
+  }
+
   async function checkTypes(
     filePath: string,
     sourceCode: string,
     tcbCode?: string | null,
+    backgroundCheck?: symbol,
   ): Promise<void> {
+    const key = backgroundTypeChecking() ? checkKey(filePath) : undefined;
+    if (
+      key &&
+      (!backgroundCheck || backgroundChecks.get(key) !== backgroundCheck)
+    ) {
+      return;
+    }
     typeChecker ??= new NgpTypeChecker(
       resolveTsConfigPath(),
       options.typeChecker,
@@ -815,14 +858,73 @@ export function ngpCompilePlugin(
       typeChecker.queueFile(filePath, sourceCode, tcbCode);
       return;
     }
-    const typeErrors = await typeChecker.checkFile(
-      filePath,
-      sourceCode,
-      tcbCode,
-    );
+    const check = typeChecker.checkFile(filePath, sourceCode, tcbCode);
+    if (key) {
+      const settle = (message: string | undefined) => {
+        if (backgroundChecks.get(key) !== backgroundCheck) return;
+        backgroundChecks.delete(key);
+        reportBackgroundCheck(key, message);
+      };
+      check
+        .then(
+          (typeErrors) =>
+            settle(typeErrors.length ? typeErrors.join('\n') : undefined),
+          (error: unknown) => settle(String(error)),
+        )
+        .catch((error: unknown) => {
+          resolvedConfig.logger.error(String(error));
+        });
+      return;
+    }
+    const typeErrors = await check;
     if (typeErrors.length) {
       throw new Error(typeErrors.join('\n'));
     }
+  }
+
+  function checkKey(filePath: string): string {
+    return canonicalPath(resolve(filePath));
+  }
+
+  /**
+   * Records a file's newest background check: its errors go to the terminal (once per
+   * distinct message, so a failure shared by a batch is not repeated per file), and the
+   * error overlay shows the newest error still open, or clears when none is.
+   */
+  function reportBackgroundCheck(
+    key: string,
+    message: string | undefined,
+  ): void {
+    if (message === undefined) {
+      if (!backgroundErrors.delete(key)) return;
+    } else {
+      const known = [...backgroundErrors.values()].includes(message);
+      backgroundErrors.delete(key);
+      backgroundErrors.set(key, message);
+      if (!known) resolvedConfig.logger.error(message, { timestamp: true });
+    }
+    refreshErrorOverlay();
+  }
+
+  function refreshErrorOverlay(): void {
+    const open = [...backgroundErrors].at(-1);
+    if (!open) {
+      // Clear Vite's overlay via a custom event instead of `{ type: 'update', updates: [] }`:
+      // component HMR sends custom events rather than Vite updates, so Vite's client keeps
+      // `isFirstUpdate = true` and would trigger `location.reload()` on an empty update.
+      devServer?.ws.send({ type: 'custom', event: CLEAR_OVERLAY_EVENT });
+      return;
+    }
+    const [id, message] = open;
+    devServer?.ws.send({
+      type: 'error',
+      err: {
+        message,
+        stack: '',
+        id,
+        plugin: '@analogjs/vite-plugin-angular-ngp',
+      },
+    });
   }
 
   async function processFile(
@@ -833,7 +935,7 @@ export function ngpCompilePlugin(
     const { file: analyzed, chunk } = filesByPath.get(normPath)!;
     const [file, context, content] = await Promise.all([
       prepareResources(analyzed, (path) => {
-        const key = sourceFileOf(vite.normalizePath(path));
+        const key = sourceFileOf(checkKey(path));
         dependents.set(key, (dependents.get(key) ?? new Set()).add(normPath));
         watch(key);
       }),
@@ -866,6 +968,8 @@ export function ngpCompilePlugin(
     if (!filesByPath.has(normPath)) return undefined;
     let task = output.get(normPath);
     if (!task) {
+      const key = backgroundTypeChecking() ? checkKey(normPath) : normPath;
+      const backgroundCheck = beginBackgroundCheck(key);
       task = (async () => {
         // Analyzer updates queued before this compile land first
         await pending;
@@ -891,10 +995,18 @@ export function ngpCompilePlugin(
             fromAnalyzerPath(file.filePath),
             content,
             result.tcb?.code,
+            backgroundCheck,
           );
         }
         return result;
       })();
+      if (backgroundCheck) {
+        void task.catch(() => {
+          if (backgroundChecks.get(key) === backgroundCheck) {
+            backgroundChecks.delete(key);
+          }
+        });
+      }
       output.set(normPath, task);
     }
     return task;
@@ -912,7 +1024,7 @@ export function ngpCompilePlugin(
     read: () => string | Promise<string>,
   ): Promise<ComponentUpdate[]> {
     if (!TS_EXT_REGEX.test(normPath)) {
-      return [...(dependents.get(normPath) ?? [])].flatMap((file) =>
+      return [...(dependents.get(checkKey(normPath)) ?? [])].flatMap((file) =>
         componentNames(file).map((className) => ({ file, className })),
       );
     }
@@ -1037,10 +1149,38 @@ export function ngpCompilePlugin(
     // Runs on the dev server with or without HMR, and in `vite build --watch`
     async watchChange(id, { event }) {
       if (!watchMode || this.environment.name === 'client') {
-        await typeChecker?.notifyFileChanged(id, event).catch((error) => {
-          if (!watchMode) throw error;
-          resolvedConfig.logger.error(String(error));
-        });
+        const notified = typeChecker
+          ?.notifyFileChanged(id, event)
+          .catch((error) => {
+            if (!watchMode) throw error;
+            resolvedConfig.logger.error(String(error));
+          });
+        // A background checker orders the change before later checks itself, so the dev
+        // server need not wait behind checks still running to recompile the file.
+        if (backgroundTypeChecking()) {
+          const file = checkKey(id);
+          const key = programFileOf(file) ?? file;
+          backgroundChecks.delete(key);
+          for (const dependent of dependents.get(file) ?? []) {
+            backgroundChecks.delete(checkKey(dependent));
+          }
+          for (const importer of scanner.importersByFile.get(file) ?? []) {
+            const importerProgram = programFileOf(checkKey(importer));
+            if (importerProgram) {
+              backgroundChecks.delete(checkKey(importerProgram));
+            }
+          }
+          if (event === 'delete' && backgroundErrors.delete(key)) {
+            refreshErrorOverlay();
+          }
+          for (const normPath of output.keys()) {
+            if (backgroundErrors.has(checkKey(normPath))) {
+              output.delete(normPath);
+            }
+          }
+        } else {
+          await notified;
+        }
       }
       if (!analyzer || sourceFormats.length === 0) return;
       const file = canonicalPath(id);
@@ -1109,11 +1249,32 @@ export function ngpCompilePlugin(
         this.addWatchFile(path);
       }
     },
+    transformIndexHtml() {
+      if (!backgroundTypeChecking() || resolvedConfig.server.hmr === false) {
+        return;
+      }
+      const base = resolvedConfig.base?.startsWith('/')
+        ? resolvedConfig.base
+        : '/';
+      return [
+        {
+          tag: 'script',
+          attrs: {
+            type: 'module',
+            src: posix.join(base, CLEAR_OVERLAY_MODULE_ID),
+          },
+          injectTo: 'head',
+        },
+      ];
+    },
     resolveId: {
       filter: {
-        id: RESOLVE_ANGULAR_VIRTUAL_ID_RE,
+        id: [RESOLVE_ANGULAR_VIRTUAL_ID_RE, RESOLVE_CLEAR_OVERLAY_ID_RE],
       },
       handler(id, importer) {
+        if (backgroundTypeChecking() && id === CLEAR_OVERLAY_MODULE_ID) {
+          return RESOLVED_CLEAR_OVERLAY_ID;
+        }
         return resolveAngularVirtualId(id, importer, {
           jit: false,
           resolvedConfig: sharedCtx?.resolvedConfig ?? resolvedConfig,
@@ -1123,9 +1284,12 @@ export function ngpCompilePlugin(
     },
     load: {
       filter: {
-        id: LOAD_ANGULAR_VIRTUAL_ID_RE,
+        id: [LOAD_ANGULAR_VIRTUAL_ID_RE, LOAD_CLEAR_OVERLAY_ID_RE],
       },
       async handler(id) {
+        if (backgroundTypeChecking() && id === RESOLVED_CLEAR_OVERLAY_ID) {
+          return CLEAR_OVERLAY_CLIENT_CODE;
+        }
         return loadAngularVirtualModule(
           this,
           id,
@@ -1147,6 +1311,12 @@ export function ngpCompilePlugin(
         ) {
           return;
         }
+        const backgroundCheck =
+          !sourceFormat &&
+          !filesByPath.has(filePath) &&
+          backgroundTypeChecking()
+            ? beginBackgroundCheck(checkKey(filePath))
+            : undefined;
         await pending;
         let lowered: NgpLoweredModule | undefined;
         let compiledFile = filePath;
@@ -1190,6 +1360,7 @@ export function ngpCompilePlugin(
         }
         const compiledCode = lowered ? lowered.code : code;
         const watch = (path: string) => this.addWatchFile(path);
+        const hadCachedOutput = output.has(compiledFile);
         let result: NgpResult | undefined;
         try {
           result = await compileFile(compiledFile, watch);
@@ -1217,12 +1388,33 @@ export function ngpCompilePlugin(
             ]),
           );
           result = await compileFile(compiledFile, watch);
+        } else if (
+          hadCachedOutput &&
+          result &&
+          backgroundTypeChecking() &&
+          options.disableTypeChecking !== true
+        ) {
+          const entry = filesByPath.get(compiledFile);
+          const key = checkKey(compiledFile);
+          if (
+            entry &&
+            backgroundErrors.has(key) &&
+            !backgroundChecks.has(key)
+          ) {
+            const recheck = beginBackgroundCheck(key);
+            await checkTypes(
+              fromAnalyzerPath(entry.file.filePath),
+              compiledCode,
+              result.tcb?.code,
+              recheck,
+            );
+          }
         } else if (!result && lowered) {
           this.error(
             `${filePath} is not part of the TypeScript program of ${resolveTsConfigPath()}. Import it, or add it to the tsconfig's \`include\`.`,
           );
         } else if (!result && options.disableTypeChecking !== true) {
-          await checkTypes(filePath, code);
+          await checkTypes(filePath, code, undefined, backgroundCheck);
         }
         let source = result?.magicString.toString() ?? code;
         if (result) {
@@ -1323,6 +1515,8 @@ export function ngpCompilePlugin(
       await pending.catch(() => undefined);
       if (watchMode) await Promise.allSettled(output.values());
       if (activeBuilds > 0) return;
+      backgroundChecks.clear();
+      backgroundErrors.clear();
       const checker = typeChecker;
       if (watchMode) {
         await checker?.close().catch((error) => {
