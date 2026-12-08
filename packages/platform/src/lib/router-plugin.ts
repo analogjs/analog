@@ -297,6 +297,24 @@ export function routerPlugin(options?: Options): Plugin[] {
         config = _config;
         root = normalizePath(resolve(workspaceRoot, config.root || '.') || '.');
       },
+      configureVitest(vitestContext: {
+        defineCacheKeyGenerator?: (
+          callback: (ctx: { sourceCode: string }) => false | undefined,
+        ) => void;
+        experimental_defineCacheKeyGenerator?: (
+          callback: (ctx: { sourceCode: string }) => false | undefined,
+        ) => void;
+      }) {
+        const registerCacheKeyGenerator =
+          vitestContext.defineCacheKeyGenerator ??
+          vitestContext.experimental_defineCacheKeyGenerator;
+        registerCacheKeyGenerator?.(({ sourceCode }) =>
+          sourceCode.includes('ANALOG_ROUTE_FILES') ||
+          sourceCode.includes('ANALOG_CONTENT_ROUTE_FILES')
+            ? false
+            : undefined,
+        );
+      },
       /**
        * Transforms code to replace ANALOG_ROUTE_FILES and ANALOG_CONTENT_ROUTE_FILES
        * placeholders with actual dynamic imports of discovered route and content files.
@@ -368,13 +386,28 @@ export function routerPlugin(options?: Options): Plugin[] {
           return;
         },
       },
-    },
+    } as Plugin,
     {
       name: 'analog-glob-endpoints',
       // enforce: 'post' ensures this transform runs AFTER the Angular compiler
       // plugin, which replaces module content with its own compiled output.
       // Without this, the Angular plugin would overwrite the endpoint replacements.
       enforce: 'post',
+      configureVitest(vitestContext: {
+        defineCacheKeyGenerator?: (
+          callback: (ctx: { sourceCode: string }) => false | undefined,
+        ) => void;
+        experimental_defineCacheKeyGenerator?: (
+          callback: (ctx: { sourceCode: string }) => false | undefined,
+        ) => void;
+      }) {
+        const registerCacheKeyGenerator =
+          vitestContext.defineCacheKeyGenerator ??
+          vitestContext.experimental_defineCacheKeyGenerator;
+        registerCacheKeyGenerator?.(({ sourceCode }) =>
+          sourceCode.includes('ANALOG_PAGE_ENDPOINTS') ? false : undefined,
+        );
+      },
       /**
        * Transforms code to replace ANALOG_PAGE_ENDPOINTS placeholder
        * with actual dynamic imports of discovered server endpoint files.
@@ -410,6 +443,6 @@ export function routerPlugin(options?: Options): Plugin[] {
           return;
         },
       },
-    },
+    } as Plugin,
   ];
 }

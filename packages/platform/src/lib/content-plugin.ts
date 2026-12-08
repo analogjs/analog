@@ -129,6 +129,21 @@ export function contentPlugin(
         );
         initContentRootDirs();
       },
+      configureVitest(vitestContext: {
+        defineCacheKeyGenerator?: (
+          callback: (ctx: { sourceCode: string }) => false | undefined,
+        ) => void;
+        experimental_defineCacheKeyGenerator?: (
+          callback: (ctx: { sourceCode: string }) => false | undefined,
+        ) => void;
+      }) {
+        const registerCacheKeyGenerator =
+          vitestContext.defineCacheKeyGenerator ??
+          vitestContext.experimental_defineCacheKeyGenerator;
+        registerCacheKeyGenerator?.(({ sourceCode }) =>
+          sourceCode.includes('ANALOG_CONTENT_FILE_LIST') ? false : undefined,
+        );
+      },
       // Vite 8 / Rolldown "filtered transform" — the `filter.code` string
       // tells the bundler to skip this handler entirely for modules whose
       // source does not contain the substring, avoiding unnecessary JS→Rust
@@ -180,7 +195,7 @@ export function contentPlugin(
           return;
         },
       },
-    },
+    } as vite.Plugin,
     {
       name: 'analogjs-invalidate-content-dirs',
       configureServer(server) {

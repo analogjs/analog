@@ -317,4 +317,26 @@ describe('content plugin', () => {
       tags: ['angular'],
     });
   });
+
+  it('opts ANALOG_CONTENT_FILE_LIST placeholder modules out of Vitest fsModuleCache', () => {
+    const contentGlobPlugin = contentPlugin({ highlighter: 'prism' }).find(
+      (p) => p.name === 'analog-content-glob-routes',
+    ) as any;
+
+    let generator:
+      | ((ctx: { sourceCode: string }) => false | undefined)
+      | undefined;
+    contentGlobPlugin.configureVitest({
+      defineCacheKeyGenerator: (cb: typeof generator) => {
+        generator = cb;
+      },
+    });
+
+    expect(
+      generator!({ sourceCode: 'export const ANALOG_CONTENT_FILE_LIST = {};' }),
+    ).toBe(false);
+    expect(
+      generator!({ sourceCode: 'export const other = 1;' }),
+    ).toBeUndefined();
+  });
 });
