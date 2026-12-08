@@ -1,3 +1,9 @@
+# [3.1.0-beta.31](https://github.com/analogjs/analog/compare/v3.1.0-beta.30...v3.1.0-beta.31) (2026-12-08)
+
+### Features
+
+- **router:** add pure toUrlTree() helper returning Angular UrlTree ([#2977](https://github.com/analogjs/analog/issues/2977)) ([d45e087](https://github.com/analogjs/analog/commit/d45e087149f9d41fb693896230b7893c1baac6b2))
+
 # [3.1.0-beta.30](https://github.com/analogjs/analog/compare/v3.1.0-beta.29...v3.1.0-beta.30) (2026-12-08)
 
 ### Bug Fixes
