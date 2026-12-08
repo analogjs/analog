@@ -1,3 +1,9 @@
+# [3.1.0-beta.29](https://github.com/analogjs/analog/compare/v3.1.0-beta.28...v3.1.0-beta.29) (2026-12-08)
+
+### Features
+
+- **vite-plugin-angular:** add backgroundTypeChecking for the NGP dev server ([#2934](https://github.com/analogjs/analog/issues/2934)) ([66a0190](https://github.com/analogjs/analog/commit/66a0190524f38c30f449e66dc4c5229b64fc46ae))
+
 # [3.1.0-beta.28](https://github.com/analogjs/analog/compare/v3.1.0-beta.27...v3.1.0-beta.28) (2026-12-07)
 
 ### Bug Fixes
