@@ -550,5 +550,54 @@ describe('routerPlugin', () => {
       expect(keys).toContain('/src/app/pages/home.page.ts');
       expect(result.code).not.toContain('ANALOG_ROUTE_FILES = {};');
     });
+
+    it('opts route and endpoint glob placeholder modules out of Vitest fsModuleCache', () => {
+      const plugins = routerPlugin({ workspaceRoot });
+      const routesPlugin = plugins.find(
+        (p) => p.name === 'analog-glob-routes',
+      ) as any;
+      const endpointsPlugin = plugins.find(
+        (p) => p.name === 'analog-glob-endpoints',
+      ) as any;
+
+      let routesGenerator:
+        | ((ctx: { sourceCode: string }) => false | undefined)
+        | undefined;
+      routesPlugin.configureVitest({
+        defineCacheKeyGenerator: (cb: typeof routesGenerator) => {
+          routesGenerator = cb;
+        },
+      });
+      expect(
+        routesGenerator!({
+          sourceCode: 'export const ANALOG_ROUTE_FILES = {};',
+        }),
+      ).toBe(false);
+      expect(
+        routesGenerator!({
+          sourceCode: 'export const ANALOG_CONTENT_ROUTE_FILES = {};',
+        }),
+      ).toBe(false);
+      expect(
+        routesGenerator!({ sourceCode: 'export const other = 1;' }),
+      ).toBeUndefined();
+
+      let endpointsGenerator:
+        | ((ctx: { sourceCode: string }) => false | undefined)
+        | undefined;
+      endpointsPlugin.configureVitest({
+        defineCacheKeyGenerator: (cb: typeof endpointsGenerator) => {
+          endpointsGenerator = cb;
+        },
+      });
+      expect(
+        endpointsGenerator!({
+          sourceCode: 'export const ANALOG_PAGE_ENDPOINTS = {};',
+        }),
+      ).toBe(false);
+      expect(
+        endpointsGenerator!({ sourceCode: 'export const other = 1;' }),
+      ).toBeUndefined();
+    });
   });
 });
