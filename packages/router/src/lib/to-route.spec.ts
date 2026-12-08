@@ -3,7 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import {
   containsTree,
   DefaultUrlSerializer,
-  exactMatchOptions,
+  type IsActiveMatchOptions,
   provideRouter,
   RedirectCommand,
   Router,
@@ -370,6 +370,13 @@ describe('resolveScopedRoute', () => {
 
 // Test buildUrlTree directly (same logic as toUrlTree, without generic constraints).
 describe('buildUrlTree', () => {
+  const exactMatchOptions: IsActiveMatchOptions = {
+    paths: 'exact',
+    queryParams: 'exact',
+    fragment: 'ignored',
+    matrixParams: 'ignored',
+  };
+
   it('builds a root UrlTree with no primary outlet child matching router.parseUrl("/")', () => {
     const rootTree = buildUrlTree('/');
     expect(rootTree).toBeInstanceOf(UrlTree);
@@ -397,6 +404,7 @@ describe('buildUrlTree', () => {
         tag: ['first', 42],
         skip: undefined,
         omit: null,
+        ['__proto__']: 'visible',
       },
       hash: 'detail',
     });
@@ -409,10 +417,12 @@ describe('buildUrlTree', () => {
       page: '2',
       archived: 'true',
       tag: ['first', '42'],
+      ['__proto__']: 'visible',
     });
+    expect(Object.hasOwn(tree.queryParams, '__proto__')).toBe(true);
     expect(tree.fragment).toBe('detail');
     expect(new DefaultUrlSerializer().serialize(tree)).toBe(
-      '/items/a%20b%2Fc?page=2&archived=true&tag=first&tag=42#detail',
+      '/items/a%20b%2Fc?page=2&archived=true&tag=first&tag=42&__proto__=visible#detail',
     );
   });
 

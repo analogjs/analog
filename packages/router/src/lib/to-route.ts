@@ -258,15 +258,16 @@ export function buildUrlTree(
           [PRIMARY_OUTLET]: new UrlSegmentGroup(segments, {}),
         })
       : new UrlSegmentGroup([], {});
-  const queryParams: Params = {};
-  if (link.queryParams) {
-    for (const [key, value] of Object.entries(link.queryParams)) {
-      if (value == null) continue;
-      queryParams[key] = Array.isArray(value)
-        ? value.map(String)
-        : String(value);
-    }
-  }
+  const queryParams: Params = link.queryParams
+    ? Object.fromEntries(
+        Object.entries(link.queryParams)
+          .filter(([, value]) => value != null)
+          .map(([key, value]) => [
+            key,
+            Array.isArray(value) ? value.map(String) : String(value),
+          ]),
+      )
+    : {};
   return new UrlTree(root, queryParams, link.fragment ?? null);
 }
 
