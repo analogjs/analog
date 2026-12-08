@@ -1117,4 +1117,48 @@ export class CounterComponent {
     expect(hmrResult).toEqual([tsrxMod]);
     expect(wsSend).not.toHaveBeenCalled();
   });
+
+  it('skips HMR boilerplate under isTest and registers external resources with addWatchFile', async () => {
+    const tplPath = write('hello.component.html', '<p>hello</p>');
+    const compPath = write(
+      'hello.component.ts',
+      `import { Component } from '@angular/core';
+@Component({ selector: 'app-hello', templateUrl: './hello.component.html' })
+export class HelloComponent {}
+`,
+    );
+
+    const plugin = fastCompilePlugin({
+      tsconfigGetter: () => join(root, 'tsconfig.json'),
+      workspaceRoot: root,
+      inlineStylesExtension: 'css',
+      jit: false,
+      liveReload: true,
+      isTest: true,
+      isAstroIntegration: false,
+    });
+    await (plugin.config as any)(
+      { root, mode: 'test' },
+      { command: 'serve', mode: 'test' },
+    );
+    await (plugin.configResolved as any)({
+      root,
+      plugins: [],
+      css: {},
+      server: { hmr: false },
+      logger: { warn: () => {}, error: () => {} },
+    });
+    await (plugin.buildStart as any)();
+
+    const addWatchFile = vi.fn();
+    const result = await (plugin.transform as any).handler.call(
+      { resolve: async () => null, addWatchFile },
+      readFileSync(compPath, 'utf-8'),
+      compPath,
+    );
+
+    expect(result?.code).not.toContain('import.meta.hot');
+    expect(result?.code).not.toContain('replaceMetadata');
+    expect(addWatchFile).toHaveBeenCalledWith(tplPath.replace(/\\/g, '/'));
+  });
 });

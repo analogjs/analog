@@ -591,11 +591,13 @@ export function fastCompilePlugin(
     // Custom source formats (e.g. .tsrx) lower to TS before reaching compile(),
     // so raw file reads in handleHotUpdate cannot be parsed as TS.
     const activeWatchMode = sharedCtx ? sharedCtx.watchMode : watchMode;
-    if (
+    const activeConfig = sharedCtx?.resolvedConfig ?? resolvedConfig;
+    const hmrEnabled =
       activeWatchMode &&
       pluginOptions.liveReload &&
-      !scanner.sourceFormatOf(id)
-    ) {
+      !pluginOptions.isTest &&
+      activeConfig?.server?.hmr !== false;
+    if (hmrEnabled && !scanner.sourceFormatOf(id)) {
       lastSources.set(normalizedId, code);
     }
 
@@ -617,11 +619,11 @@ export function fastCompilePlugin(
     // External styleUrls are processed as their own file; truly inline
     // `styles: [...]` use `inlineStylesExtension`.
     let resolvedInlineStyles: Map<number, string> | undefined;
+    const styleDeps: string[] = [];
     const styleStrings = extractInlineStyles(code, id, oxcProgram);
 
     if (styleStrings.length > 0) {
       resolvedInlineStyles = new Map();
-      const activeConfig = sharedCtx?.resolvedConfig ?? resolvedConfig;
       const activeStylePreprocessor =
         sharedCtx?.stylePreprocessor ?? stylePreprocessor;
       for (let i = 0; i < styleStrings.length; i++) {
@@ -648,6 +650,9 @@ export function fastCompilePlugin(
             stylePath,
             activeConfig,
           );
+          if (processed.deps) {
+            styleDeps.push(...processed.deps);
+          }
           resolvedInlineStyles.set(i, processed.code);
         } catch (e) {
           reportStylesheetError(
@@ -707,6 +712,7 @@ export function fastCompilePlugin(
       replaceSourceResources(id, [
         ...inlined.resourceDependencies,
         ...result.resourceDependencies,
+        ...styleDeps,
       ]);
     }
 
@@ -732,7 +738,7 @@ export function fastCompilePlugin(
     let outputCode = stripped.code;
 
     // Append HMR code in dev mode
-    if (activeWatchMode && pluginOptions.liveReload) {
+    if (hmrEnabled) {
       const fileDeclarations = scanner.entriesOf(id);
       if (fileDeclarations.length > 0) {
         const localDepClassNames = fileDeclarations.map((e) => e.className);
@@ -1059,6 +1065,15 @@ export function fastCompilePlugin(
           id,
           resolveImport,
         );
+        const activeWatchMode = sharedCtx ? sharedCtx.watchMode : watchMode;
+        if (activeWatchMode && typeof this?.addWatchFile === 'function') {
+          const resourceDeps = sourceToResources.get(normalizePath(id));
+          if (resourceDeps) {
+            for (const dep of resourceDeps) {
+              this.addWatchFile(dep);
+            }
+          }
+        }
         if (transformed?.map) {
           emittedMaps.set(
             normalizePath(id),

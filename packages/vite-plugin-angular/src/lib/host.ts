@@ -91,6 +91,10 @@ export function augmentHostWithResources(
     stylePreprocessor?: StylePreprocessor;
     logger?: Logger;
     isBuild?: boolean;
+    onStyleDependencies?: (
+      containingFile: string,
+      deps: Iterable<string>,
+    ) => void;
   },
 ): void {
   const resourceHost = host as CompilerHost;
@@ -190,6 +194,13 @@ export function augmentHostWithResources(
         error: String(e),
       });
       reportStylesheetError(options.logger, filename, e, !!options.isBuild);
+    }
+
+    if (stylesheetResult?.deps?.size) {
+      options.onStyleDependencies?.(
+        context.containingFile,
+        stylesheetResult.deps,
+      );
     }
 
     if (!stylesheetResult?.code) {

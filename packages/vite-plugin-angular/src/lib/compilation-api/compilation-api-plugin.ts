@@ -20,6 +20,10 @@ import {
 import { composeWithCompanions } from '../companion-plugins.js';
 import { ANGULAR_DECORATOR_CALL_RE } from '../compiler/constants.js';
 import {
+  StyleUrlsResolver,
+  TemplateUrlsResolver,
+} from '../component-resolvers.js';
+import {
   getModulesForChangedFile,
   handleDirectComponentStyleHmr,
   isModuleForChangedResource,
@@ -130,6 +134,9 @@ export function compilationApiPlugin(
     | undefined;
   const sourceFileCache: SourceFileCacheType = new SourceFileCache();
   const outputFiles = new Map<string, EmitFileResult>();
+  const pendingWatcherChangedFiles = new Set<string>();
+  const styleUrlsResolver = new StyleUrlsResolver();
+  const templateUrlsResolver = new TemplateUrlsResolver();
   let compilationLock = Promise.resolve();
   let pendingCompilation: Promise<void> | null = null;
   let initialCompilation = false;
@@ -256,8 +263,16 @@ export function compilationApiPlugin(
     const compilation = (angularCompilation ??= await (
       createAngularCompilation as typeof createAngularCompilationType
     )(!!ctx.options.jit, false));
-    const modifiedFiles = ids?.length
-      ? new Set(ids.map((file) => normalizePath(file)))
+    const watcherChangedFiles =
+      pendingWatcherChangedFiles.size > 0
+        ? [...pendingWatcherChangedFiles]
+        : [];
+    if (watcherChangedFiles.length > 0) {
+      pendingWatcherChangedFiles.clear();
+    }
+    const allChanged = [...(ids ?? []), ...watcherChangedFiles];
+    const modifiedFiles = allChanged.length
+      ? new Set(allChanged.map((file) => normalizePath(file)))
       : undefined;
     if (modifiedFiles?.size) {
       sourceFileCache.invalidate(modifiedFiles);
@@ -589,6 +604,9 @@ export function compilationApiPlugin(
         if (file.includes('tsconfig')) {
           ctx.tsconfigResolver.invalidateTsconfigCaches();
         }
+        if (isTest || !ctx.hasViteHmrTransport()) {
+          pendingWatcherChangedFiles.add(normalizePath(file));
+        }
       });
     },
     async buildStart() {
@@ -843,6 +861,19 @@ export function compilationApiPlugin(
           }
         }
 
+        if (
+          ctx.watchMode &&
+          code.includes('@Component') &&
+          typeof this?.addWatchFile === 'function'
+        ) {
+          const templateUrls = templateUrlsResolver.resolve(code, id);
+          const styleUrls = styleUrlsResolver.resolve(code, id);
+          for (const urlSet of [...templateUrls, ...styleUrls]) {
+            const [, absoluteFileUrl] = urlSet.split('|');
+            this.addWatchFile(absoluteFileUrl);
+          }
+        }
+
         if (pendingCompilation) {
           await pendingCompilation;
           pendingCompilation = null;
@@ -891,6 +922,7 @@ export function compilationApiPlugin(
       await angularCompilation?.close?.();
       angularCompilation = undefined;
       outputFiles.clear();
+      pendingWatcherChangedFiles.clear();
       ctx.hmr.clear();
       sourceFileCache.clear();
       ctx.tsconfigResolver.invalidateAll();

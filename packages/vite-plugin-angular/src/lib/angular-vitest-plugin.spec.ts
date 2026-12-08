@@ -1,4 +1,8 @@
-import { describe, it, expect } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, it, expect, vi } from 'vitest';
+import { createAngularBuildContext } from './angular-build-context';
 import {
   angularVitestPlugin,
   angularVitestSourcemapPlugin,
@@ -6,6 +10,48 @@ import {
 import { defineConfig, resolveConfig } from 'vite';
 
 describe('angularVitestPlugin', () => {
+  const tempDirs: string[] = [];
+
+  afterEach(() => {
+    while (tempDirs.length > 0) {
+      const dir = tempDirs.pop();
+      if (dir) {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  function registerKeyGenerator(
+    plugin: ReturnType<typeof angularVitestPlugin>,
+    useLegacyApi = false,
+  ) {
+    let generator:
+      | ((ctx: {
+          id: string;
+          sourceCode: string;
+        }) => string | false | undefined)
+      | undefined;
+    const configureVitest = (plugin as any).configureVitest as
+      | ((ctx: any) => void)
+      | undefined;
+    const defineCacheKeyGenerator = vi.fn((cb) => {
+      generator = cb;
+    });
+    const experimental_defineCacheKeyGenerator = vi.fn((cb) => {
+      generator = cb;
+    });
+    configureVitest?.(
+      useLegacyApi
+        ? { experimental_defineCacheKeyGenerator }
+        : { defineCacheKeyGenerator, experimental_defineCacheKeyGenerator },
+    );
+    return {
+      generator,
+      defineCacheKeyGenerator,
+      experimental_defineCacheKeyGenerator,
+    };
+  }
+
   /* Setting the pool to vmThreads by default to avoid issues related to global conflicts when using JSDOM.
    * This also aligns with the default pool setting in Jest.
    * This is not ideal as vmThreads comes with its own set of issues, but it's the best option we have for now.
@@ -50,6 +96,135 @@ describe('angularVitestPlugin', () => {
         '@analogjs/vitest-angular/setup-serializers',
       ]),
     );
+  });
+
+  it('disables fsModuleCache for project sources in AOT (jit: false) while keeping node_modules cached', async () => {
+    const ctx = createAngularBuildContext({ jit: false });
+    const plugin = angularVitestPlugin(ctx);
+    const {
+      generator,
+      defineCacheKeyGenerator,
+      experimental_defineCacheKeyGenerator,
+    } = registerKeyGenerator(plugin);
+
+    expect(defineCacheKeyGenerator).toHaveBeenCalledTimes(1);
+    expect(experimental_defineCacheKeyGenerator).not.toHaveBeenCalled();
+    expect(generator).toBeTypeOf('function');
+
+    expect(
+      generator!({ id: '/workspace/src/hello.component.ts', sourceCode: '' }),
+    ).toBe(false);
+    expect(
+      generator!({
+        id: 'C:\\workspace\\src\\hello.component.ts',
+        sourceCode: '',
+      }),
+    ).toBe(false);
+    expect(
+      generator!({
+        id: '/workspace/node_modules/@angular/core/fesm2022/testing.mjs',
+        sourceCode: '',
+      }),
+    ).toBeUndefined();
+    expect(
+      generator!({
+        id: 'C:\\workspace\\node_modules\\@angular\\core\\fesm2022\\testing.mjs',
+        sourceCode: '',
+      }),
+    ).toBeUndefined();
+    expect(
+      generator!({
+        id: '\0virtual:@analogjs/vite-plugin-angular:raw:abc',
+        sourceCode: '',
+      }),
+    ).toBeUndefined();
+  });
+
+  it('includes tsconfig compilerOptions and plugin options in the JIT cache key and refreshes on tsconfig change', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'analog-vitest-cache-key-'));
+    tempDirs.push(dir);
+    const tsconfigPath = join(dir, 'tsconfig.json');
+    writeFileSync(
+      tsconfigPath,
+      JSON.stringify({
+        compilerOptions: {
+          target: 'ES2022',
+          useDefineForClassFields: false,
+        },
+      }),
+      'utf-8',
+    );
+
+    const resolvedConfig = await resolveConfig(
+      { configFile: false, root: dir },
+      'serve',
+    );
+    const ctx = createAngularBuildContext({
+      jit: true,
+      tsconfig: tsconfigPath,
+      workspaceRoot: dir,
+    });
+    const plugin = angularVitestPlugin(ctx);
+    (plugin.configResolved as (c: typeof resolvedConfig) => void)(
+      resolvedConfig,
+    );
+
+    const changeListeners: Array<(file: string) => void> = [];
+    (plugin.configureServer as (server: unknown) => void)({
+      watcher: {
+        on: (event: string, fn: (file: string) => void) => {
+          if (event === 'change') changeListeners.push(fn);
+        },
+        off: vi.fn(),
+      },
+      httpServer: { once: vi.fn() },
+    });
+
+    const { generator } = registerKeyGenerator(plugin);
+    const keyBefore = generator!({
+      id: join(dir, 'src/cls.ts'),
+      sourceCode: 'export class Box { x?: string; }',
+    });
+    expect(typeof keyBefore).toBe('string');
+    expect(
+      generator!({
+        id: join(dir, 'node_modules/@angular/core/fesm2022/core.mjs'),
+        sourceCode: '',
+      }),
+    ).toBeUndefined();
+
+    writeFileSync(
+      tsconfigPath,
+      JSON.stringify({
+        compilerOptions: {
+          target: 'ES2022',
+          useDefineForClassFields: true,
+        },
+      }),
+      'utf-8',
+    );
+    for (const listener of changeListeners) {
+      listener(tsconfigPath);
+    }
+
+    const keyAfter = generator!({
+      id: join(dir, 'src/cls.ts'),
+      sourceCode: 'export class Box { x?: string; }',
+    });
+    expect(typeof keyAfter).toBe('string');
+    expect(keyAfter).not.toBe(keyBefore);
+  });
+
+  it('falls back to experimental_defineCacheKeyGenerator on Vitest 4', () => {
+    const ctx = createAngularBuildContext({ jit: false });
+    const plugin = angularVitestPlugin(ctx);
+    const { generator, experimental_defineCacheKeyGenerator } =
+      registerKeyGenerator(plugin, true);
+
+    expect(experimental_defineCacheKeyGenerator).toHaveBeenCalledTimes(1);
+    expect(
+      generator!({ id: '/workspace/src/hello.component.ts', sourceCode: '' }),
+    ).toBe(false);
   });
 });
 
