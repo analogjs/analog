@@ -94,7 +94,7 @@ export function getPageHandlers({
       .replace(/\[\.{3}(.+)\]/g, '**:$1') // Convert [...param] to **:param (catch-all routes)
       .replace(/\[\.{3}(\w+)\]/g, '**:$1') // Alternative catch-all pattern
       .replace(/\./g, '/') // Convert dots to forward slashes before rewriting route groups
-      .replace(/\/\(([^/)]+)\)/g, '/-$1-') // Convert (group) to -group- (route groups)
+      .replace(/\/\(([^/]+)\)/g, '/-$1-') // Convert (group) to -group- (route groups)
       .replace(/\[(\w+)\]/g, ':$1'); // Convert [param] to :param (dynamic routes)
 
     // Return Nitro event handler with absolute handler path and transformed route
