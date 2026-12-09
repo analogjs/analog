@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { normalizePath } from 'vite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -57,5 +57,34 @@ describe('getPageEndpoints', () => {
         lazy: true,
       }),
     );
+  });
+
+  it('maps dot-delimited and nested route groups', () => {
+    const expected: Record<string, string> = {
+      'foo.(group).server.ts': '/pages/foo/-group-',
+      '(a).(b).server.ts': '/pages/-a-/-b-',
+      '(group)/foo.(bar).server.ts': '/pages/-group-/foo/-bar-',
+      '(a)/(b)/page.server.ts': '/pages/-a-/-b-/page',
+      '(group)/(sub)/(home).server.ts': '/pages/-group-/-sub-/-home-',
+      '[...slug].server.ts': '/pages/**:slug',
+      '(group)/users/[id].server.ts': '/pages/-group-/users/:id',
+      '(group).[...slug].server.ts': '/pages/-group-/**:slug',
+    };
+
+    const pagesDir = join(workspaceRoot, 'src/app/pages');
+    for (const file of Object.keys(expected)) {
+      const path = join(pagesDir, file);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, 'export const load = async () => ({});');
+    }
+
+    const routesByFile = Object.fromEntries(
+      getPageEndpoints(args()).map(({ file, route }) => [
+        normalizePath(relative(pagesDir, file)),
+        route,
+      ]),
+    );
+
+    expect(routesByFile).toMatchObject(expected);
   });
 });
