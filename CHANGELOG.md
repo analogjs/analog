@@ -1,3 +1,9 @@
+# [3.1.0-beta.34](https://github.com/analogjs/analog/compare/v3.1.0-beta.33...v3.1.0-beta.34) (2026-12-09)
+
+### Bug Fixes
+
+- **platform:** match page endpoints with dot-delimited route groups ([#2980](https://github.com/analogjs/analog/issues/2980)) ([47658a4](https://github.com/analogjs/analog/commit/47658a41fd63809ac13715f1029078006ead5d6e))
+
 # [3.1.0-beta.33](https://github.com/analogjs/analog/compare/v3.1.0-beta.32...v3.1.0-beta.33) (2026-12-09)
 
 ### Bug Fixes
