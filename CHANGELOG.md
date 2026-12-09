@@ -1,3 +1,9 @@
+# [3.1.0-beta.35](https://github.com/analogjs/analog/compare/v3.1.0-beta.34...v3.1.0-beta.35) (2026-12-09)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** include fileReplacements targets in NGP program and type checker ([#2981](https://github.com/analogjs/analog/issues/2981)) ([2556775](https://github.com/analogjs/analog/commit/25567759290b72dc5f721ce7be2630c7cb316ee3))
+
 # [3.1.0-beta.34](https://github.com/analogjs/analog/compare/v3.1.0-beta.33...v3.1.0-beta.34) (2026-12-09)
 
 ### Bug Fixes
