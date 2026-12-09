@@ -1,3 +1,9 @@
+# [3.1.0-beta.32](https://github.com/analogjs/analog/compare/v3.1.0-beta.31...v3.1.0-beta.32) (2026-12-09)
+
+### Bug Fixes
+
+- **vite-plugin-nitro:** match page endpoints in nested route groups ([#2974](https://github.com/analogjs/analog/issues/2974)) ([5b5aeca](https://github.com/analogjs/analog/commit/5b5aeca28cb9a76614f199a800c97748686b84dd))
+
 # [3.1.0-beta.31](https://github.com/analogjs/analog/compare/v3.1.0-beta.30...v3.1.0-beta.31) (2026-12-08)
 
 ### Features
