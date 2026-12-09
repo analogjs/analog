@@ -141,9 +141,14 @@ describe('normalizeNgpFileReplacements', () => {
     writeFileSync(join(root, 'src/env.alt.ts'), '');
     writeFileSync(join(root, 'src/ssr.ts'), '');
     writeFileSync(join(root, 'src/ssr.server.ts'), '');
+    mkdirSync(join(root, 'project.ts/src'), { recursive: true });
     writeFileSync(join(root, 'src/config.ts'), '');
+    writeFileSync(join(root, 'src/config-embedded.ts'), '');
+    writeFileSync(join(root, 'src/config-dir.ts'), '');
     writeFileSync(join(root, 'src/config.json'), '{}');
     writeFileSync(join(root, 'src/config.prod.json'), '{}');
+    writeFileSync(join(root, 'src/config.prod.ts.json'), '{}');
+    writeFileSync(join(root, 'project.ts/src/config.json'), '{}');
 
     const result = normalizeNgpFileReplacements(
       [
@@ -153,6 +158,11 @@ describe('normalizeNgpFileReplacements', () => {
         { replace: 'src/ssr.ts', with: 'src/env.prod.ts' },
         { replace: 'src/config.json', with: 'src/config.prod.json' },
         { replace: 'src/config.ts', with: 'src/config.prod.json' },
+        { replace: 'src/config-embedded.ts', with: 'src/config.prod.ts.json' },
+        {
+          replace: 'src/config-dir.ts',
+          with: 'project.ts/src/config.json',
+        },
         { replace: 'src/env.prod.ts', with: 'src/env.prod.ts' },
       ],
       root,

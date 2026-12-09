@@ -4,7 +4,6 @@ import { parseSync } from 'oxc-parser';
 import { normalizePath } from 'vite';
 import type { FileReplacement } from '../plugins/file-replacements.plugin.js';
 import { canonicalPath } from './ngp-host-fs.js';
-import { EXCLUDED_TS_EXT_REGEX, TS_EXT_REGEX } from './plugin-config.js';
 
 export interface NgpFileReplacement {
   replacePath: string;
@@ -15,6 +14,9 @@ export interface NgpFileReplacement {
 }
 
 type DefaultExportKind = 'none' | 'value' | 'type';
+
+const TS_REPLACEMENT_EXT_REGEX = /\.[cm]?ts$/i;
+const DTS_REPLACEMENT_EXT_REGEX = /\.d\.[cm]?ts$/i;
 
 /**
  * Resolves a replacement path using the same symlink policy as Vite and
@@ -38,7 +40,10 @@ export function resolveReplacementPath(
 }
 
 function isTypeScriptReplacementTarget(filePath: string): boolean {
-  return TS_EXT_REGEX.test(filePath) && !EXCLUDED_TS_EXT_REGEX.test(filePath);
+  return (
+    TS_REPLACEMENT_EXT_REGEX.test(filePath) &&
+    !DTS_REPLACEMENT_EXT_REGEX.test(filePath)
+  );
 }
 
 /**
