@@ -1,3 +1,9 @@
+# [3.1.0-beta.33](https://github.com/analogjs/analog/compare/v3.1.0-beta.32...v3.1.0-beta.33) (2026-12-09)
+
+### Bug Fixes
+
+- **vite-plugin-nitro:** match page endpoints with dot-delimited route groups ([#2979](https://github.com/analogjs/analog/issues/2979)) ([591f27a](https://github.com/analogjs/analog/commit/591f27a2d1fd33e829b7aefd7f33e0705999e94b)), closes [analogjs/analog#2978](https://github.com/analogjs/analog/issues/2978)
+
 # [3.1.0-beta.32](https://github.com/analogjs/analog/compare/v3.1.0-beta.31...v3.1.0-beta.32) (2026-12-09)
 
 ### Bug Fixes
