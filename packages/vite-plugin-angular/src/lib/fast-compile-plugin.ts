@@ -46,6 +46,7 @@ import type { FastCompileApi } from './fast-compile-api.js';
 import { ComponentScanner, type ResolveImport } from './component-scanner.js';
 import type { StylePreprocessor } from './style-preprocessor.js';
 import { preprocessStylesheet } from './stylesheet-registry.js';
+import type { FileReplacement } from './plugins/file-replacements.plugin.js';
 import type { TypeCheckerOption } from './utils/type-checker.js';
 import {
   discoverAnalogIntegrations,
@@ -72,6 +73,7 @@ export interface FastCompilePluginOptions {
   typeChecker?: TypeCheckerOption;
   backgroundTypeChecking?: boolean;
   include?: string[];
+  fileReplacements?: FileReplacement[];
 }
 
 function isFastCompilePluginOptions(

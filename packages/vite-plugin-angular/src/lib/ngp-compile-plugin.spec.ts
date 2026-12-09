@@ -1808,3 +1808,511 @@ export class App {}
     expect(code).not.toMatch(/\\n\[_ngcontent-%COMP%\]/);
   });
 });
+
+describe('NGP fileReplacements', () => {
+  const repoNodeModules = resolve(
+    import.meta.dirname,
+    '../../../../node_modules',
+  );
+  let root: string | undefined;
+  let server: ViteDevServer | undefined;
+
+  afterEach(async () => {
+    await server?.close();
+    server = undefined;
+    if (root) {
+      rmSync(root, { recursive: true, force: true });
+      root = undefined;
+    }
+  });
+
+  function writeFiles(baseDir: string, files: Record<string, string>): void {
+    for (const [relPath, content] of Object.entries(files)) {
+      const fullPath = resolve(baseDir, relPath);
+      mkdirSync(resolve(fullPath, '..'), { recursive: true });
+      writeFileSync(fullPath, content);
+    }
+  }
+
+  function createProject(files: Record<string, string>): string {
+    root = normalizePath(
+      realpathSync(mkdtempSync(resolve(tmpdir(), 'ngp-file-replacements-'))),
+    );
+    symlinkSync(repoNodeModules, resolve(root, 'node_modules'), 'junction');
+    writeFiles(root, files);
+    return root;
+  }
+
+  function createEnvProject(overrides?: {
+    main?: string;
+    envDev?: string;
+    envProd?: string;
+  }) {
+    return createProject({
+      'tsconfig.base.json': JSON.stringify({
+        compilerOptions: {
+          strict: true,
+          skipLibCheck: true,
+          target: 'ES2022',
+          module: 'ES2022',
+          moduleResolution: 'bundler',
+          types: [],
+          paths: {
+            '@acme/env': ['./libs/env/index.ts'],
+          },
+        },
+      }),
+      // Solution-style root tsconfig so out-of-program files fall back to an
+      // inferred project without `paths` or `globals.d.ts` unless pulled in.
+      'tsconfig.json': JSON.stringify({
+        extends: './tsconfig.base.json',
+        files: [],
+        include: [],
+        references: [{ path: './tsconfig.app.json' }],
+      }),
+      'tsconfig.app.json': JSON.stringify({
+        extends: './tsconfig.base.json',
+        files: ['src/main.ts'],
+        include: ['src/**/*.d.ts'],
+      }),
+      'libs/env/index.ts': 'export interface AcmeEnv { apiUrl: string }\n',
+      'src/globals.d.ts':
+        'declare global {\n  interface Window {\n    __env: { apiUrl: string };\n  }\n}\nexport {};\n',
+      'src/environments/environment.ts':
+        overrides?.envDev ??
+        'export const environment = { production: false, apiUrl: "http://localhost" };\n',
+      'src/environments/environment.prod.ts':
+        overrides?.envProd ??
+        `import type { AcmeEnv } from '@acme/env';
+export const environment: AcmeEnv & { production: boolean } = {
+  production: true,
+  apiUrl: window.__env.apiUrl,
+};
+`,
+      'src/main.ts':
+        overrides?.main ??
+        `import { environment } from './environments/environment';
+export const apiUrl: string = environment.apiUrl;
+`,
+    });
+  }
+
+  async function runBuildTransform(
+    projectRoot: string,
+    pluginOptions: PluginOptions,
+    files: string[],
+  ) {
+    const config = await resolveConfig(
+      {
+        configFile: false,
+        root: projectRoot,
+        plugins: angular({
+          compilation: 'ngp',
+          jit: false,
+          workspaceRoot: projectRoot,
+          tsconfig: resolve(projectRoot, 'tsconfig.app.json'),
+          ...pluginOptions,
+        }),
+      },
+      'build',
+    );
+    const plugin = config.plugins.find(
+      ({ name }) => name === '@analogjs/vite-plugin-angular-ngp',
+    )!;
+    const context = { addWatchFile: vi.fn() };
+    const buildStart = (plugin.buildStart as any).bind(context);
+    const transformHook = plugin.transform as any;
+    const transform = (
+      typeof transformHook === 'function'
+        ? transformHook
+        : transformHook.handler
+    ).bind(context);
+    const buildEnd = (plugin.buildEnd as any).bind(context);
+    const closeBundle = (plugin.closeBundle as any).bind(context);
+
+    const outputs = new Map<string, string>();
+    try {
+      await buildStart();
+      for (const relPath of files) {
+        const absPath = resolve(projectRoot, relPath);
+        const result = await transform(readFileSync(absPath, 'utf-8'), absPath);
+        outputs.set(relPath, result?.code ?? '');
+      }
+      await buildEnd();
+      return outputs;
+    } finally {
+      await closeBundle();
+    }
+  }
+
+  it.each(['tsgo', 'tsrs'] as const)(
+    'type-checks an out-of-tsconfig replacement using paths and globals in build mode (%s)',
+    async (typeChecker) => {
+      const projectRoot = createEnvProject();
+
+      await expect(
+        runBuildTransform(
+          projectRoot,
+          {
+            typeChecker,
+            fileReplacements: [
+              {
+                replace: 'src/environments/environment.ts',
+                with: 'src/environments/environment.prod.ts',
+              },
+            ],
+          },
+          ['src/environments/environment.prod.ts', 'src/main.ts'],
+        ),
+      ).resolves.toBeInstanceOf(Map);
+    },
+  );
+
+  it.each(['tsgo', 'tsrs'] as const)(
+    'type-checks an out-of-tsconfig replacement in dev mode (%s)',
+    async (typeChecker) => {
+      const projectRoot = createEnvProject();
+
+      server = await createServer({
+        configFile: false,
+        root: projectRoot,
+        logLevel: 'silent',
+        server: { middlewareMode: true, ws: false, watch: null },
+        optimizeDeps: { noDiscovery: true },
+        plugins: angular({
+          compilation: 'ngp',
+          jit: false,
+          workspaceRoot: projectRoot,
+          tsconfig: resolve(projectRoot, 'tsconfig.app.json'),
+          typeChecker,
+          fileReplacements: [
+            {
+              replace: 'src/environments/environment.ts',
+              with: 'src/environments/environment.prod.ts',
+            },
+          ],
+        }),
+      });
+
+      const envResult = await server.transformRequest(
+        '/src/environments/environment.ts',
+      );
+      expect(envResult?.code).toContain('window.__env.apiUrl');
+      const mainResult = await server.transformRequest('/src/main.ts');
+      expect(mainResult?.code).toContain('environment.apiUrl');
+    },
+  );
+
+  it('reports real type errors inside the replacement file and mismatched consumers', async () => {
+    const badProdRoot = createEnvProject({
+      envProd: `import type { AcmeEnv } from '@acme/env';
+export const environment: AcmeEnv = {
+  apiUrl: 123,
+};
+`,
+    });
+
+    await expect(
+      runBuildTransform(
+        badProdRoot,
+        {
+          typeChecker: 'tsrs',
+          fileReplacements: [
+            {
+              replace: 'src/environments/environment.ts',
+              with: 'src/environments/environment.prod.ts',
+            },
+          ],
+        },
+        ['src/main.ts', 'src/environments/environment.prod.ts'],
+      ),
+    ).rejects.toThrow(/environment\.prod\.ts:.*TS2322/);
+
+    rmSync(badProdRoot, { recursive: true, force: true });
+    root = undefined;
+
+    const mismatchRoot = createEnvProject({
+      envProd: 'export const environment = { production: true };\n',
+    });
+
+    await expect(
+      runBuildTransform(
+        mismatchRoot,
+        {
+          typeChecker: 'tsrs',
+          fileReplacements: [
+            {
+              replace: 'src/environments/environment.ts',
+              with: 'src/environments/environment.prod.ts',
+            },
+          ],
+        },
+        ['src/main.ts', 'src/environments/environment.prod.ts'],
+      ),
+    ).rejects.toThrow(/main\.ts:.*TS2339.*apiUrl/);
+  });
+
+  it('compiles cross-directory @Component replacements with relative imports, templateUrl, and TCB relocation', async () => {
+    const projectRoot = createProject({
+      'tsconfig.json': JSON.stringify({
+        files: [],
+        include: [],
+        references: [{ path: './tsconfig.app.json' }],
+      }),
+      'tsconfig.app.json': JSON.stringify({
+        compilerOptions: {
+          strict: true,
+          skipLibCheck: true,
+          target: 'ES2022',
+          module: 'ES2022',
+          moduleResolution: 'bundler',
+          types: [],
+        },
+        files: ['src/main.ts'],
+      }),
+      'src/banner/banner.ts': `import { Component } from '@angular/core';
+@Component({ selector: 'app-banner', template: '<p>Dev</p>' })
+export class BannerComponent {}
+`,
+      'src/alt-prod/helper.ts': 'export const PROD_LABEL = "Prod Banner";\n',
+      'src/alt-prod/banner.prod.html': '<p>{{ label }}</p>\n',
+      'src/alt-prod/banner.prod.ts': `import { Component } from '@angular/core';
+import { PROD_LABEL } from './helper';
+@Component({ selector: 'app-banner', templateUrl: './banner.prod.html' })
+export class BannerComponent {
+  readonly label = PROD_LABEL;
+}
+`,
+      'src/main.ts': `import { Component } from '@angular/core';
+import { BannerComponent } from './banner/banner';
+@Component({
+  selector: 'app-root',
+  imports: [BannerComponent],
+  template: '<app-banner />',
+})
+export class AppComponent {}
+`,
+    });
+
+    // Put the replaced component first so build mode exercises TCB relocation
+    // with the replacement file as `entries[0]`.
+    const outputs = await runBuildTransform(
+      projectRoot,
+      {
+        typeChecker: 'tsrs',
+        fileReplacements: [
+          {
+            replace: 'src/banner/banner.ts',
+            with: 'src/alt-prod/banner.prod.ts',
+          },
+        ],
+      },
+      ['src/alt-prod/banner.prod.ts', 'src/main.ts'],
+    );
+
+    const bannerJs = outputs.get('src/alt-prod/banner.prod.ts')!;
+    expect(bannerJs).toContain('ɵcmp');
+    expect(bannerJs).not.toContain('@Component(');
+    expect(outputs.get('src/main.ts')).toContain('ɵcmp');
+  });
+
+  it('supports default exports, side-effect-only replacements, and dev export-shape changes', async () => {
+    const projectRoot = createProject({
+      'tsconfig.json': JSON.stringify({
+        files: [],
+        include: [],
+        references: [{ path: './tsconfig.app.json' }],
+      }),
+      'tsconfig.app.json': JSON.stringify({
+        compilerOptions: {
+          strict: true,
+          skipLibCheck: true,
+          target: 'ES2022',
+          module: 'ES2022',
+          moduleResolution: 'bundler',
+          types: [],
+        },
+        files: ['src/main.ts'],
+      }),
+      'src/side-effect.ts': 'console.log("dev");\n',
+      'src/side-effect.prod.ts': 'console.log("prod");\n',
+      'src/env.ts':
+        'export const label = "dev";\nexport default { production: false };\n',
+      'src/env.prod.ts': 'export const label = "prod";\n',
+      'src/main.ts': `import './side-effect';
+import env, { label } from './env';
+export const summary = \`\${label}:\${env.production}\`;
+`,
+    });
+
+    server = await createServer({
+      configFile: false,
+      root: projectRoot,
+      logLevel: 'silent',
+      server: { middlewareMode: true, ws: false, watch: null },
+      optimizeDeps: { noDiscovery: true },
+      plugins: angular({
+        compilation: 'ngp',
+        jit: false,
+        workspaceRoot: projectRoot,
+        tsconfig: resolve(projectRoot, 'tsconfig.app.json'),
+        typeChecker: 'tsrs',
+        fileReplacements: [
+          { replace: 'src/side-effect.ts', with: 'src/side-effect.prod.ts' },
+          { replace: 'src/env.ts', with: 'src/env.prod.ts' },
+        ],
+      }),
+    });
+
+    // Initially `env.prod.ts` lacks a default export, so importing default fails.
+    await expect(server.transformRequest('/src/main.ts')).rejects.toThrow(
+      /TS2613|TS1192|default export/,
+    );
+
+    // Add a default export to `env.prod.ts` and notify `watchChange`.
+    const envProdPath = resolve(projectRoot, 'src/env.prod.ts');
+    writeFileSync(
+      envProdPath,
+      'export const label = "prod";\nexport default { production: true };\n',
+    );
+    await server.environments.client.pluginContainer.watchChange(envProdPath, {
+      event: 'update',
+    });
+    server.moduleGraph.invalidateAll();
+
+    const mainResult = await server.transformRequest('/src/main.ts');
+    expect(mainResult?.code).toContain('summary');
+    const sideEffectResult = await server.transformRequest(
+      '/src/side-effect.ts',
+    );
+    expect(sideEffectResult?.code).toContain('prod');
+  });
+
+  it.each(['tsgo', 'tsrs'] as const)(
+    'compiles and type-checks a replaced @Component under a symlinked root with preserveSymlinks (%s)',
+    async (typeChecker) => {
+      root = normalizePath(
+        realpathSync(mkdtempSync(resolve(tmpdir(), 'ngp-fr-symlink-'))),
+      );
+      const realRoot = resolve(root, 'real');
+      const linkedRoot = resolve(root, 'linked');
+      mkdirSync(realRoot, { recursive: true });
+      symlinkSync(
+        repoNodeModules,
+        resolve(realRoot, 'node_modules'),
+        'junction',
+      );
+      writeFiles(realRoot, {
+        'tsconfig.json': JSON.stringify({
+          files: [],
+          include: [],
+          references: [{ path: './tsconfig.app.json' }],
+        }),
+        'tsconfig.app.json': JSON.stringify({
+          compilerOptions: {
+            strict: true,
+            skipLibCheck: true,
+            target: 'ES2022',
+            module: 'ES2022',
+            moduleResolution: 'bundler',
+            types: [],
+          },
+          files: ['src/main.ts'],
+        }),
+        'src/banner/banner.ts': `import { Component } from '@angular/core';
+@Component({ selector: 'app-banner', template: '<p>Dev</p>' })
+export class BannerComponent {}
+`,
+        'src/banner/banner.prod.ts': `import { Component } from '@angular/core';
+@Component({ selector: 'app-banner', template: '<p>Prod</p>' })
+export class BannerComponent {}
+`,
+        'src/main.ts': `import { Component } from '@angular/core';
+import { BannerComponent } from './banner/banner';
+@Component({
+  selector: 'app-root',
+  imports: [BannerComponent],
+  template: '<app-banner />',
+})
+export class AppComponent {}
+`,
+      });
+      symlinkSync(realRoot, linkedRoot, 'junction');
+
+      server = await createServer({
+        configFile: false,
+        root: linkedRoot,
+        resolve: { preserveSymlinks: true },
+        logLevel: 'silent',
+        server: { middlewareMode: true, ws: false, watch: null },
+        optimizeDeps: { noDiscovery: true },
+        plugins: angular({
+          compilation: 'ngp',
+          jit: false,
+          workspaceRoot: linkedRoot,
+          tsconfig: resolve(linkedRoot, 'tsconfig.app.json'),
+          typeChecker,
+          fileReplacements: [
+            {
+              replace: 'src/banner/banner.ts',
+              with: 'src/banner/banner.prod.ts',
+            },
+          ],
+        }),
+      });
+
+      const bannerResult = await server.transformRequest(
+        '/src/banner/banner.ts',
+      );
+      expect(bannerResult?.code).toContain('ɵcmp');
+      expect(bannerResult?.code).toContain('Prod');
+      expect(bannerResult?.code).not.toContain('@Component(');
+
+      const mainResult = await server.transformRequest('/src/main.ts');
+      expect(mainResult?.code).toContain('ɵcmp');
+    },
+  );
+
+  it('does not apply SSR-only { replace, ssr } replacements to the client build', async () => {
+    const projectRoot = createProject({
+      'tsconfig.json': JSON.stringify({
+        files: [],
+        include: [],
+        references: [{ path: './tsconfig.app.json' }],
+      }),
+      'tsconfig.app.json': JSON.stringify({
+        compilerOptions: {
+          strict: true,
+          skipLibCheck: true,
+          target: 'ES2022',
+          module: 'ES2022',
+          moduleResolution: 'bundler',
+          types: [],
+        },
+        files: ['src/main.ts'],
+      }),
+      'src/env.ts': 'export const clientOnly = "browser";\n',
+      'src/env.ssr.ts': 'export const serverOnly = "node";\n',
+      'src/main.ts': `import { clientOnly } from './env';
+export const value: string = clientOnly;
+`,
+    });
+
+    const outputs = await runBuildTransform(
+      projectRoot,
+      {
+        typeChecker: 'tsrs',
+        fileReplacements: [
+          {
+            replace: 'src/env.ts',
+            ssr: 'src/env.ssr.ts',
+          },
+        ],
+      },
+      ['src/env.ts', 'src/main.ts'],
+    );
+
+    expect(outputs.get('src/env.ts')).toContain('browser');
+    expect(outputs.get('src/main.ts')).toContain('clientOnly');
+  });
+});
