@@ -1,3 +1,9 @@
+# [3.1.0-beta.36](https://github.com/analogjs/analog/compare/v3.1.0-beta.35...v3.1.0-beta.36) (2026-12-09)
+
+### Bug Fixes
+
+- **storybook-angular:** support Storybook 10 and 11 ([#2982](https://github.com/analogjs/analog/issues/2982)) ([dbfdc0d](https://github.com/analogjs/analog/commit/dbfdc0d6938fe0fb7270817ee3984b8325accfc4))
+
 # [3.1.0-beta.35](https://github.com/analogjs/analog/compare/v3.1.0-beta.34...v3.1.0-beta.35) (2026-12-09)
 
 ### Bug Fixes
