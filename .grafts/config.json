@@ -1,8 +1,11 @@
 {
   "upgrade": {
     "nx": {
-      "command": "pnpm nx migrate {version} && pnpm install --no-frozen-lockfile && pnpm nx migrate --run-migrations --if-exists --agentic=claude-code",
-      "timeoutMinutes": 45
+      "command": "pnpm nx migrate {version} && pnpm install --no-frozen-lockfile && pnpm nx migrate --run-migrations --if-exists",
+      "timeoutMinutes": 45,
+      "needsAgentIf": {
+        "exists": [".nx/migrate-runs/*/run.json", "migrations.json"]
+      }
     }
   }
 }

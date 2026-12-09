@@ -6,15 +6,24 @@ import {
   type AngularBuildContext,
 } from './angular-build-context.js';
 import { markStylePathSafe } from './utils/safe-module-paths.js';
-import { VIRTUAL_RAW_PREFIX, toVirtualRawId } from './utils/virtual-ids.js';
+import { VIRTUAL_RAW_PREFIX } from './utils/virtual-ids.js';
 import {
   loadVirtualRawModule,
+  registerVirtualRawPath,
+  resolveAllowedVirtualRawPath,
   rewriteHtmlRawImport,
 } from './utils/virtual-resources.js';
 
 export interface VirtualModulesPluginOptions {
   jit?: boolean;
 }
+
+export const RESOLVE_ANGULAR_VIRTUAL_ID_RE: RegExp =
+  /^(?:virtual:@analogjs\/vite-plugin-angular:raw:|angular:jit:)|\.html\?(?:[\s\S]*[?&])?raw(?:=|&|$)|\.(?:css|scss|sass|less)\?inline$/;
+
+// eslint-disable-next-line no-control-regex
+export const LOAD_ANGULAR_VIRTUAL_ID_RE: RegExp =
+  /^\0?virtual:@analogjs\/vite-plugin-angular:raw:|\.(?:css|scss|sass|less)\?inline$/;
 
 const FS_PREFIX = '/@fs/';
 
@@ -59,25 +68,42 @@ export function resolveAngularVirtualId(
   options: {
     jit: boolean;
     resolvedConfig?: ResolvedConfig;
+    allowedVirtualRawPaths: Set<string>;
   },
 ): string | undefined {
   if (id.startsWith(VIRTUAL_RAW_PREFIX)) {
-    return `\0${id}`;
+    const allowedPath = resolveAllowedVirtualRawPath(
+      id,
+      options.allowedVirtualRawPaths,
+      options.resolvedConfig,
+    );
+    return allowedPath ? `\0${id}` : undefined;
   }
 
-  if (options.jit && id.startsWith('angular:jit:')) {
-    const filePath = normalizePath(
-      resolve(dirname(importer as string), id.split(';')[1]),
-    );
+  if (options.jit && importer && id.startsWith('angular:jit:')) {
+    const resourcePath = id.split(';')[1];
+    if (!resourcePath) {
+      return undefined;
+    }
+    const filePath = normalizePath(resolve(dirname(importer), resourcePath));
     if (id.includes(':style')) {
       markStylePathSafe(options.resolvedConfig, filePath);
       return filePath + '?inline';
     }
-    return toVirtualRawId(filePath);
+    return registerVirtualRawPath(
+      options.allowedVirtualRawPaths,
+      filePath,
+      options.resolvedConfig,
+    );
   }
 
-  // Intercept .html?raw imports to bypass Vite server.fs restrictions
-  const rawRewrite = rewriteHtmlRawImport(id, importer);
+  // Intercept .html?raw imports so Vite's asset/CSS plugins don't interfere
+  const rawRewrite = rewriteHtmlRawImport(
+    id,
+    importer,
+    options.allowedVirtualRawPaths,
+    options.resolvedConfig,
+  );
   if (rawRewrite) {
     return rawRewrite;
   }
@@ -102,16 +128,22 @@ export function resolveAngularVirtualId(
 export async function loadAngularVirtualModule(
   pluginCtx: { addWatchFile(path: string): void },
   id: string,
-  resolvedConfig?: ResolvedConfig,
+  resolvedConfig: ResolvedConfig | undefined,
+  allowedVirtualRawPaths: ReadonlySet<string>,
 ): Promise<string | undefined> {
-  const rawModule = await loadVirtualRawModule(pluginCtx, id);
+  const rawModule = await loadVirtualRawModule(
+    pluginCtx,
+    id,
+    allowedVirtualRawPaths,
+    resolvedConfig,
+  );
   if (rawModule !== undefined) {
     return rawModule;
   }
 
   // Vitest fallback: the module-runner can skip resolveId, so the bare
   // ?inline query reaches load. Mark safe and let Vite handle it.
-  if (/\.(css|scss|sass|less)\?inline$/.test(id)) {
+  if (!id.startsWith('\0') && /\.(css|scss|sass|less)\?inline$/.test(id)) {
     markStylePathSafe(resolvedConfig, id.split('?')[0]);
   }
 
@@ -127,6 +159,8 @@ export function virtualModulesPlugin(
   const standaloneJit = isAngularBuildContext(ctxOrOptions)
     ? ctxOrOptions.options.jit
     : (ctxOrOptions?.jit ?? false);
+  const allowedVirtualRawPaths =
+    sharedCtx?.virtualRawPaths ?? new Set<string>();
   let localConfig: ResolvedConfig | undefined;
 
   return {
@@ -136,18 +170,40 @@ export function virtualModulesPlugin(
       localConfig = config;
       sharedCtx?.setResolvedConfig(config);
     },
-    resolveId(id, importer) {
-      return resolveAngularVirtualId(id, importer, {
-        jit: sharedCtx ? sharedCtx.options.jit : standaloneJit,
-        resolvedConfig: sharedCtx?.resolvedConfig ?? localConfig,
+    configureServer(server) {
+      const onUnlink = (file: string) => {
+        allowedVirtualRawPaths.delete(normalizePath(resolve(file)));
+      };
+      server.watcher.on('unlink', onUnlink);
+      server.httpServer?.once('close', () => {
+        server.watcher.off('unlink', onUnlink);
+        allowedVirtualRawPaths.clear();
       });
     },
-    async load(id) {
-      return loadAngularVirtualModule(
-        this,
-        id,
-        sharedCtx?.resolvedConfig ?? localConfig,
-      );
+    resolveId: {
+      filter: {
+        id: RESOLVE_ANGULAR_VIRTUAL_ID_RE,
+      },
+      handler(id, importer) {
+        return resolveAngularVirtualId(id, importer, {
+          jit: sharedCtx ? sharedCtx.options.jit : standaloneJit,
+          resolvedConfig: sharedCtx?.resolvedConfig ?? localConfig,
+          allowedVirtualRawPaths,
+        });
+      },
+    },
+    load: {
+      filter: {
+        id: LOAD_ANGULAR_VIRTUAL_ID_RE,
+      },
+      async handler(id) {
+        return loadAngularVirtualModule(
+          this,
+          id,
+          sharedCtx?.resolvedConfig ?? localConfig,
+          allowedVirtualRawPaths,
+        );
+      },
     },
   };
 }

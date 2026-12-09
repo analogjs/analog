@@ -133,8 +133,8 @@ describe('angularCompilationPlugin', () => {
     expect(plugin.configureServer).toBeTypeOf('function');
     expect(plugin.buildStart).toBeTypeOf('function');
     expect(plugin.handleHotUpdate).toBeTypeOf('function');
-    expect(plugin.resolveId).toBeTypeOf('function');
-    expect(plugin.load).toBeTypeOf('function');
+    expect(plugin.resolveId).toBeDefined();
+    expect(plugin.load).toBeDefined();
     expect(plugin.transform).toBeDefined();
     expect(plugin.closeBundle).toBeTypeOf('function');
   });
@@ -424,12 +424,20 @@ describe('angularCompilationPlugin', () => {
 
     expect(stylesheetId).toMatch(/^[a-f0-9]+\.css$/);
     expect(preprocessCSSMock).not.toHaveBeenCalled();
-    expect((plugin.resolveId as any)(`/${stylesheetId}?ngcomp=ng-c1&e=0`)).toBe(
+    const resolveId =
+      typeof plugin.resolveId === 'function'
+        ? plugin.resolveId
+        : (plugin.resolveId as any).handler;
+    const load =
+      typeof plugin.load === 'function'
+        ? plugin.load
+        : (plugin.load as any).handler;
+    expect(resolveId(`/${stylesheetId}?ngcomp=ng-c1&e=0`)).toBe(
       `${resourceFile}?ngcomp=ng-c1&e=0`,
     );
-    await expect(
-      (plugin.load as any)(`${resourceFile}?ngcomp=ng-c1&e=0`),
-    ).resolves.toBe('.demo { @apply sa:flex; }');
+    await expect(load(`${resourceFile}?ngcomp=ng-c1&e=0`)).resolves.toBe(
+      '.demo { @apply sa:flex; }',
+    );
   });
 
   it('maps templateUpdates to HMR metadata', async () => {
@@ -631,16 +639,18 @@ describe('angularCompilationPlugin', () => {
     const secondMiddleware = second.find(
       (plugin) => plugin.name === 'analogjs-live-reload-plugin',
     )!;
-    expect((firstMiddleware.load as any)('\0' + request, { ssr: true })).toBe(
-      hmrCode,
-    );
-    expect((secondMiddleware.load as any)('\0' + request, { ssr: true })).toBe(
-      '',
-    );
+    const firstLoad =
+      typeof firstMiddleware.load === 'function'
+        ? firstMiddleware.load
+        : (firstMiddleware.load as any).handler;
+    const secondLoad =
+      typeof secondMiddleware.load === 'function'
+        ? secondMiddleware.load
+        : (secondMiddleware.load as any).handler;
+    expect(firstLoad('\0' + request, { ssr: true })).toBe(hmrCode);
+    expect(secondLoad('\0' + request, { ssr: true })).toBe('');
     await (compiler.closeBundle as any)();
-    expect((firstMiddleware.load as any)('\0' + request, { ssr: true })).toBe(
-      '',
-    );
+    expect(firstLoad('\0' + request, { ssr: true })).toBe('');
   });
 
   it('serves separate HMR updates for multiple components declared in the same file', async () => {
@@ -688,11 +698,13 @@ describe('angularCompilationPlugin', () => {
       '\0file:///@ng/component?c=' +
       encodeURIComponent(`${filename}@OtherComponent`);
 
-    expect((middleware.load as any)(dateReq, { ssr: true })).toBe(dateUpdate);
-    expect((middleware.load as any)(resizableReq, { ssr: true })).toBe(
-      resizableUpdate,
-    );
-    expect((middleware.load as any)(unknownReq, { ssr: true })).toBe('');
+    const middlewareLoad =
+      typeof middleware.load === 'function'
+        ? middleware.load
+        : (middleware.load as any).handler;
+    expect(middlewareLoad(dateReq, { ssr: true })).toBe(dateUpdate);
+    expect(middlewareLoad(resizableReq, { ssr: true })).toBe(resizableUpdate);
+    expect(middlewareLoad(unknownReq, { ssr: true })).toBe('');
     await (compiler.closeBundle as any)();
   });
 
@@ -756,5 +768,169 @@ describe('angularCompilationPlugin', () => {
     finishClose();
     await closing;
     expect(closed).toBe(true);
+  });
+
+  it('skips non-program files calling encodeURIComponent without false decorator warnings', async () => {
+    const strayFile = join(tempRoot, 'stray-url.ts');
+    createAngularCompilationMock.mockResolvedValue({
+      initialize: vi.fn().mockResolvedValue({}),
+      diagnoseFiles: vi.fn().mockResolvedValue({ errors: [], warnings: [] }),
+      emitAffectedFiles: vi.fn().mockResolvedValue([]),
+    });
+
+    const plugin = getCompilerPlugin({
+      tsconfig: () => join(tempRoot, 'tsconfig.json'),
+      workspaceRoot: tempRoot,
+      inlineStylesExtension: 'css',
+      jit: false,
+      liveReload: true,
+      disableTypeChecking: true,
+      supportedBrowsers: ['safari 15'],
+      fileReplacements: [],
+      include: [],
+    });
+
+    await (plugin.config as any)(
+      { root: tempRoot, mode: 'development' },
+      { command: 'serve', mode: 'development' },
+    );
+    await (plugin.configResolved as any)({
+      cacheDir: join(tempRoot, '.vite'),
+      root: tempRoot,
+      mode: 'development',
+      build: {},
+      server: { hmr: true },
+      plugins: [],
+    });
+    await (plugin.buildStart as any).call({
+      addWatchFile: vi.fn(),
+      error: vi.fn(),
+      warn: vi.fn(),
+    });
+
+    const warn = vi.fn();
+    await expect(
+      (plugin.transform as any).handler.call(
+        { warn, error: vi.fn() },
+        'export const q = encodeURIComponent("a");',
+        strayFile,
+      ),
+    ).resolves.toBeUndefined();
+    expect(warn).not.toHaveBeenCalled();
+
+    const strayComponent = join(tempRoot, 'stray.component.ts');
+    await expect(
+      (plugin.transform as any).handler.call(
+        { warn, error: vi.fn() },
+        '@Component({ template: "" }) export class StrayComponent {}',
+        strayComponent,
+      ),
+    ).resolves.toBeUndefined();
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('contains Angular decorators'),
+    );
+  });
+
+  it('awaits compilation and broadcasts component updates when an external .html template changes', async () => {
+    const componentFile = join(tempRoot, 'app.component.ts');
+    const templateFile = join(tempRoot, 'custom-view.html');
+    const hmrCode = 'export default function AppComponent_UpdateMetadata() {}';
+    const updateMock = vi.fn().mockResolvedValue(undefined);
+    const initializeMock = vi
+      .fn()
+      .mockResolvedValueOnce({ templateUpdates: new Map() })
+      .mockResolvedValueOnce({
+        templateUpdates: new Map([
+          [encodeURIComponent(`${componentFile}@AppComponent`), hmrCode],
+        ]),
+      });
+
+    createAngularCompilationMock.mockResolvedValue({
+      initialize: initializeMock,
+      update: updateMock,
+      diagnoseFiles: vi.fn().mockResolvedValue({ errors: [], warnings: [] }),
+      emitAffectedFiles: vi.fn().mockResolvedValue([]),
+      close: vi.fn(),
+    });
+
+    const plugins = angularCompilationPlugin({
+      tsconfig: join(tempRoot, 'tsconfig.json'),
+      jit: false,
+      liveReload: true,
+    });
+    const compiler = plugins.find(
+      (plugin) =>
+        plugin.name === '@analogjs/vite-plugin-angular-compilation-api',
+    )!;
+    const middleware = plugins.find(
+      (plugin) => plugin.name === 'analogjs-live-reload-plugin',
+    )!;
+    await configure(compiler);
+    await (compiler.buildStart as any)();
+
+    const invalidateModule = vi.fn();
+    const send = vi.fn();
+    const ownerMod = { id: componentFile };
+    const hmrModules = await (compiler.handleHotUpdate as any)({
+      file: templateFile,
+      modules: [],
+      server: {
+        moduleGraph: {
+          getModulesByFile: () => new Set([ownerMod]),
+          invalidateModule,
+          invalidateAll: vi.fn(),
+        },
+        ws: { send },
+      },
+    });
+
+    expect(updateMock).toHaveBeenCalledWith(
+      new Set([cachedViteActual.normalizePath(templateFile)]),
+    );
+    expect(send).toHaveBeenCalledWith(
+      'angular:component-update',
+      expect.objectContaining({
+        id: expect.stringContaining('AppComponent'),
+      }),
+    );
+    expect(hmrModules).toHaveLength(1);
+    expect(hmrModules[0]).toMatchObject({
+      id: componentFile,
+      isSelfAccepting: true,
+    });
+    const middlewareLoad =
+      typeof middleware.load === 'function'
+        ? middleware.load
+        : (middleware.load as any).handler;
+    expect(
+      middlewareLoad(
+        '\0file:///@ng/component?c=' +
+          encodeURIComponent(`${componentFile}@AppComponent`),
+        { ssr: true },
+      ),
+    ).toBe(hmrCode);
+
+    // Unrelated HTML file (no template updates and no affected Angular files)
+    // should be returned untouched to Vite without a global full-reload.
+    send.mockClear();
+    initializeMock.mockResolvedValueOnce({ templateUpdates: new Map() });
+    const unrelatedHtml = join(tempRoot, 'admin.html');
+    const unrelatedMod = { id: unrelatedHtml };
+    const unrelatedResult = await (compiler.handleHotUpdate as any)({
+      file: unrelatedHtml,
+      modules: [unrelatedMod],
+      server: {
+        moduleGraph: {
+          getModulesByFile: () => undefined,
+          invalidateModule,
+          invalidateAll: vi.fn(),
+        },
+        ws: { send },
+      },
+    });
+    expect(unrelatedResult).toEqual([unrelatedMod]);
+    expect(send).not.toHaveBeenCalled();
+
+    await (compiler.closeBundle as any)();
   });
 });

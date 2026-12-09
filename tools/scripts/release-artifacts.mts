@@ -65,7 +65,10 @@ function verifyReleaseArtifacts(): void {
     run('pnpm', ['run', 'build:release']);
   }
 
-  run('node', ['tools/scripts/verify-package-artifacts.mts']);
+  run('node', [
+    'tools/scripts/verify-package-artifacts.mts',
+    ...releaseArtifacts.map((artifact) => artifact.projectName),
+  ]);
 
   for (const artifact of releaseArtifacts) {
     run('npm', ['pack', '--dry-run'], resolve(root, artifact.publishDir));

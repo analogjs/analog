@@ -19,7 +19,7 @@ const REPO_ROOT = resolve(import.meta.dirname, '../..');
 const CONTENT_DIR = resolve(import.meta.dirname, 'src/content');
 const CLIENT_DIST = resolve(REPO_ROOT, 'dist/apps/docs-analog/client');
 const SITE_URL = 'https://analogjs.org';
-const NON_DEFAULT_LOCALES = ['de', 'es', 'pt-br', 'zh-hans'] as const;
+const NON_DEFAULT_LOCALES = ['ar', 'de', 'es', 'pt-br', 'zh-hans'] as const;
 
 export default defineConfig(({ mode }) => ({
   root: import.meta.dirname,
@@ -37,7 +37,7 @@ export default defineConfig(({ mode }) => ({
       experimental: { typedRouting: true },
       i18n: {
         defaultLocale: 'en',
-        locales: ['en', 'de', 'es', 'pt-br', 'zh-hans'],
+        locales: ['en', 'ar', 'de', 'es', 'pt-br', 'zh-hans'],
       },
       prerender: {
         discover: true,
@@ -47,7 +47,7 @@ export default defineConfig(({ mode }) => ({
             contentDir: '/src/content',
             recursive: true,
             transform: (file) => {
-              const LOCALES = new Set(['de', 'es', 'pt-br', 'zh-hans']);
+              const LOCALES = new Set(['ar', 'de', 'es', 'pt-br', 'zh-hans']);
               const dir = (file.relativePath ?? '').split('/').filter(Boolean);
               const locale = dir.length && LOCALES.has(dir[0]) ? dir[0] : null;
               const rest = locale ? dir.slice(1) : dir;

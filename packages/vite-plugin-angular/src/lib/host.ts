@@ -11,6 +11,7 @@ import {
 } from './style-preprocessor.js';
 import {
   AnalogStylesheetRegistry,
+  getInlineStylesheetPath,
   preprocessStylesheetResult,
   registerStylesheetContent,
 } from './stylesheet-registry.js';
@@ -18,6 +19,7 @@ import { debugStyles } from './utils/debug.js';
 import { reportStylesheetError } from './utils/stylesheet-warning.js';
 import type { SourceFileCache } from './utils/source-file-cache.js';
 import { EXCLUDED_TS_EXT_REGEX, TS_EXT_REGEX } from './utils/plugin-config.js';
+import { normalizeSelectorWhitespace } from './utils/normalize-selector-whitespace.js';
 
 export function augmentHostWithModuleResolution(
   host: ts.CompilerHost,
@@ -89,6 +91,10 @@ export function augmentHostWithResources(
     stylePreprocessor?: StylePreprocessor;
     logger?: Logger;
     isBuild?: boolean;
+    onStyleDependencies?: (
+      containingFile: string,
+      deps: Iterable<string>,
+    ) => void;
   },
 ): void {
   const resourceHost = host as CompilerHost;
@@ -117,10 +123,12 @@ export function augmentHostWithResources(
 
     const filename =
       context.resourceFile ??
-      context.containingFile.replace(
-        '.ts',
-        `.${options?.inlineStylesExtension}`,
-      );
+      getInlineStylesheetPath({
+        containingFile: context.containingFile,
+        className: context.className,
+        order: context.order,
+        inlineStylesExtension: options.inlineStylesExtension,
+      });
     const preprocessed = preprocessStylesheetResult(
       data,
       filename,
@@ -188,11 +196,20 @@ export function augmentHostWithResources(
       reportStylesheetError(options.logger, filename, e, !!options.isBuild);
     }
 
+    if (stylesheetResult?.deps?.size) {
+      options.onStyleDependencies?.(
+        context.containingFile,
+        stylesheetResult.deps,
+      );
+    }
+
     if (!stylesheetResult?.code) {
       return null;
     }
 
-    return { content: stylesheetResult.code };
+    return {
+      content: normalizeSelectorWhitespace(stylesheetResult.code),
+    };
   };
 
   resourceHost.resourceNameToFileName = function (
@@ -313,6 +330,8 @@ function hasStyleExtension(file: string): boolean {
   switch (extension) {
     case '.css':
     case '.scss':
+    case '.sass':
+    case '.less':
       return true;
     default:
       return false;

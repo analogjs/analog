@@ -8,7 +8,7 @@ This is the monorepo that contains all the code and infrastructure for AnalogJS.
 - Main framework: **AnalogJS** (meta-framework for Angular, powered by Vite)
 - Contains multiple apps (Angular, Astro, blog, docs, etc.) and libraries (shared, card, top-bar, etc.)
 - Key packages: `@analogjs/platform`, `@analogjs/vite-plugin-angular`, `@analogjs/vitest-angular`, `@analogjs/vite-plugin-nitro`, `@analogjs/router`, etc.
-- Node engines: `^22.0.0 || ^24.0.0`, pnpm `^10.0.0`
+- Node engines: `^24.3.0` for this repo (see `.node-version`; published packages and templates support Node `>=22`), pnpm `^10.0.0`
 
 ## Key Files
 
@@ -38,6 +38,7 @@ This is the monorepo that contains all the code and infrastructure for AnalogJS.
 
 - `nx test <package-name>` (unit tests via Vitest)
 - `nx build <package-name>` to verify build
+- Build workspace packages first (`pnpm build` or `nx build <dep>`) if a spec loads a workspace app or package `dist/` (e.g., `lsp-type-checker.spec.ts`)
 - For E2E: `pnpm e2e`
 - Run `nx format:check` to verify formatting
 
@@ -51,19 +52,21 @@ This is the monorepo that contains all the code and infrastructure for AnalogJS.
 
 ## Packages
 
-| Directory                      | npm Package                     | Commit Scope          |
-| ------------------------------ | ------------------------------- | --------------------- |
-| `packages/platform`            | `@analogjs/platform`            | `platform`            |
-| `packages/router`              | `@analogjs/router`              | `router`              |
-| `packages/content`             | `@analogjs/content`             | `content`             |
-| `packages/content-plugin`      | `@analogjs/content-plugin`      | `content-plugin`      |
-| `packages/vite-plugin-angular` | `@analogjs/vite-plugin-angular` | `vite-plugin-angular` |
-| `packages/vite-plugin-nitro`   | `@analogjs/vite-plugin-nitro`   | `vite-plugin-nitro`   |
-| `packages/vitest-angular`      | `@analogjs/vitest-angular`      | `vitest-angular`      |
-| `packages/nx-plugin`           | `@analogjs/nx-plugin`           | `nx-plugin`           |
-| `packages/create-analog`       | `create-analog`                 | `create-analog`       |
-| `packages/storybook-angular`   | `@analogjs/storybook-angular`   | `storybook-angular`   |
-| `packages/astro-angular`       | `@analogjs/astro-angular`       | `astro-angular`       |
+| Directory                            | npm Package                                          | Commit Scope          |
+| ------------------------------------ | ---------------------------------------------------- | --------------------- |
+| `packages/platform`                  | `@analogjs/platform`                                 | `platform`            |
+| `packages/router`                    | `@analogjs/router`                                   | `router`              |
+| `packages/content`                   | `@analogjs/content`                                  | `content`             |
+| `packages/content-plugin`            | `@analogjs/content-plugin`                           | `content-plugin`      |
+| `packages/vite-plugin-angular`       | `@analogjs/vite-plugin-angular`                      | `vite-plugin-angular` |
+| `packages/vite-plugin-angular-tools` | internal builders/schematics (`vite-plugin-angular`) | `vite-plugin-angular` |
+| `packages/vite-plugin-nitro`         | `@analogjs/vite-plugin-nitro`                        | `vite-plugin-nitro`   |
+| `packages/vitest-angular`            | `@analogjs/vitest-angular`                           | `vitest-angular`      |
+| `packages/vitest-angular-tools`      | internal builders/schematics (`vitest-angular`)      | `vitest-angular`      |
+| `packages/nx-plugin`                 | `@analogjs/nx-plugin`                                | `nx-plugin`           |
+| `packages/create-analog`             | `create-analog`                                      | `create-analog`       |
+| `packages/storybook-angular`         | `@analogjs/storybook-angular`                        | `storybook-angular`   |
+| `packages/astro-angular`             | `@analogjs/astro-angular`                            | `astro-angular`       |
 
 ## Agent Skills
 
@@ -73,9 +76,13 @@ Reusable agent workflows live in `.agents/skills/`:
 - [`fix-issue`](.agents/skills/fix-issue/SKILL.md) - end-to-end flow for resolving a GitHub issue: fetch and understand the issue, create a feature branch off `beta`, implement and verify the fix, then hand off to `open-pr`.
 - [`open-pr`](.agents/skills/open-pr/SKILL.md) - commit the current work, push the feature branch, and open a GitHub PR against `beta` filled out from the PR template.
 - [`handhold-pr`](.agents/skills/handhold-pr/SKILL.md) - watch a PR's CI, pull the real failure logs, separate genuine failures from Nx DTE flakes and pre-existing base breakage, resolve CodeRabbit's major findings, and iterate until the PR is green.
+- [`ship-it`](.agents/skills/ship-it/SKILL.md) - take ready branch work (or a batch of branches/worktrees) end-to-end: pre-flight audit, local/app verification, `open-pr`, `handhold-pr`, squash-merge, and branch/worktree cleanup.
+- [`graft-sync`](.agents/skills/graft-sync/SKILL.md) - keep local `.grafts/` patches to upstream packages synced and verified across upstream releases.
+- [`review-pr`](.agents/skills/review-pr.md) / [`pr-description`](.agents/skills/pr-description.md) - functional PR review checklist and PR description generator.
 
 ## Contribution Policy
 
+- Default base branch is `beta`. Keep each PR focused on one primary package and concern; use stacked PRs for cross-package work (with `vite-plugin-angular` reviewed independently) and do not mix breaking changes with build or chore changes.
 - Use `CONTRIBUTING.md` as the source of truth for base branch, PR requirements, title and commit conventions, supported types/scopes, breaking change notes, and submission expectations.
 - Use `.github/PULL_REQUEST_TEMPLATE.md` for PR body structure, including affected scope, test plan, and maintainer-facing merge-strategy recommendations.
 
@@ -118,28 +125,23 @@ Projects with caching explicitly disabled (`"cache": false` on their build targe
 
 ## Contribution Patterns & Best Practices
 
-- Always open an issue before a pull request for review by the maintainers. This ensures alignment on implementation of features.
-- Do not open a pull request for an issue created by the maintainer (`brandonroberts`) unless you are explicitly assigned to it.
-- Keep changes minimal and targeted.
-- Backward compatibility is critical for new features, allowing progressive adoption.
-- Keep code concise with emphasis on readability, avoid clever solutions and abstractions.
-- Treat simplicity as a completion requirement. Before implementing, choose the smallest design that preserves the required behavior. Minimize mutable state, derive redundant values, make ownership explicit, and separate distinct responsibilities with small private functions. Aggregate or deduplicate data when it arrives where practical. Prefer clear names and named types over assertions and complex inferred types. Before reporting completion, review your own diff and simplify unnecessary state, intermediate collections, branching, and abstractions. Validate the simplified implementation.
-- Always scan existing codebase for examples and patterns for implementation.
-- When writing code, analyze all touched code paths up front, including Analog experimental Vite options, their disabled branches, and compatibility fallbacks. Do not treat experimental features as exempt from behavioral review, regression analysis, or targeted tests.
-- Prefer using existing Angular APIs, with wrappers where needed.
-- Strongly prefer AST parsing instead of regex for complex file manipulation and traversal.
-- Always use modern Angular syntax including dependency injection with inject, control flow, signal APIs, and standalone components.
-- Cross compatibility with Nx is strongly encouraged. Prefer schematics and builders for Analog first-party solutions.
-- Avoid custom code that replicates Angular framework functionality.
-- Don't be overly verbose with comments.
-- Keep tests lightweight and targeted to critical functionality testing.
-- Every test must be able to fail when the code under test is wrong. Do not write tautological tests: asserting literals or test-constructed values against themselves, asserting only what a mock returns, re-implementing production logic in the test, or tests with no reachable assertions.
-- Do not write tests that mock a package only to assert the config or options forwarded to it. Test the behavior those options produce instead.
-- Add concise documentation with descriptive sections to the appropriate guides in the `docs-analog` app.
-- Maintain compatibility with Vite versions 6-8, with progressive fallbacks.
-- Keep filesystem and path handling Windows-compatible. Check absolute paths with `isAbsolute()` rather than `startsWith('/')` (Windows paths look like `C:/...`), normalize separators with Vite's `normalizePath` before comparing or building import IDs, and do not assume `process.cwd()` is the workspace root; pass an explicit `cwd`/root to globs and path resolution.
-- Use other projects as inspiration, but do not directly copy their APIs.
-- See `CONTRIBUTING.md` file for more contribution guidelines.
+- **Issues & RFCs:** Always open an issue before a pull request for review by the maintainers, and open an RFC before architectural or new-surface features. Do not open a pull request for an issue created by the maintainer (`brandonroberts`) unless you are explicitly assigned to it.
+- **Simplicity & minimal diff:** Keep changes minimal and targeted. Backward compatibility is critical for new features, allowing progressive adoption. Keep code concise with emphasis on readability; avoid clever solutions and abstractions. Treat simplicity as a completion requirement: choose the smallest design that preserves the required behavior, minimize mutable state, derive redundant values, make ownership explicit, separate distinct responsibilities with small private functions, aggregate or deduplicate data when it arrives where practical, and prefer clear names and named types over assertions and complex inferred types. Before reporting completion, review your own diff and simplify unnecessary state, intermediate collections, branching, and abstractions. Validate the simplified implementation.
+- **Public API surface:** Keep exports minimal. Prefer existing Vite or Angular config (or a single generic escape hatch) over adding new Analog-specific flags. Do not export internal wiring or speculative types without a consumer, do not wrap or re-export third-party libraries, and prefer composable providers over duplicate registration APIs. Isolate optional, heavy, or non-browser features into secondary entrypoints declared in `package.json` `exports`.
+- **Package & file boundaries:** Keep `packages/vite-plugin-angular` focused on Angular compiler and Vite integration; put generic framework primitives in `@analogjs/platform`, and keep integration-specific workarounds in their own package (`astro-angular`, `storybook-angular`, etc.). Keep main plugin files lean (TS compiler host augmentations in `host.ts`, reusable helpers in `utils/`).
+- **Dependencies, peer deps & Vite 6–8 compatibility:** Maintain compatibility with Vite versions 6–8, with progressive fallbacks. Use `import * as vite from 'vite'` when referencing APIs missing in Vite 6. Stick to public Vite and bundler APIs — do not reach into internal Vite plugins, Rollup-only plugins, `esbuild` (Vite 8 uses Rolldown/Oxc and does not require `esbuild`), or optional peer internals like `@angular/build`. If coupling to an undocumented upstream internal is unavoidable, cite the upstream source or tracking issue in a comment. Mark feature-specific peer dependencies optional in `peerDependenciesMeta` with broad minimum version ranges, reuse shared versions from `pnpm-workspace.yaml` `catalog:` via `"catalog:"`, and remove unused dependencies or catalog entries.
+- **Plugin performance, state & lifecycles:** When writing code, analyze all touched code paths up front, including Analog experimental Vite options, their disabled branches, and compatibility fallbacks. Do not treat experimental features as exempt from behavioral review, regression analysis, or targeted tests. Avoid hot-path regressions (per-file recompilation, O(N²) startup scans, repeated synchronous glob/file reads on dev edits, or overhead in production and disabled modes). Evict module-scoped caches on `unlink` and server/project close. Verify Vite plugin changes across `serve`, one-shot `vite build`, `vite build --watch` (retain `configResolved` state across rebuilds and keep transform-stage errors so Rollup tracks `watchFiles`), and multi-environment/SSR builds.
+- **Completeness & configurable paths:** Always scan the existing codebase for examples and patterns for implementation. Honor user-configured options (`apiPrefix`, `appRoot`, `workspaceRoot`, `resolve.preserveSymlinks`) instead of hardcoding defaults or path substrings, and never leak absolute machine paths into generated code. When changing a convention, template, schema, or option, update all mirrored sites in one pass (e.g. all `packages/create-analog/template-*` variants, paired `vite-plugin-angular-tools`/`nx-plugin` schemas, duplicated helpers across `platform`/`vite-plugin-nitro`, `optimizeDeps.include`, and package `README.md` files alongside `apps/docs-analog`).
+- **Windows & path handling:** Keep filesystem and path handling Windows-compatible. Check absolute paths with `isAbsolute()` rather than `startsWith('/')` (Windows paths look like `C:/...`), normalize separators with Vite's `normalizePath` before comparing or building import IDs, match Vite's symlink policy (`resolve.preserveSymlinks`), account for query suffixes (`?inline`, `?direct`, `?ngcomp`) when matching or caching module IDs, and do not assume `process.cwd()` is the workspace root — pass an explicit `cwd`/root to globs and path resolution.
+- **Angular parity & idioms:** Match Angular's own compiler and runtime semantics rather than inventing divergent behavior. Prefer using existing Angular APIs, with wrappers where needed, and avoid custom code that replicates Angular framework functionality. Strongly prefer AST parsing instead of regex for complex file manipulation and traversal. Always use modern Angular syntax including dependency injection with `inject()`, control flow, signal APIs, and standalone components (avoid introducing new `NgModule`-centric APIs). Cross compatibility with Nx is strongly encouraged; prefer schematics and builders for Analog first-party solutions and preserve Angular schematic compatibility.
+- **Testing & verification:**
+  - Keep tests lightweight and targeted to critical functionality testing.
+  - Every test must be able to fail when the code under test is wrong. Do not write tautological tests: asserting literals or test-constructed values against themselves, asserting only what a mock returns, re-implementing production logic in the test, or tests with no reachable assertions.
+  - Do not write tests that mock a package only to assert the config or options forwarded to it, and do not extract one-off helpers solely to unit-test option pass-throughs. Test the behavior those options produce instead.
+  - Do not patch Node internals in specs, and avoid heavy full-`vite build` or `VITEST`/`NODE_ENV`-stubbing specs inside unit test suites (prefer fast plugin-hook/unit tests; write temp fixtures to `os.tmpdir()`, never inside the workspace). Guard POSIX-only path tests on Windows (`it.skipIf(process.platform === 'win32')`) and use generic fixture paths.
+  - Write migrations in TypeScript with accompanying unit specs.
+  - For runtime, SSR, HMR, OOM, or build-output fixes, validate against a real app or reproduction rather than synthetic unit tests alone.
+- **Documentation & style:** Add concise documentation with descriptive sections to the appropriate guides in `apps/docs-analog` and keep the corresponding package `README.md` in sync. Don't be overly verbose with comments. Use other projects as inspiration, but do not directly copy their APIs. See `CONTRIBUTING.md` for more contribution guidelines.
 
 ## Do NOT
 
@@ -159,12 +161,12 @@ Projects with caching explicitly disabled (`"cache": false` on their build targe
 
 ## CI Failure Debugging
 
-When a PR has failing GitHub Actions checks, use this workflow to diagnose and fix:
+When a PR has failing GitHub Actions checks, prefer the [`handhold-pr`](.agents/skills/handhold-pr/SKILL.md) workflow with the `gh` CLI:
 
-1. **Find the failed run** — given a PR URL (e.g., `https://github.com/analogjs/analog/pull/NUMBER`), fetch the PR checks page to identify failing workflow runs and their run IDs:
-   - WebFetch `https://github.com/analogjs/analog/pull/NUMBER/checks` to find run IDs
-   - WebFetch `https://github.com/analogjs/analog/actions/runs/RUN_ID` to list job names and statuses
-   - WebFetch `https://github.com/analogjs/analog/actions/runs/RUN_ID/job/JOB_ID` to get error details from a specific failed job
+1. **Inspect checks and logs** — read the actual failing job log rather than guessing from a check name:
+   - `gh pr checks <number>` to see check statuses and run IDs
+   - `gh api repos/analogjs/analog/actions/runs/<runId>/jobs -q '.jobs[] | "\(.id) \(.name) \(.conclusion)"'` to find failing job IDs
+   - `gh run view --job <jobId> --log-failed` (or `--log` when Nx distributed task output is earlier in the job log)
 
 2. **Reproduce locally** — run the failing target locally to get full error output:
    - Lint: `pnpm nx run-many -t lint`

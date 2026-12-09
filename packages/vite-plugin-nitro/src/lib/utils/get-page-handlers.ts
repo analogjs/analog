@@ -57,10 +57,10 @@ type GetHandlersArgs = {
  *
  * Route transformation rules:
  * 1. Removes .server.ts extension
- * 2. Converts [param] to :param for dynamic routes
- * 3. Converts [...param] to **:param for catch-all routes
+ * 2. Converts [...param] to **:param for catch-all routes
+ * 3. Converts dots to forward slashes
  * 4. Converts (group) to -group- for route groups
- * 5. Converts dots to forward slashes
+ * 5. Converts [param] to :param for dynamic routes
  * 6. Prefixes with the API prefix and /_analog/pages
  */
 export function getPageHandlers({
@@ -88,14 +88,14 @@ export function getPageHandlers({
   // Transform each discovered file into a Nitro event handler
   const handlers: NitroEventHandler[] = endpointFiles.map((endpointFile) => {
     // Convert file path to route pattern using Angular-style route syntax
-    const route = endpointFile
+    const route = normalizePath(endpointFile)
       .replace(/^(.*?)\/pages/, '/pages') // Remove everything before /pages
       .replace(/\.server\.ts$/, '') // Remove .server.ts extension
       .replace(/\[\.{3}(.+)\]/g, '**:$1') // Convert [...param] to **:param (catch-all routes)
       .replace(/\[\.{3}(\w+)\]/g, '**:$1') // Alternative catch-all pattern
-      .replace(/\/\((.*?)\)$/, '/-$1-') // Convert (group) to -group- (route groups)
-      .replace(/\[(\w+)\]/g, ':$1') // Convert [param] to :param (dynamic routes)
-      .replace(/\./g, '/'); // Convert dots to forward slashes
+      .replace(/\./g, '/') // Convert dots to forward slashes before rewriting route groups
+      .replace(/\/\(([^/]+)\)/g, '/-$1-') // Convert (group) to -group- (route groups)
+      .replace(/\[(\w+)\]/g, ':$1'); // Convert [param] to :param (dynamic routes)
 
     // Return Nitro event handler with absolute handler path and transformed route
     return {

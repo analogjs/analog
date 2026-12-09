@@ -1,4 +1,10 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { getProxyRequestHeaders } from 'h3';
@@ -81,9 +87,126 @@ describe('analogNitroPlugin', () => {
     expect(plugin.name).toBe('@analogjs/nitro');
     expect(plugin.enforce).toBe('pre');
     expect(typeof plugin.config).toBe('function');
-    expect(typeof plugin.resolveId).toBe('function');
-    expect(typeof plugin.load).toBe('function');
+    expect(plugin.resolveId).toMatchObject({
+      filter: { id: expect.any(RegExp) },
+      handler: expect.any(Function),
+    });
+    expect(plugin.load).toMatchObject({
+      filter: { id: expect.any(RegExp) },
+      handler: expect.any(Function),
+    });
     expect(typeof (plugin as any).nitro.setup).toBe('function');
+  });
+
+  it('filters @analogjs/nitro resolveId and load hooks to handled ids only', () => {
+    const plugin = analogNitroPlugin({ workspaceRoot });
+    const resolveFilter = (plugin.resolveId as { filter: { id: RegExp } })
+      .filter.id;
+    const loadFilter = (plugin.load as { filter: { id: RegExp } }).filter.id;
+
+    expect(resolveFilter.test('h3')).toBe(true);
+    expect(resolveFilter.test('\0virtual:@analogjs/nitro/ssr-entry')).toBe(
+      true,
+    );
+    expect(resolveFilter.test('/ws/app/.analog/__ssr-entry.mjs')).toBe(true);
+    expect(resolveFilter.test('C:\\ws\\app\\.analog\\__ssr-entry.mjs')).toBe(
+      true,
+    );
+    expect(resolveFilter.test('h3/rules')).toBe(false);
+    expect(resolveFilter.test('@angular/core')).toBe(false);
+    expect(resolveFilter.test('/ws/app/analog/__ssr-entry.mjs')).toBe(false);
+    expect(resolveFilter.test('/ws/app/src/main.ts')).toBe(false);
+
+    expect(loadFilter.test('\0virtual:@analogjs/nitro/ssr-entry')).toBe(true);
+    expect(loadFilter.test('virtual:@analogjs/nitro/ssr-entry')).toBe(false);
+    expect(loadFilter.test('/ws/app/.analog/__ssr-entry.mjs')).toBe(false);
+  });
+
+  it('delegates h3 resolution through the filtered nitroH3Plugin handler', async () => {
+    mkdirSync(join(workspaceRoot, 'node_modules/nitro'), { recursive: true });
+    writeFileSync(
+      join(workspaceRoot, 'node_modules/nitro/package.json'),
+      JSON.stringify({ name: 'nitro' }),
+    );
+    const plugin = analogNitroPlugin({ workspaceRoot });
+    callConfig(plugin, projectRoot);
+    const resolve = vi.fn().mockResolvedValue({ id: '/resolved/h3/index.mjs' });
+    const hook = plugin.resolveId as {
+      handler: (
+        this: unknown,
+        id: string,
+        importer: string | undefined,
+        options: Record<string, unknown>,
+      ) => unknown;
+    };
+
+    const resolved = await hook.handler.call(
+      { resolve, environment: { name: 'ssr' } },
+      'h3',
+      '/ws/app/src/server/routes/api/hello.ts',
+      { custom: { test: true } },
+    );
+
+    expect(resolved).toEqual({ id: '/resolved/h3/index.mjs' });
+    expect(resolve).toHaveBeenCalledWith(
+      'h3',
+      join(workspaceRoot, 'node_modules/nitro/package.json'),
+      expect.objectContaining({ skipSelf: true, custom: { test: true } }),
+    );
+  });
+
+  it('attaches filtered analogjs-nitro-h3 and analogjs-server-fn-id plugins in build:config', async () => {
+    const plugin = analogNitroPlugin({ workspaceRoot });
+    callConfig(plugin, projectRoot);
+    const hooks: Record<string, (...args: any[]) => unknown> = {};
+    await (plugin as any).nitro.setup({
+      options: {
+        rootDir: projectRoot,
+        buildDir: join(projectRoot, '.nitro'),
+        handlers: [],
+        scanDirs: [],
+        virtual: {},
+        renderer: {},
+        dev: true,
+      },
+      hooks: { hook: (name: string, fn: any) => (hooks[name] = fn) },
+    });
+
+    const rolldown: any = { plugins: [], output: {} };
+    hooks['build:config'](undefined, { rolldown });
+
+    const h3Plugin = rolldown.plugins.find(
+      (p: any) => p.name === 'analogjs-nitro-h3',
+    );
+    expect(h3Plugin.resolveId.filter.id.test('h3')).toBe(true);
+    expect(h3Plugin.resolveId.filter.id.test('h3/rules')).toBe(false);
+    expect(h3Plugin.resolveId.filter.id.test('@angular/core')).toBe(false);
+
+    const serverFnPlugin = rolldown.plugins.find(
+      (p: any) => p.name === 'analogjs-server-fn-id',
+    );
+    expect(
+      serverFnPlugin.transform.filter.id.test('/ws/app/src/users.server.ts'),
+    ).toBe(true);
+    expect(
+      serverFnPlugin.transform.filter.id.test(
+        'C:\\ws\\app\\src\\users.server.ts',
+      ),
+    ).toBe(true);
+    expect(
+      serverFnPlugin.transform.filter.id.test('/ws/app/src/users.ts'),
+    ).toBe(false);
+    expect(
+      serverFnPlugin.transform.filter.id.test(
+        '/ws/app/src/users.server.ts?v=1',
+      ),
+    ).toBe(false);
+
+    const transformed = serverFnPlugin.transform.handler(
+      `import { serverFn } from '@analogjs/router/server';\nexport const list = serverFn(async () => []);`,
+      join(projectRoot, 'src/users.server.ts'),
+    );
+    expect(transformed?.code).toContain('id:');
   });
 
   it('stays inactive without nitro() from nitro/vite', () => {
@@ -716,5 +839,64 @@ describe('analogNitroPlugin', () => {
       'x-analog-no-ssr': 'true',
     });
     expect(nitroMock.options.routeRules['/default'].headers).toBeUndefined();
+  });
+
+  it('writes hreflang alternates into sitemap.xml when i18n is configured', async () => {
+    const plugin = analogNitroPlugin({
+      workspaceRoot,
+      i18n: { defaultLocale: 'en', locales: ['en', 'fr'] },
+      prerender: {
+        routes: ['/about'],
+        sitemap: { host: 'https://example.com' },
+      },
+    });
+    callConfig(plugin, projectRoot);
+
+    const hookFn = vi.fn();
+    const nitroMock: any = {
+      options: {
+        rootDir: projectRoot,
+        buildDir: join(projectRoot, '.nitro'),
+        handlers: [],
+        scanDirs: [],
+        publicAssets: [],
+        virtual: {},
+        renderer: {},
+        output: { publicDir: join(projectRoot, 'dist/public') },
+        dev: false,
+      },
+      hooks: { hook: hookFn },
+    };
+
+    await (plugin as any).nitro.setup(nitroMock);
+
+    const prerenderDoneHooks = hookFn.mock.calls
+      .filter((call) => call[0] === 'prerender:done')
+      .map((call) => call[1]);
+    expect(prerenderDoneHooks).toHaveLength(1);
+
+    await prerenderDoneHooks[0]({
+      prerenderedRoutes: [
+        { route: '/en/about' },
+        { route: '/fr/about' },
+        { route: '/en/only-en' },
+      ],
+    });
+
+    const xml = readFileSync(
+      join(nitroMock.options.output.publicDir, 'sitemap.xml'),
+      'utf8',
+    );
+    expect(xml).toContain('xmlns:xhtml="http://www.w3.org/1999/xhtml"');
+    expect(xml).toContain(
+      '<xhtml:link rel="alternate" hreflang="en" href="https://example.com/en/about" />',
+    );
+    expect(xml).toContain(
+      '<xhtml:link rel="alternate" hreflang="fr" href="https://example.com/fr/about" />',
+    );
+    expect(xml).toContain(
+      '<xhtml:link rel="alternate" hreflang="x-default" href="https://example.com/en/about" />',
+    );
+    expect(xml).not.toContain('https://example.com/fr/only-en');
   });
 });

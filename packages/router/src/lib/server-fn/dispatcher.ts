@@ -28,6 +28,6 @@ export type ServerFnDispatcher = <In, Out>(
 ) => Promise<Out>;
 
 export const SERVER_FN_DISPATCHER: InjectionToken<ServerFnDispatcher> =
-  new InjectionToken<ServerFnDispatcher>(
+  /* @__PURE__ */ new InjectionToken<ServerFnDispatcher>(
     '@analogjs/router Server Function Dispatcher',
   );

@@ -26,6 +26,7 @@ import {
 } from './style-preprocessor.js';
 import {
   AnalogStylesheetRegistry,
+  getInlineStylesheetPath,
   preprocessStylesheetResult,
   registerStylesheetContent,
 } from './stylesheet-registry.js';
@@ -45,7 +46,7 @@ import {
   type DebugOption,
 } from './utils/debug.js';
 import { angularFullVersion } from './utils/devkit.js';
-import type { TypeCheckerOption } from './utils/lsp-type-checker.js';
+import type { TypeCheckerOption } from './utils/type-checker.js';
 import {
   createTsConfigGetter,
   getTsConfigPath,
@@ -100,11 +101,19 @@ export interface PluginOptions {
    */
   disableTypeChecking?: boolean;
   /**
-   * TypeScript 7 type checker used with `compilation: 'ngp'`: `'tsgo'`
-   * (default), `'tsrs'`, or a command serving the TypeScript 7 language
-   * server over stdio (`args` defaults to `['--lsp', '--stdio']`).
+   * Type checker used with `compilation: 'ngp'`: `'tsgo'` (default), `'tsrs'`,
+   * a TypeScript 7 language server command, or a custom backend factory.
    */
   typeChecker?: TypeCheckerOption;
+  /**
+   * Dev server only, with `compilation: 'ngp'`: run the type check in the
+   * background instead of holding each module's response until its check
+   * finishes. Type errors are reported to the terminal and Vite's error
+   * overlay rather than failing the module's request: the terminal keeps every
+   * error, and the overlay shows the newest one still open until the reported
+   * files check clean. Builds and Vitest always fail on type errors.
+   */
+  backgroundTypeChecking?: boolean;
   /**
    * Replace source files at build time, like `fileReplacements` in
    * `angular.json`.
@@ -169,6 +178,7 @@ export interface NormalizedAngularOptions {
   liveReload: boolean;
   disableTypeChecking: boolean;
   typeChecker?: TypeCheckerOption;
+  backgroundTypeChecking: boolean;
   fileReplacements: FileReplacement[];
   compilation: AngularCompilationBackend;
   fastCompile: boolean;
@@ -191,14 +201,25 @@ export type HmrIgnorePredicate = (file: string) => boolean;
 
 export interface AngularHmrStore {
   readonly rootDir: string;
+  getCanonicalFileName?: (file: string) => string;
+  registerComponentPath(file: string): string;
+  removeComponentPath(file: string): void;
   readonly classNames: Map<string, Set<string>>;
   fileEmitter: (file: string, className: string) => HmrUpdateResult | undefined;
   setFileEmitter(
     emitter: (file: string, className: string) => HmrUpdateResult | undefined,
   ): void;
   addClassName(fileId: string, className: string): void;
+  setPendingUpdate(fileId: string, className: string, code: string): void;
+  getPendingUpdate(fileId: string, className: string): string | undefined;
+  hasPendingUpdate(fileId: string, className?: string): boolean;
+  deletePendingUpdate(fileId: string, className?: string): void;
+  clearPendingUpdates(): void;
   toComponentUpdateId(fileId: string, className?: string): string;
-  toComponentUpdateIds(fileId: string): string[];
+  toComponentUpdateIds(
+    fileId: string,
+    onlyClassNames?: Iterable<string>,
+  ): string[];
   resolveComponentFileId(fileId: string): string;
   sendComponentUpdate(server: ViteDevServer, id: string): void;
   addIgnoreFilter(predicate: HmrIgnorePredicate): void;
@@ -250,6 +271,7 @@ export interface AngularBuildContext {
   readonly tsconfigResolver: TsconfigResolver;
   readonly hmr: AngularHmrStore;
   readonly styles: AngularStylesheetService;
+  readonly virtualRawPaths: Set<string>;
   compiler: AngularCompilerCapabilities | undefined;
   watchMode: boolean;
   testWatchMode: boolean;
@@ -282,6 +304,14 @@ const patchedLoggers = new WeakSet<Logger>();
  * e.g. `/foo.scss?direct&ngcomp=ng-c3153525609&e=0` returns `foo.scss`.
  */
 export function getFilenameFromPath(id: string): string {
+  // Windows drive-letter paths (e.g. `C:/foo/bar.css?...`) would be parsed by
+  // `new URL(id, 'http://localhost')` as a custom scheme (`c:`), dropping the
+  // drive letter from `pathname`. Strip query/hash directly instead.
+  if (/^[a-zA-Z]:[\\/]/.test(id)) {
+    const end = id.search(/[?#]/);
+    return end >= 0 ? id.slice(0, end) : id;
+  }
+
   try {
     return new URL(id, 'http://localhost').pathname.replace(/^\//, '');
   } catch {
@@ -347,7 +377,7 @@ export function loadComponentStyle(
 
   const filename = getFilenameFromPath(id);
   const componentStyles = stylesheetRegistry?.getServedContent(filename);
-  if (!componentStyles) {
+  if (componentStyles === undefined) {
     return undefined;
   }
 
@@ -385,16 +415,45 @@ export function isAngularBuildContext(
 export function createAngularHmrStore(
   rootDir: string = process.cwd(),
 ): AngularHmrStore {
+  const originalFiles = new Map<string, string>();
+  function componentPath(file: string): string {
+    const canonical = store.getCanonicalFileName;
+    return normalizePath(
+      canonical
+        ? relative(canonical(rootDir), canonical(file))
+        : relative(rootDir, file),
+    );
+  }
+
   const classNames = new Map<string, Set<string>>();
+  const pendingUpdates = new Map<string, Map<string, string>>();
   const ignoreFilters: HmrIgnorePredicate[] = [isIgnoredHmrFile];
   let activeEmitter: (
     file: string,
     className: string,
   ) => HmrUpdateResult | undefined = () => undefined;
 
-  return {
+  const store: AngularHmrStore = {
     rootDir,
     classNames,
+    // Angular's update path may differ in case from Vite's module graph key.
+    registerComponentPath(file) {
+      if (!store.getCanonicalFileName) return file;
+      const path = componentPath(file);
+      const updateFile = normalizePath(resolve(rootDir, path));
+      if (updateFile !== file) {
+        originalFiles.set(path, file);
+      } else {
+        originalFiles.delete(path);
+      }
+      return updateFile;
+    },
+    removeComponentPath(file) {
+      if (originalFiles.size) {
+        const path = componentPath(file);
+        if (originalFiles.get(path) === file) originalFiles.delete(path);
+      }
+    },
     fileEmitter(file: string, className: string) {
       return activeEmitter(file, className);
     },
@@ -412,21 +471,68 @@ export function createAngularHmrStore(
       }
       names.add(className);
     },
+    setPendingUpdate(fileId: string, className: string, code: string): void {
+      if (!className) {
+        return;
+      }
+      const normalizedFile = normalizePath(fileId);
+      let fileUpdates = pendingUpdates.get(normalizedFile);
+      if (!fileUpdates) {
+        fileUpdates = new Map<string, string>();
+        pendingUpdates.set(normalizedFile, fileUpdates);
+      }
+      fileUpdates.set(className, code);
+    },
+    getPendingUpdate(fileId: string, className: string): string | undefined {
+      return pendingUpdates.get(normalizePath(fileId))?.get(className);
+    },
+    hasPendingUpdate(fileId: string, className?: string): boolean {
+      const fileUpdates = pendingUpdates.get(normalizePath(fileId));
+      if (!fileUpdates?.size) {
+        return false;
+      }
+      return className ? fileUpdates.has(className) : true;
+    },
+    deletePendingUpdate(fileId: string, className?: string): void {
+      const normalizedFile = normalizePath(fileId);
+      if (!className) {
+        pendingUpdates.delete(normalizedFile);
+        return;
+      }
+      const fileUpdates = pendingUpdates.get(normalizedFile);
+      if (!fileUpdates) {
+        return;
+      }
+      fileUpdates.delete(className);
+      if (fileUpdates.size === 0) {
+        pendingUpdates.delete(normalizedFile);
+      }
+    },
+    clearPendingUpdates(): void {
+      pendingUpdates.clear();
+    },
     toComponentUpdateId(fileId: string, className?: string): string {
       const resolvedClassName =
         className ?? classNames.get(fileId)?.values().next().value ?? '';
-      return `${normalizePath(relative(rootDir, fileId))}@${resolvedClassName}`;
+      return `${componentPath(fileId)}@${resolvedClassName}`;
     },
-    toComponentUpdateIds(fileId: string): string[] {
-      const names = classNames.get(fileId);
-      if (!names?.size) {
+    toComponentUpdateIds(
+      fileId: string,
+      onlyClassNames?: Iterable<string>,
+    ): string[] {
+      const names = onlyClassNames
+        ? [...onlyClassNames]
+        : [...(classNames.get(fileId) ?? [])];
+      if (!names.length) {
         return [];
       }
-      const relativeFile = normalizePath(relative(rootDir, fileId));
-      return [...names].map((name) => `${relativeFile}@${name}`);
+      const relativeFile = componentPath(fileId);
+      return names.map((name) => `${relativeFile}@${name}`);
     },
     resolveComponentFileId(fileId: string): string {
-      return normalizePath(resolve(rootDir, fileId));
+      return (
+        originalFiles.get(fileId) ?? normalizePath(resolve(rootDir, fileId))
+      );
     },
     sendComponentUpdate(server: ViteDevServer, id: string): void {
       debugHmrV('ws send: angular component update', {
@@ -447,9 +553,12 @@ export function createAngularHmrStore(
       return ignoreFilters.some((predicate) => predicate(file));
     },
     clear(): void {
+      originalFiles.clear();
       classNames.clear();
+      pendingUpdates.clear();
     },
   };
+  return store;
 }
 
 function resolveBackend(
@@ -514,6 +623,7 @@ export function createAngularBuildContext(
     disableTypeChecking:
       options?.disableTypeChecking ?? (compilation !== 'ngp' ? true : false),
     typeChecker: options?.typeChecker,
+    backgroundTypeChecking: options?.backgroundTypeChecking ?? false,
     fileReplacements: options?.fileReplacements ?? [],
     compilation,
     fastCompile: compilation === 'fast',
@@ -571,10 +681,12 @@ export function createAngularBuildContext(
 
       const filename =
         input.resourceFile ??
-        input.containingFile.replace(
-          '.ts',
-          `.${normalizedOptions.inlineStylesExtension}`,
-        );
+        getInlineStylesheetPath({
+          containingFile: input.containingFile,
+          className: input.className,
+          order: input.order,
+          inlineStylesExtension: normalizedOptions.inlineStylesExtension,
+        });
 
       const preprocessed = preprocessStylesheetResult(
         data,
@@ -684,6 +796,7 @@ export function createAngularBuildContext(
     tsconfigResolver,
     hmr,
     styles,
+    virtualRawPaths: new Set<string>(),
     compiler: undefined,
     watchMode: false,
     testWatchMode: isTestWatchMode(),
@@ -696,9 +809,9 @@ export function createAngularBuildContext(
     componentRegistries: [],
     externalizeStylesRequested: false,
 
-    initConfig(config, { command }) {
+    initConfig(config, { command, mode }) {
       ctx.watchMode = command === 'serve';
-      const isProd = isProdMode(config.mode);
+      const isProd = isProdMode(config.mode ?? mode);
       ctx.tsConfigResolutionContext = {
         root: config.root || '.',
         isProd,

@@ -9,7 +9,7 @@ type ContentListLoaderFunction<Attributes extends Record<string, any>> =
 
 export const CONTENT_LIST_LOADER: InjectionToken<
   ContentListLoaderFunction<any>
-> = new InjectionToken<ContentListLoaderFunction<any>>(
+> = /* @__PURE__ */ new InjectionToken<ContentListLoaderFunction<any>>(
   '@analogjs/content/resource List Loader',
 );
 

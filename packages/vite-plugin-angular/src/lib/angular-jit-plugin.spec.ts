@@ -12,6 +12,12 @@ import { preprocessCSS } from 'vite';
 import { jitPlugin } from './angular-jit-plugin.js';
 import { toJitInlineStyleId } from './utils/jit-inline-styles.js';
 
+function getHookHandler<T>(hook: T | { handler: T } | undefined): T {
+  return typeof hook === 'object' && hook !== null && 'handler' in hook
+    ? hook.handler
+    : (hook as T);
+}
+
 describe('jitPlugin', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -32,7 +38,8 @@ describe('jitPlugin', () => {
       ),
     );
 
-    await expect(plugin.load?.(id)).resolves.toContain('export default');
+    const load = getHookHandler(plugin.load as any);
+    await expect(load?.(id)).resolves.toContain('export default');
     expect(warn).toHaveBeenCalled();
 
     warn.mockRestore();
@@ -67,7 +74,8 @@ describe('jitPlugin', () => {
       ),
     );
 
-    await expect(plugin.load?.(id)).resolves.toContain(
+    const load = getHookHandler(plugin.load as any);
+    await expect(load?.(id)).resolves.toContain(
       '.demo { color: red; }\n/* xyz */',
     );
     expect(preprocessCSS).toHaveBeenCalledWith(

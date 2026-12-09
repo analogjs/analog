@@ -18,7 +18,9 @@ export interface ExtraRouteFileSource {
 
 export const ANALOG_EXTRA_ROUTE_FILE_SOURCES: InjectionToken<
   ExtraRouteFileSource[]
-> = new InjectionToken('@analogjs/router extra route file sources');
+> = /* @__PURE__ */ new InjectionToken(
+  '@analogjs/router extra route file sources',
+);
 
 /**
  * Replaced at build time by the Vite router plugin with the number of

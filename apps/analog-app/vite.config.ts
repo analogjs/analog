@@ -107,20 +107,30 @@ export default defineConfig(async ({ mode, command }) => {
         ).visualizer() as PluginOption),
       },
     ],
-    resolve: useBuiltWorkspaceLibs
-      ? {
-          alias: {
-            '@analogjs/my-package': resolve(
-              __dirname,
-              '../../dist/libs/my-package/fesm2022/my-package.js',
-            ),
-            '@analogjs/top-bar': resolve(
-              __dirname,
-              '../../dist/libs/top-bar/fesm2022/top-bar.js',
-            ),
-          },
-        }
-      : undefined,
+    resolve: {
+      alias: {
+        ...(useBuiltWorkspaceLibs
+          ? {
+              '@analogjs/my-package': resolve(
+                __dirname,
+                '../../dist/libs/my-package/fesm2022/my-package.js',
+              ),
+              '@analogjs/top-bar': resolve(
+                __dirname,
+                '../../dist/libs/top-bar/fesm2022/top-bar.js',
+              ),
+            }
+          : {}),
+        '@analogjs/router/content/signals': resolve(
+          __dirname,
+          '../../packages/router/dist/fesm2022/analogjs-router-content-signals.mjs',
+        ),
+        '@analogjs/router/signals': resolve(
+          __dirname,
+          '../../packages/router/dist/fesm2022/analogjs-router-signals.mjs',
+        ),
+      },
+    },
     test: {
       reporters: ['default'],
       coverage: {

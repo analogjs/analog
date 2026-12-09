@@ -39,10 +39,15 @@ jobs:
           cache-dependency-path: '**/pnpm-lock.yaml'
       - name: Install
         run: pnpm install --frozen-lockfile --prefer-offline
-      # nx migrate --agentic=claude-code (.grafts/config.json) hands prompt-based migrations to
-      # Claude Code, and commits per migration.
-      - run: npm install --global @anthropic-ai/claude-code@2.1.328
-      - name: Git identity for nx's migration commits (Graft's commit uses it too)
+      - name: Install Antigravity CLI
+        run: |
+          curl -fsSL https://antigravity.google/cli/install.sh | bash
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Configure Antigravity CLI
+        run: |
+          mkdir -p ~/.gemini/antigravity-cli
+          echo '{"modelProvider":"gemini"}' > ~/.gemini/antigravity-cli/settings.json
+      - name: Git identity for Graft commits
         env:
           GIT_USER_NAME: ${{ secrets.GIT_USER_NAME }}
           GIT_USER_EMAIL: ${{ secrets.GIT_USER_EMAIL }}
@@ -50,12 +55,15 @@ jobs:
           test -n "$GIT_USER_NAME" && test -n "$GIT_USER_EMAIL" || { echo "::error::Set the GIT_USER_NAME and GIT_USER_EMAIL secrets"; exit 1; }
           git config user.name "$GIT_USER_NAME"
           git config user.email "$GIT_USER_EMAIL"
-      - uses: brandonroberts/graft/packages/action@7da50797b60246804c030e1652275d785e8f5882 # v0.3.1
+      - uses: brandonroberts/graft/packages/action@9516217f839ef0ac677398dc753aee2fb76b00d4 # 20261204T222823Z
         env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         with:
-          graft-command: npx -y @graftsync/cli@0.3.1
           commit-author: ${{ secrets.GIT_USER_NAME }} <${{ secrets.GIT_USER_EMAIL }}>
           install-command: pnpm install --frozen-lockfile
           base-branch: beta
           tags: latest
+          agent-command: >-
+            agy -p "$(cat "$GRAFT_PROMPT_FILE")"
+            --dangerously-skip-permissions
+            --print-timeout 30m

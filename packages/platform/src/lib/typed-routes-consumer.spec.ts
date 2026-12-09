@@ -39,7 +39,7 @@ describe('typed routing consumer integration', { timeout: 20_000 }, () => {
       );
     }
     symlinkSync(
-      resolve(import.meta.dirname, '../../../router'),
+      resolve(import.meta.dirname, '../../../router/dist'),
       join(root, 'node_modules/@analogjs/router'),
       'dir',
     );
@@ -92,7 +92,25 @@ describe('typed routing consumer integration', { timeout: 20_000 }, () => {
     writeFileSync(
       join(root, 'src/consumer.ts'),
       `
-      import { toRoute, injectNavigate, injectParams, injectQuery, injectRouteData } from '@analogjs/router';
+      import { toRoute, toUrlTree, injectNavigate, injectParams, injectQuery, injectRouteData } from '@analogjs/router';
+      import type { UrlTree } from '@angular/router';
+      const aboutTree: UrlTree = toUrlTree('/about');
+      const userTree: UrlTree = toUrlTree('/users/[id]', { params: { id: '42' }, query: { page: 2 }, hash: 'bio' });
+      const catchAllTree: UrlTree = toUrlTree('/docs/[...slug]', { params: { slug: ['a', 42] } });
+      const optionalTree: UrlTree = toUrlTree('/shop/[[...category]]');
+      void [aboutTree, userTree, catchAllTree, optionalTree];
+      // @ts-expect-error toUrlTree rejects unknown routes
+      toUrlTree('/missing');
+      // @ts-expect-error toUrlTree requires params
+      toUrlTree('/users/[id]');
+      // @ts-expect-error toUrlTree checks param value types
+      toUrlTree('/users/[id]', { params: { id: true } });
+      // @ts-expect-error toUrlTree rejects empty required catch-alls
+      toUrlTree('/docs/[...slug]', { params: { slug: [] } });
+      // @ts-expect-error toUrlTree rejects params on static routes
+      toUrlTree('/about', { params: { id: '42' } });
+      // @ts-expect-error toUrlTree checks query value types
+      toUrlTree('/about', { query: { since: new Date() } });
       toRoute('/about');
       toRoute('/users/[id]', { params: { id: '42' } });
       toRoute('/users/[id]', { params: { id: 0 } });
@@ -976,12 +994,15 @@ describe('typed routing consumer integration', { timeout: 20_000 }, () => {
       `
       import { Component } from '@angular/core';
       import { RouterLink } from '@angular/router';
-      import { toRoute } from '@analogjs/router';
+      import { toRoute, toUrlTree } from '@analogjs/router';
       @Component({
         standalone: true, imports: [RouterLink],
-        template: \`<a [routerLink]="toRoute('/users/[id]', { params: { id: '42' } }).path">User</a>\`,
+        template: \`
+          <a [routerLink]="toRoute('/users/[id]', { params: { id: '42' } }).path">User</a>
+          <a [routerLink]="toUrlTree('/users/[id]', { params: { id: '42' }, query: { tab: 'bio' } })">User tree</a>
+        \`,
       })
-      export class Consumer { toRoute = toRoute; }
+      export class Consumer { toRoute = toRoute; toUrlTree = toUrlTree; }
     `,
     );
     await configure(root);

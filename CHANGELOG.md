@@ -1,3 +1,261 @@
+# [3.1.0-beta.36](https://github.com/analogjs/analog/compare/v3.1.0-beta.35...v3.1.0-beta.36) (2026-12-09)
+
+### Bug Fixes
+
+- **storybook-angular:** support Storybook 10 and 11 ([#2982](https://github.com/analogjs/analog/issues/2982)) ([dbfdc0d](https://github.com/analogjs/analog/commit/dbfdc0d6938fe0fb7270817ee3984b8325accfc4))
+
+# [3.1.0-beta.35](https://github.com/analogjs/analog/compare/v3.1.0-beta.34...v3.1.0-beta.35) (2026-12-09)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** include fileReplacements targets in NGP program and type checker ([#2981](https://github.com/analogjs/analog/issues/2981)) ([2556775](https://github.com/analogjs/analog/commit/25567759290b72dc5f721ce7be2630c7cb316ee3))
+
+# [3.1.0-beta.34](https://github.com/analogjs/analog/compare/v3.1.0-beta.33...v3.1.0-beta.34) (2026-12-09)
+
+### Bug Fixes
+
+- **platform:** match page endpoints with dot-delimited route groups ([#2980](https://github.com/analogjs/analog/issues/2980)) ([47658a4](https://github.com/analogjs/analog/commit/47658a41fd63809ac13715f1029078006ead5d6e))
+
+# [3.1.0-beta.33](https://github.com/analogjs/analog/compare/v3.1.0-beta.32...v3.1.0-beta.33) (2026-12-09)
+
+### Bug Fixes
+
+- **vite-plugin-nitro:** match page endpoints with dot-delimited route groups ([#2979](https://github.com/analogjs/analog/issues/2979)) ([591f27a](https://github.com/analogjs/analog/commit/591f27a2d1fd33e829b7aefd7f33e0705999e94b)), closes [analogjs/analog#2978](https://github.com/analogjs/analog/issues/2978)
+
+# [3.1.0-beta.32](https://github.com/analogjs/analog/compare/v3.1.0-beta.31...v3.1.0-beta.32) (2026-12-09)
+
+### Bug Fixes
+
+- **vite-plugin-nitro:** match page endpoints in nested route groups ([#2974](https://github.com/analogjs/analog/issues/2974)) ([5b5aeca](https://github.com/analogjs/analog/commit/5b5aeca28cb9a76614f199a800c97748686b84dd))
+
+# [3.1.0-beta.31](https://github.com/analogjs/analog/compare/v3.1.0-beta.30...v3.1.0-beta.31) (2026-12-08)
+
+### Features
+
+- **router:** add pure toUrlTree() helper returning Angular UrlTree ([#2977](https://github.com/analogjs/analog/issues/2977)) ([d45e087](https://github.com/analogjs/analog/commit/d45e087149f9d41fb693896230b7893c1baac6b2))
+
+# [3.1.0-beta.30](https://github.com/analogjs/analog/compare/v3.1.0-beta.29...v3.1.0-beta.30) (2026-12-08)
+
+### Bug Fixes
+
+- **platform:** opt glob-expanded route and content placeholders out of Vitest fsModuleCache ([#2973](https://github.com/analogjs/analog/issues/2973)) ([95b557d](https://github.com/analogjs/analog/commit/95b557d619c498f44ec99d61d50a5d231ad632ec))
+- **vite-plugin-angular:** prevent stale Vitest fsModuleCache and watch-mode transforms ([#2971](https://github.com/analogjs/analog/issues/2971)) ([74a1458](https://github.com/analogjs/analog/commit/74a1458e1eea8b47bd0790c42140449a13619e62))
+- **vitest-angular:** disable Vitest fsModuleCache in pre-bundled build builder ([#2972](https://github.com/analogjs/analog/issues/2972)) ([dd22c7d](https://github.com/analogjs/analog/commit/dd22c7d1ca893873c9f35b2236a5f80166c12301))
+
+# [3.1.0-beta.29](https://github.com/analogjs/analog/compare/v3.1.0-beta.28...v3.1.0-beta.29) (2026-12-08)
+
+### Features
+
+- **vite-plugin-angular:** add backgroundTypeChecking for the NGP dev server ([#2934](https://github.com/analogjs/analog/issues/2934)) ([66a0190](https://github.com/analogjs/analog/commit/66a0190524f38c30f449e66dc4c5229b64fc46ae))
+
+# [3.1.0-beta.28](https://github.com/analogjs/analog/compare/v3.1.0-beta.27...v3.1.0-beta.28) (2026-12-07)
+
+### Bug Fixes
+
+- **router:** avoid Rolldown IMPORT_IS_UNDEFINED warning for h3.createEvent ([#2965](https://github.com/analogjs/analog/issues/2965)) ([d99f46b](https://github.com/analogjs/analog/commit/d99f46beaf97100239a6b25662bbb15e2c834c67))
+- **vite-plugin-angular:** fall back to env.mode in config hooks ([#2964](https://github.com/analogjs/analog/issues/2964)) ([9003f51](https://github.com/analogjs/analog/commit/9003f516912b8bbd6395d489557552a22eb1bf66))
+
+### Performance Improvements
+
+- **platform:** add Vite 8 / Rolldown hook filters to platform plugins ([#2966](https://github.com/analogjs/analog/issues/2966)) ([0b0aec5](https://github.com/analogjs/analog/commit/0b0aec5f230a1062d6b3ec8d315767190dfa0198))
+- **vite-plugin-angular:** add Vite 8 / Rolldown hook filters ([#2967](https://github.com/analogjs/analog/issues/2967)) ([fe5cd89](https://github.com/analogjs/analog/commit/fe5cd89ed192b6291369b0c36d25d4bb43e8f161))
+
+# [3.1.0-beta.27](https://github.com/analogjs/analog/compare/v3.1.0-beta.26...v3.1.0-beta.27) (2026-12-07)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** alias synthetic NgModule imports when local name is occupied ([#2960](https://github.com/analogjs/analog/issues/2960)) ([c3f8aaf](https://github.com/analogjs/analog/commit/c3f8aafa6967f9107c15b2de642ca826c4ef2cbd))
+
+# [3.1.0-beta.26](https://github.com/analogjs/analog/compare/v3.1.0-beta.25...v3.1.0-beta.26) (2026-12-07)
+
+### Bug Fixes
+
+- **platform:** escape directory paths in route discovery globs ([#2939](https://github.com/analogjs/analog/issues/2939)) ([152ac6c](https://github.com/analogjs/analog/commit/152ac6c4fca036af01125fa83932b9070f0104d0))
+
+# [3.1.0-beta.25](https://github.com/analogjs/analog/compare/v3.1.0-beta.24...v3.1.0-beta.25) (2026-12-07)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** align HMR lifecycle, gating, and style updates ([#2953](https://github.com/analogjs/analog/issues/2953)) ([1718d1a](https://github.com/analogjs/analog/commit/1718d1ad5373b16deee20ab26251dd5d829c0610))
+
+# [3.1.0-beta.24](https://github.com/analogjs/analog/compare/v3.1.0-beta.23...v3.1.0-beta.24) (2026-12-07)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** unwrap defaulted constructor params for fastCompile DI ([#2954](https://github.com/analogjs/analog/issues/2954)) ([2737194](https://github.com/analogjs/analog/commit/27371942e266198549147fe2b4376d633530fad3))
+
+# [3.1.0-beta.23](https://github.com/analogjs/analog/compare/v3.1.0-beta.22...v3.1.0-beta.23) (2026-12-06)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** serve empty externalized component styles ([#2952](https://github.com/analogjs/analog/issues/2952)) ([ff4a6a7](https://github.com/analogjs/analog/commit/ff4a6a76715ee1682142767935e4c2f923436f96))
+
+# [3.1.0-beta.22](https://github.com/analogjs/analog/compare/v3.1.0-beta.21...v3.1.0-beta.22) (2026-12-06)
+
+### Bug Fixes
+
+- **platform:** register and fix i18n message extraction ([#2948](https://github.com/analogjs/analog/issues/2948)) ([480e211](https://github.com/analogjs/analog/commit/480e21165f5d8016f8e07634373fd2d6dcf06311))
+- **vite-plugin-angular:** use unique synthetic paths for inline component styles ([#2949](https://github.com/analogjs/analog/issues/2949)) ([d765c8b](https://github.com/analogjs/analog/commit/d765c8bd4a7267d75a69346d49de1b5ed0e2a405))
+
+# [3.1.0-beta.21](https://github.com/analogjs/analog/compare/v3.1.0-beta.20...v3.1.0-beta.21) (2026-12-06)
+
+### Bug Fixes
+
+- **platform:** emit hreflang alternate links in Nitro v3 localized sitemaps ([#2945](https://github.com/analogjs/analog/issues/2945)) ([116298f](https://github.com/analogjs/analog/commit/116298f5690da4107a1914fff3f513540f87c1b3))
+
+# [3.1.0-beta.20](https://github.com/analogjs/analog/compare/v3.1.0-beta.19...v3.1.0-beta.20) (2026-12-06)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** guard NGP TCB relocation when bare imports resolve differently ([#2947](https://github.com/analogjs/analog/issues/2947)) ([5172024](https://github.com/analogjs/analog/commit/5172024602dd9a21b9029a8b63db3017c3db720e))
+- **vite-plugin-angular:** pass configured tsconfig name to NGP LSP type checker ([#2946](https://github.com/analogjs/analog/issues/2946)) ([e0508d6](https://github.com/analogjs/analog/commit/e0508d6223971f62a9a475d6fd49345cb4442c8c))
+
+# [3.1.0-beta.19](https://github.com/analogjs/analog/compare/v3.1.0-beta.18...v3.1.0-beta.19) (2026-12-06)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** match Angular HMR IDs on case-insensitive file systems ([#2937](https://github.com/analogjs/analog/issues/2937)) ([2e31b0b](https://github.com/analogjs/analog/commit/2e31b0bfd83f1cdf6febfb10ac72575835f36159))
+
+### Performance Improvements
+
+- **vite-plugin-angular:** batch watch-mode NGP type checks ([#2921](https://github.com/analogjs/analog/issues/2921)) ([51253d2](https://github.com/analogjs/analog/commit/51253d26ae025fc57cfa42d6b050da535289e76e))
+
+# [3.1.0-beta.18](https://github.com/analogjs/analog/compare/v3.1.0-beta.17...v3.1.0-beta.18) (2026-12-06)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** resolve aliased exports and cross-file NgModule tuples in fastCompile ([#2935](https://github.com/analogjs/analog/issues/2935)) ([ac637ac](https://github.com/analogjs/analog/commit/ac637ace1b8cc542a62bc16770f55e5214ba7e95))
+
+# [3.1.0-beta.17](https://github.com/analogjs/analog/compare/v3.1.0-beta.16...v3.1.0-beta.17) (2026-12-06)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** resolve local arrays in fastCompile NgModule metadata ([#2929](https://github.com/analogjs/analog/issues/2929)) ([167a1f0](https://github.com/analogjs/analog/commit/167a1f0b8b918b82f52298d28b02f4fa725c3fa3))
+
+# [3.1.0-beta.16](https://github.com/analogjs/analog/compare/v3.1.0-beta.15...v3.1.0-beta.16) (2026-12-05)
+
+### Features
+
+- **router:** add modern Angular 22.3 parity features to @analogjs/router/signals ([#2933](https://github.com/analogjs/analog/issues/2933)) ([89648ac](https://github.com/analogjs/analog/commit/89648ac17ec08de31281548944c9a88f917613bd))
+
+# [3.1.0-beta.15](https://github.com/analogjs/analog/compare/v3.1.0-beta.14...v3.1.0-beta.15) (2026-12-05)
+
+### Bug Fixes
+
+- **router:** use v{version} tag in angular-router-signals-parity graft ([#2927](https://github.com/analogjs/analog/issues/2927)) ([175c126](https://github.com/analogjs/analog/commit/175c12616bd11939edf1c1d77566423d88a7a5d3))
+
+# [3.1.0-beta.14](https://github.com/analogjs/analog/compare/v3.1.0-beta.13...v3.1.0-beta.14) (2026-12-04)
+
+### Features
+
+- **router:** add @analogjs/router/signals secondary entry point ([#2920](https://github.com/analogjs/analog/issues/2920)) ([40f677f](https://github.com/analogjs/analog/commit/40f677ff3ff8384be14f65b7c8e4b884698c4a95))
+
+# [3.1.0-beta.13](https://github.com/analogjs/analog/compare/v3.1.0-beta.12...v3.1.0-beta.13) (2026-12-04)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** restrict virtual raw module loading to registered paths ([#2922](https://github.com/analogjs/analog/issues/2922)) ([b4d5e8e](https://github.com/analogjs/analog/commit/b4d5e8ee95d5c492484cb1c144d56371ab087a2e))
+
+# [3.1.0-beta.12](https://github.com/analogjs/analog/compare/v3.1.0-beta.11...v3.1.0-beta.12) (2026-12-04)
+
+### Performance Improvements
+
+- **router:** improve tree-shaking, APF output, and SSR subpath bundling ([#2919](https://github.com/analogjs/analog/issues/2919)) ([0ecdc5d](https://github.com/analogjs/analog/commit/0ecdc5d4dfc62fa17da3e91d27a94aeed34fc273))
+
+# [3.1.0-beta.11](https://github.com/analogjs/analog/compare/v3.1.0-beta.10...v3.1.0-beta.11) (2026-12-04)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** don't skip compiled output for paths containing '.d.' ([#2783](https://github.com/analogjs/analog/issues/2783)) ([75b24e0](https://github.com/analogjs/analog/commit/75b24e09f3468b158ebd59fb46b5de1ec2172d8b))
+
+# [3.1.0-beta.10](https://github.com/analogjs/analog/compare/v3.1.0-beta.9...v3.1.0-beta.10) (2026-12-04)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** detect Rolldown from Vite plugin context meta ([#2918](https://github.com/analogjs/analog/issues/2918)) ([b16a6cc](https://github.com/analogjs/analog/commit/b16a6cc24099fa07d4aab777483320de6e3c52d1))
+
+# [3.1.0-beta.9](https://github.com/analogjs/analog/compare/v3.1.0-beta.8...v3.1.0-beta.9) (2026-12-03)
+
+### Features
+
+- **vite-plugin-angular:** support custom NGP type checker backends ([#2914](https://github.com/analogjs/analog/issues/2914)) ([42c8731](https://github.com/analogjs/analog/commit/42c8731d742e070dc23f120a0aca087795e34156))
+
+# [3.1.0-beta.8](https://github.com/analogjs/analog/compare/v3.1.0-beta.7...v3.1.0-beta.8) (2026-12-03)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** require @ prefix when detecting Angular decorators ([#2906](https://github.com/analogjs/analog/issues/2906)) ([292c297](https://github.com/analogjs/analog/commit/292c297865b3302349fc6534c0122f408cfdc907))
+
+# [3.1.0-beta.7](https://github.com/analogjs/analog/compare/v3.1.0-beta.6...v3.1.0-beta.7) (2026-12-03)
+
+### Bug Fixes
+
+- **router:** respect per-link preload settings in TanStack Angular Router ([#2912](https://github.com/analogjs/analog/issues/2912)) ([c675389](https://github.com/analogjs/analog/commit/c675389ca9b29db52be83e60e2475544219dc755))
+
+# [3.1.0-beta.6](https://github.com/analogjs/analog/compare/v3.1.0-beta.5...v3.1.0-beta.6) (2026-12-02)
+
+### Bug Fixes
+
+- **astro-angular:** avoid destroying the SSR platform twice ([#2903](https://github.com/analogjs/analog/issues/2903)) ([68168e1](https://github.com/analogjs/analog/commit/68168e1e720f015715acb67f61be162615ed970e))
+
+# [3.1.0-beta.5](https://github.com/analogjs/analog/compare/v3.1.0-beta.4...v3.1.0-beta.5) (2026-12-02)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** exclude ?raw .ts imports in ngtsc compile plugin ([#2904](https://github.com/analogjs/analog/issues/2904)) ([8f26e31](https://github.com/analogjs/analog/commit/8f26e319ff50bfd24327d2403ea631bd502d61c7))
+
+# [3.1.0-beta.4](https://github.com/analogjs/analog/compare/v3.1.0-beta.3...v3.1.0-beta.4) (2026-12-02)
+
+### Bug Fixes
+
+- update stylesheet media on TanStack Start navigation ([#2900](https://github.com/analogjs/analog/issues/2900)) ([ab1aac2](https://github.com/analogjs/analog/commit/ab1aac25a3c6fcbacb3cc9c520fdbc4b10f8a896))
+
+### Features
+
+- **router:** add TanStack Start and TanStack Router packages for Angular ([#2898](https://github.com/analogjs/analog/issues/2898)) ([c513d40](https://github.com/analogjs/analog/commit/c513d406aa06927f722b5f7df274b85a5cdddf39))
+
+# [3.1.0-beta.3](https://github.com/analogjs/analog/compare/v3.1.0-beta.2...v3.1.0-beta.3) (2026-12-02)
+
+### Features
+
+- **platform:** expose read-only discoverFileRoutes API ([#2897](https://github.com/analogjs/analog/issues/2897)) ([70f75a0](https://github.com/analogjs/analog/commit/70f75a0c0b59e0ea2b373440693d1f37429719c5))
+
+# [3.1.0-beta.2](https://github.com/analogjs/analog/compare/v3.1.0-beta.1...v3.1.0-beta.2) (2026-12-02)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** align NGP type checking and component styles with Angular ([#2887](https://github.com/analogjs/analog/issues/2887)) ([de584fe](https://github.com/analogjs/analog/commit/de584fed0f7ed13ff29c93278e9ca88f15a7df38))
+
+# [3.1.0-beta.1](https://github.com/analogjs/analog/compare/v3.0.2-beta.4...v3.1.0-beta.1) (2026-12-01)
+
+### Features
+
+- **router:** forward RouterLink info input from LinkTo ([#2893](https://github.com/analogjs/analog/issues/2893)) ([07b77e9](https://github.com/analogjs/analog/commit/07b77e973cf84dc3a1e517169ff640270f0b59eb)), closes [analogjs/analog#2892](https://github.com/analogjs/analog/issues/2892)
+
+## [3.0.2-beta.4](https://github.com/analogjs/analog/compare/v3.0.2-beta.3...v3.0.2-beta.4) (2026-12-01)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** report every build diagnostic with its location ([#2890](https://github.com/analogjs/analog/issues/2890)) ([afb17f0](https://github.com/analogjs/analog/commit/afb17f0ede640a71c49dcb478266e42a70cd0ac7))
+
+## [3.0.2-beta.3](https://github.com/analogjs/analog/compare/v3.0.2-beta.2...v3.0.2-beta.3) (2026-12-01)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** serve styles requested without a component id ([#2889](https://github.com/analogjs/analog/issues/2889)) ([14e67ce](https://github.com/analogjs/analog/commit/14e67ced48a3269fc41b4605ba0c8a0003f25242))
+
+## [3.0.2-beta.2](https://github.com/analogjs/analog/compare/v3.0.2-beta.1...v3.0.2-beta.2) (2026-12-01)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** report type diagnostics during vite build ([#2880](https://github.com/analogjs/analog/issues/2880)) ([37ccf1f](https://github.com/analogjs/analog/commit/37ccf1f55b7f714de88ef29e062f76c14b7f795d))
+
+## [3.0.2-beta.1](https://github.com/analogjs/analog/compare/v3.0.1...v3.0.2-beta.1) (2026-11-30)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** match fileReplacements by resolved path ([#2879](https://github.com/analogjs/analog/issues/2879)) ([040feb1](https://github.com/analogjs/analog/commit/040feb103ef33eb2c7b110ed3b6e7698f4962c10))
+
 ## [3.0.1](https://github.com/analogjs/analog/compare/v3.0.0...v3.0.1) (2026-11-30)
 
 ### Bug Fixes

@@ -1,6 +1,10 @@
 import { createHash } from 'node:crypto';
 import { dirname, normalize, resolve } from 'node:path';
 import { normalizePath } from 'vite';
+import {
+  getComponentStyleWrapperId,
+  isDirectComponentStyleSheet,
+} from './encapsulation-plugin.js';
 import type {
   StylePreprocessor,
   StylesheetDependency,
@@ -13,6 +17,7 @@ import { normalizeStylesheetTransformResult as normalizeTransformResult } from '
 export interface AnalogStylesheetRecord {
   publicId: string;
   sourcePath?: string;
+  ownerFile?: string;
   originalCode?: string;
   normalizedCode: string;
   dependencies?: StylesheetDependency[];
@@ -30,6 +35,8 @@ export class AnalogStylesheetRegistry {
    * reason about "which virtual stylesheet came from this source file?"
    */
   private sourceToPublicIds = new Map<string, Set<string>>();
+  private sourceToAliases = new Map<string, Set<string>>();
+  private ownerToSources = new Map<string, Set<string>>();
   /**
    * Tracks the live request ids Vite/Angular have actually served for a source
    * stylesheet, including both `?direct&ngcomp=...` CSS modules and
@@ -156,10 +163,8 @@ export class AnalogStylesheetRegistry {
     // derived wrapper id eagerly so HMR can reason about the browser-visible
     // stylesheet identity without waiting for that wrapper request to be
     // observed later in the session.
-    if (normalizedRequestId.includes('?direct&ngcomp=')) {
-      requestIds.add(
-        normalizedRequestId.replace('?direct&ngcomp=', '?ngcomp='),
-      );
+    if (isDirectComponentStyleSheet(normalizedRequestId)) {
+      requestIds.add(getComponentStyleWrapperId(normalizedRequestId));
     }
     this.sourceToRequestIds.set(sourcePath, requestIds);
   }
@@ -169,20 +174,145 @@ export class AnalogStylesheetRegistry {
     aliases: string[] = [],
   ): void {
     const publicId = this.normalizeRequestId(record.publicId);
-    this.servedById.set(publicId, { ...record, publicId });
-    this.servedAliasToId.set(publicId, publicId);
+    const normalizedSource = record.sourcePath
+      ? normalizePath(record.sourcePath)
+      : undefined;
+    const normalizedOwner = record.ownerFile
+      ? normalizePath(record.ownerFile)
+      : undefined;
 
-    for (const alias of aliases) {
-      this.servedAliasToId.set(this.normalizeRequestId(alias), publicId);
+    // Inline styles share a deterministic synthetic sourcePath per
+    // (containingFile, className, order) slot while each content edit produces
+    // a new hashed publicId. Retire obsolete publicIds for that slot so
+    // retained dev registries don't grow unboundedly across edits.
+    if (normalizedSource && normalizedOwner) {
+      const existingPublicIds = this.sourceToPublicIds.get(normalizedSource);
+      if (existingPublicIds) {
+        for (const existingId of [...existingPublicIds]) {
+          if (existingId === publicId) {
+            continue;
+          }
+          const current = this.servedById.get(existingId);
+          if (
+            !current ||
+            !current.sourcePath ||
+            normalizePath(current.sourcePath) === normalizedSource
+          ) {
+            this.servedById.delete(existingId);
+            if (this.servedAliasToId.get(existingId) === existingId) {
+              this.servedAliasToId.delete(existingId);
+            }
+          }
+          existingPublicIds.delete(existingId);
+        }
+      }
     }
 
-    if (record.sourcePath) {
+    this.servedById.set(publicId, {
+      ...record,
+      publicId,
+      ...(normalizedOwner ? { ownerFile: normalizedOwner } : {}),
+    });
+    this.servedAliasToId.set(publicId, publicId);
+
+    const normalizedAliases = aliases.map((alias) =>
+      this.normalizeRequestId(alias),
+    );
+    for (const normalizedAlias of normalizedAliases) {
+      this.servedAliasToId.set(normalizedAlias, publicId);
+    }
+
+    if (record.sourcePath && normalizedSource) {
       const publicIds =
         this.sourceToPublicIds.get(record.sourcePath) ?? new Set();
       publicIds.add(publicId);
       this.sourceToPublicIds.set(record.sourcePath, publicIds);
+
+      const trackedAliases =
+        this.sourceToAliases.get(normalizedSource) ?? new Set();
+      for (const normalizedAlias of normalizedAliases) {
+        trackedAliases.add(normalizedAlias);
+      }
+      this.sourceToAliases.set(normalizedSource, trackedAliases);
+
+      if (normalizedOwner) {
+        const ownedSources =
+          this.ownerToSources.get(normalizedOwner) ?? new Set();
+        ownedSources.add(normalizedSource);
+        this.ownerToSources.set(normalizedOwner, ownedSources);
+      }
+
       this.recomputeSourceMetadata(record.sourcePath);
     }
+  }
+
+  removeSource(sourcePath: string): void {
+    const normalizedSource = normalizePath(sourcePath.split('?')[0]);
+
+    // When a component TS file is unlinked, also evict any synthetic inline
+    // stylesheet sources owned by it.
+    const ownedSources = this.ownerToSources.get(normalizedSource);
+    if (ownedSources) {
+      this.ownerToSources.delete(normalizedSource);
+      for (const ownedSource of ownedSources) {
+        if (ownedSource !== normalizedSource) {
+          this.removeSource(ownedSource);
+        }
+      }
+    }
+
+    const publicIds = this.sourceToPublicIds.get(normalizedSource);
+    if (publicIds) {
+      for (const publicId of publicIds) {
+        const current = this.servedById.get(publicId);
+        const currentOwner = current?.sourcePath
+          ? normalizePath(current.sourcePath)
+          : undefined;
+        // Preserve records that now belong to a different active source
+        // sharing the same content-hashed publicId.
+        if (!current || !currentOwner || currentOwner === normalizedSource) {
+          this.servedById.delete(publicId);
+          for (const [alias, id] of this.servedAliasToId) {
+            if (id === publicId) {
+              this.servedAliasToId.delete(alias);
+            }
+          }
+        }
+      }
+      this.sourceToPublicIds.delete(normalizedSource);
+    }
+
+    const trackedAliases = this.sourceToAliases.get(normalizedSource);
+    if (trackedAliases) {
+      for (const alias of trackedAliases) {
+        const mappedId = this.servedAliasToId.get(alias);
+        const current = mappedId ? this.servedById.get(mappedId) : undefined;
+        const currentOwner = current?.sourcePath
+          ? normalizePath(current.sourcePath)
+          : undefined;
+        if (
+          !current ||
+          !currentOwner ||
+          currentOwner === normalizedSource ||
+          alias === normalizedSource ||
+          alias === normalizedSource.replace(/^\//, '')
+        ) {
+          this.servedAliasToId.delete(alias);
+        }
+      }
+      this.sourceToAliases.delete(normalizedSource);
+    }
+
+    for (const [requestId, mappedSource] of this.externalRequestToSource) {
+      if (normalizePath(mappedSource) === normalizedSource) {
+        this.externalRequestToSource.delete(requestId);
+      }
+    }
+
+    this.sourceToRequestIds.delete(normalizedSource);
+    this.sourceToDependencies.delete(normalizedSource);
+    this.sourceToDiagnostics.delete(normalizedSource);
+    this.sourceToTags.delete(normalizedSource);
   }
 
   private recomputeSourceMetadata(sourcePath: string): void {
@@ -270,6 +400,28 @@ export function rewriteRelativeCssImports(
   );
 }
 
+function normalizeInlineStylesExtension(
+  inlineStylesExtension?: string,
+): string {
+  return (inlineStylesExtension ?? '').replace(/^\./, '') || 'css';
+}
+
+export function getInlineStylesheetPath({
+  containingFile,
+  className,
+  order,
+  inlineStylesExtension,
+}: {
+  containingFile: string;
+  className?: string | null;
+  order?: number;
+  inlineStylesExtension?: string;
+}): string {
+  const extension = normalizeInlineStylesExtension(inlineStylesExtension);
+  const classToken = encodeURIComponent(className || 'inline');
+  return `${containingFile}.${classToken}-${order ?? 0}.${extension}`;
+}
+
 export function registerStylesheetContent(
   registry: AnalogStylesheetRegistry,
   {
@@ -300,9 +452,19 @@ export function registerStylesheetContent(
     .update(String(order ?? 0))
     .update(code)
     .digest('hex');
-  const stylesheetId = `${id}.${inlineStylesExtension}`;
+  const extension = normalizeInlineStylesExtension(inlineStylesExtension);
+  const stylesheetId = `${id}.${extension}`;
+  // Inline styles have no file of their own; anchor their synthetic source path
+  // to containingFile, className, and order so they never collide with a
+  // sibling external stylesheet or another inline style in the same file.
   const sourcePath =
-    resourceFile ?? containingFile.replace('.ts', `.${inlineStylesExtension}`);
+    resourceFile ??
+    getInlineStylesheetPath({
+      containingFile,
+      className,
+      order,
+      inlineStylesExtension: extension,
+    });
   const normalizedSourcePath = normalizePath(normalize(sourcePath));
 
   // Avoid basename-only aliases here: shared filenames like `index.css`
@@ -314,10 +476,15 @@ export function registerStylesheetContent(
     normalizedSourcePath.replace(/^\//, ''),
   ];
 
+  const normalizedOwnerFile = resourceFile
+    ? undefined
+    : normalizePath(normalize(containingFile));
+
   registry.registerServedStylesheet(
     {
       publicId: stylesheetId,
       sourcePath: normalizedSourcePath,
+      ...(normalizedOwnerFile ? { ownerFile: normalizedOwnerFile } : {}),
       normalizedCode: code,
       dependencies,
       diagnostics,

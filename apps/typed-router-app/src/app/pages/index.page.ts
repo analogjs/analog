@@ -1,4 +1,4 @@
-import { injectNavigate, LinkTo, toRoute } from '@analogjs/router';
+import { injectNavigate, LinkTo, toUrlTree } from '@analogjs/router';
 import { Component, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 
@@ -104,15 +104,9 @@ import { RouterLink } from '@angular/router';
       </button>
     </section>
 
-    <section id="to-route">
-      <h2>toRoute with RouterLink</h2>
-      <a
-        id="link-to-route"
-        [routerLink]="teamRoute.path"
-        [queryParams]="teamRoute.queryParams"
-        [fragment]="teamRoute.fragment"
-        >Core team</a
-      >
+    <section id="to-url-tree">
+      <h2>toUrlTree with RouterLink</h2>
+      <a id="link-to-url-tree" [routerLink]="teamUrlTree">Core team</a>
     </section>
 
     <section id="programmatic">
@@ -142,7 +136,7 @@ import { RouterLink } from '@angular/router';
 export default class HomePage {
   readonly navigate = injectNavigate();
   readonly linksEnabled = signal(true);
-  readonly teamRoute = toRoute('/orgs/[orgId]/teams/[teamId]', {
+  readonly teamUrlTree = toUrlTree('/orgs/[orgId]/teams/[teamId]', {
     params: { orgId: 'analogjs', teamId: 'core' },
     hash: 'members',
   });

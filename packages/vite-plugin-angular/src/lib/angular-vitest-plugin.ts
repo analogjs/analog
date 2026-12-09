@@ -1,4 +1,6 @@
-import type { Plugin, UserConfig } from 'vite';
+import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import type { Plugin, ResolvedConfig, UserConfig } from 'vite';
 // Use the namespace import so these runtime helpers still resolve on Vite 6,
 // which does not expose them as named exports.
 import * as vite from 'vite';
@@ -8,12 +10,56 @@ import {
 } from './angular-build-context.js';
 import { getJsTransformConfigKey, isRolldown } from './utils/rolldown.js';
 
+type VitestCacheKeyGenerator = (context: {
+  id: string;
+  sourceCode: string;
+}) => string | undefined | null | false;
+
+interface VitestConfigureContext {
+  defineCacheKeyGenerator?: (callback: VitestCacheKeyGenerator) => void;
+  experimental_defineCacheKeyGenerator?: (
+    callback: VitestCacheKeyGenerator,
+  ) => void;
+}
+
+type VitestAwarePlugin = Plugin & {
+  configureVitest?: (context: VitestConfigureContext) => void;
+};
+
 const vitestAngularSetupEntries = [
   '@analogjs/vitest-angular/setup-testbed',
   '@analogjs/vitest-angular/setup-zone',
   '@analogjs/vitest-angular/setup-snapshots',
   '@analogjs/vitest-angular/setup-serializers',
 ];
+
+function computeJitCacheKeyFingerprint(
+  ctx: AngularBuildContext,
+  resolvedConfig: ResolvedConfig | undefined,
+): string {
+  const tsconfigPath = ctx.resolveTsConfigPath();
+  let compilerOptions: unknown;
+  if (resolvedConfig && existsSync(tsconfigPath)) {
+    try {
+      compilerOptions = ctx.tsconfigResolver.getCachedTsconfigOptions(
+        tsconfigPath,
+        resolvedConfig,
+      ).options;
+    } catch {
+      compilerOptions = undefined;
+    }
+  }
+  const payload = JSON.stringify({
+    compilation: ctx.options.compilation,
+    jit: ctx.options.jit,
+    fastCompileMode: ctx.options.fastCompileMode,
+    inlineStylesExtension: ctx.options.inlineStylesExtension,
+    fileReplacements: ctx.options.fileReplacements,
+    tsconfigPath,
+    compilerOptions,
+  });
+  return createHash('sha1').update(payload).digest('hex');
+}
 
 /**
  * Sets up test config for Vitest and downlevels Angular FESM bundles and
@@ -23,8 +69,11 @@ const vitestAngularSetupEntries = [
  * Under Vite 8+ (Rolldown) downleveling is not needed.
  * Under Vite ≤7, esbuild handles the downlevel.
  */
-export function angularVitestPlugin(): Plugin {
-  return {
+export function angularVitestPlugin(ctx?: AngularBuildContext): Plugin {
+  let resolvedConfig: ResolvedConfig | undefined;
+  let jitCacheKeyFingerprint: string | undefined;
+
+  const plugin: VitestAwarePlugin = {
     name: '@analogjs/vitest-angular-esm-plugin',
     apply: 'serve',
     enforce: 'post',
@@ -63,6 +112,53 @@ export function angularVitestPlugin(): Plugin {
             }),
       };
     },
+    configResolved(config) {
+      resolvedConfig = config;
+      jitCacheKeyFingerprint = undefined;
+      ctx?.setResolvedConfig(config);
+    },
+    configureServer(server) {
+      if (!ctx) {
+        return;
+      }
+      const onChange = (file: string) => {
+        if (file.includes('tsconfig')) {
+          jitCacheKeyFingerprint = undefined;
+          ctx.tsconfigResolver.invalidateTsconfigCaches();
+        }
+      };
+      server.watcher.on('change', onChange);
+      server.httpServer?.once('close', () => {
+        server.watcher.off('change', onChange);
+      });
+    },
+    configureVitest(vitestContext) {
+      const registerCacheKeyGenerator =
+        vitestContext.defineCacheKeyGenerator ??
+        vitestContext.experimental_defineCacheKeyGenerator;
+      if (!ctx || typeof registerCacheKeyGenerator !== 'function') {
+        return;
+      }
+
+      registerCacheKeyGenerator(({ id }) => {
+        const normalizedId = vite.normalizePath(id.replace(/\\/g, '/'));
+        const isExternal =
+          normalizedId.startsWith('\0') ||
+          normalizedId.includes('/node_modules/');
+        if (isExternal) {
+          return undefined;
+        }
+
+        if (!ctx.options.jit) {
+          return false;
+        }
+
+        return (jitCacheKeyFingerprint ??= computeJitCacheKeyFingerprint(
+          ctx,
+          ctx.resolvedConfig ?? resolvedConfig,
+        ));
+      });
+    },
     // Filter by module ID so only Angular FESM2022 bundles and CDK enter
     // the handler.  The inner guards add a secondary code-content check
     // (`async` keyword) for fesm2022 to avoid needless transforms.
@@ -75,7 +171,7 @@ export function angularVitestPlugin(): Plugin {
           (/fesm2022/.test(id) && _code.includes('async ')) ||
           _code.includes('@angular/cdk')
         ) {
-          if (isRolldown()) {
+          if (isRolldown(this?.meta) || isRolldown()) {
             return undefined;
           }
 
@@ -98,6 +194,8 @@ export function angularVitestPlugin(): Plugin {
       },
     },
   };
+
+  return plugin;
 }
 
 /**
@@ -111,7 +209,7 @@ export function angularVitestEsbuildPlugin(): Plugin {
     name: '@analogjs/vitest-angular-esbuild-oxc-plugin',
     enforce: 'pre',
     config(userConfig: UserConfig) {
-      const jsTransformConfigKey = getJsTransformConfigKey();
+      const jsTransformConfigKey = getJsTransformConfigKey(this?.meta);
 
       return {
         [jsTransformConfigKey]:
@@ -166,10 +264,9 @@ export function angularVitestSourcemapPlugin(
           return;
         }
 
-        // Keep this in step with `getJsTransformConfigKey()`, which picks the
-        // `oxc`/`esbuild` config key off the same signal. Vite 8 ships
-        // `transformWithOxc` even on the esbuild path, so feature detection
-        // alone would transform with OXC under an `esbuild` config key.
+        // Dispatch based on the statically imported `vite` copy rather than
+        // `this.meta`: Vite 8's `transformWithEsbuild` dynamically imports
+        // `esbuild` and throws when `esbuild` isn't installed separately.
         if (isRolldown() && vite.transformWithOxc) {
           const result = await vite.transformWithOxc(code, id, {
             lang: /\.tsx(\?|$)/.test(bareId) ? 'tsx' : 'ts',
@@ -189,8 +286,9 @@ export function angularVitestSourcemapPlugin(
 export function angularVitestPlugins(
   ctxOrGetInMap?: AngularBuildContext | ((id: string) => string | undefined),
 ): Plugin[] {
+  const ctx = isAngularBuildContext(ctxOrGetInMap) ? ctxOrGetInMap : undefined;
   return [
-    angularVitestPlugin(),
+    angularVitestPlugin(ctx),
     angularVitestEsbuildPlugin(),
     angularVitestSourcemapPlugin(ctxOrGetInMap),
   ];

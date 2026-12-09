@@ -50,6 +50,9 @@ async function renderToStaticMarkup(
 
   const elementTag = getComponentElementTag(mirror);
 
+  // The SSR bundle can fold away platformServer's server-mode initialization.
+  globalThis.ngServerMode = true;
+
   const platformRef = platformServer();
   const document = platformRef.injector.get(DOCUMENT);
   document.body.innerHTML = `<${elementTag}></${elementTag}>`;
@@ -97,7 +100,10 @@ async function renderToStaticMarkup(
 
   const correctedHtml = styleTags + document.body.innerHTML;
 
-  platformRef.destroy();
+  // renderApplication may have already destroyed the platform.
+  if (!platformRef.destroyed) {
+    platformRef.destroy();
+  }
 
   return { html: correctedHtml };
 }

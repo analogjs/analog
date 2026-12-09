@@ -1,4 +1,12 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdtempSync,
+  realpathSync,
+  mkdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import type { AddressInfo } from 'node:net';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -9,7 +17,10 @@ import {
   type ViteDevServer,
 } from 'vite';
 
-import { createAngularBuildContext } from './angular-build-context.js';
+import {
+  createAngularBuildContext,
+  createAngularHmrStore,
+} from './angular-build-context.js';
 import { composeAngularPlugins } from './compose-angular-plugins.js';
 import {
   liveReloadPlugin,
@@ -88,6 +99,51 @@ describe('liveReloadPlugin middleware', () => {
   const localFile = normalizePath(
     resolve(rootDir, 'src/app/local.component.ts'),
   );
+
+  it('serves the original Vite module for a case-insensitive Angular update ID', async () => {
+    const updates = createAngularHmrStore(rootDir);
+    updates.getCanonicalFileName = (file) => file.toLowerCase();
+    const file = normalizePath(resolve(rootDir, 'src/Pages/Home.ts'));
+    updates.addClassName(file, 'HomePage');
+    updates.registerComponentPath(file);
+    updates.setFileEmitter((id, name) =>
+      id === file && name === 'HomePage'
+        ? { hmrUpdateCode: 'export default 1' }
+        : undefined,
+    );
+
+    const [id] = updates.toComponentUpdateIds(file);
+    expect(id).toBe('src/pages/home.ts@HomePage');
+    const middleware = mountMiddleware(updates, {
+      moduleGraph: new Map([[file, { lastInvalidationTimestamp: 1 }]]),
+    });
+    const { res, getBody } = createMockResponse();
+    await middleware(
+      {
+        url: `/@ng/component?c=${encodeURIComponent(id)}`,
+      } as Connect.IncomingMessage,
+      res as any,
+      vi.fn(),
+    );
+    expect(getBody()).toBe('export default 1');
+
+    updates.removeComponentPath(file);
+    expect(updates.resolveComponentFileId('src/pages/home.ts')).not.toBe(file);
+  });
+
+  it('keeps differently cased component files distinct on a case-sensitive host', () => {
+    const updates = createAngularHmrStore(rootDir);
+    updates.getCanonicalFileName = (file) => file;
+    for (const path of ['src/App.ts', 'src/app.ts']) {
+      updates.addClassName(normalizePath(resolve(rootDir, path)), 'App');
+      updates.registerComponentPath(normalizePath(resolve(rootDir, path)));
+    }
+    for (const path of ['src/App.ts', 'src/app.ts']) {
+      const file = normalizePath(resolve(rootDir, path));
+      expect(updates.toComponentUpdateIds(file)).toEqual([`${path}@App`]);
+      expect(updates.resolveComponentFileId(path)).toBe(file);
+    }
+  });
 
   it('calls next() for @ng/component requests whose file is unknown to this server', async () => {
     const updates: ComponentUpdates = {
@@ -224,9 +280,80 @@ describe('liveReloadPlugin middleware', () => {
       expect(getBody()).toBe(expectedCode);
     }
   });
+
+  it('clears pending updates and triggers full-reload on angular:invalidate', async () => {
+    const updates = createAngularHmrStore(rootDir);
+    updates.addClassName(localFile, 'LocalComponent');
+    updates.setPendingUpdate(
+      localFile,
+      'LocalComponent',
+      'export default function LocalComponent_UpdateMetadata() {}',
+    );
+
+    const plugin = liveReloadPlugin(updates);
+    const listeners = new Map<string, (data: any) => void>();
+    const wsSend = vi.fn();
+    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const server = {
+      config: { server: { hmr: true }, logger },
+      moduleGraph: { getModuleById: vi.fn() },
+      middlewares: { use: vi.fn() },
+      ws: {
+        on: (event: string, fn: (data: any) => void) =>
+          listeners.set(event, fn),
+        send: wsSend,
+      },
+    } as unknown as ViteDevServer;
+
+    (plugin.configureServer as (s: ViteDevServer) => void)(server);
+
+    expect(updates.hasPendingUpdate(localFile, 'LocalComponent')).toBe(true);
+    const invalidateHandler = listeners.get('angular:invalidate');
+    expect(invalidateHandler).toBeTypeOf('function');
+
+    invalidateHandler!({
+      id: encodeURIComponent('src/app/local.component.ts@LocalComponent'),
+      message: 'Failed to recreate view',
+      error: true,
+    });
+
+    expect(updates.hasPendingUpdate(localFile, 'LocalComponent')).toBe(false);
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.stringContaining('Failed to recreate view'),
+    );
+    expect(wsSend).toHaveBeenCalledWith({
+      type: 'full-reload',
+      path: '*',
+    });
+  });
+
+  it('clears pending updates on transformIndexHtml document reload', () => {
+    const updates = createAngularHmrStore(rootDir);
+    updates.setPendingUpdate(
+      localFile,
+      'LocalComponent',
+      'export default function LocalComponent_UpdateMetadata() {}',
+    );
+    const plugin = liveReloadPlugin(updates);
+
+    expect(updates.hasPendingUpdate(localFile, 'LocalComponent')).toBe(true);
+    (plugin.transformIndexHtml as () => unknown)();
+    expect(updates.hasPendingUpdate(localFile, 'LocalComponent')).toBe(false);
+  });
+
+  it('defines ngHmrMode in serve config unless disabled or user-configured', () => {
+    const plugin = liveReloadPlugin();
+    const configHook = plugin.config as (
+      config: Record<string, unknown>,
+    ) => unknown;
+
+    expect(configHook({})).toEqual({ define: { ngHmrMode: 'true' } });
+    expect(configHook({ server: { hmr: false } })).toBeUndefined();
+    expect(configHook({ define: { ngHmrMode: 'false' } })).toBeUndefined();
+  });
 });
 
-describe('liveReload ngtsc integration', () => {
+describe('liveReload compiler integration', () => {
   const originalNodeEnv = process.env['NODE_ENV'];
   const originalVitest = process.env['VITEST'];
   const originalCwd = process.cwd();
@@ -254,10 +381,15 @@ describe('liveReload ngtsc integration', () => {
   });
 
   function createFixture(files: Record<string, string>): string {
-    const tmpBase = resolve(import.meta.dirname, '../../../../tmp');
-    mkdirSync(tmpBase, { recursive: true });
-    const dir = mkdtempSync(join(tmpBase, 'analog-live-reload-it-'));
+    const dir = mkdtempSync(
+      join(realpathSync(tmpdir()), 'analog-live-reload-it-'),
+    );
     tempDirs.push(dir);
+    symlinkSync(
+      resolve(import.meta.dirname, '../../../../node_modules'),
+      join(dir, 'node_modules'),
+      'junction',
+    );
     mkdirSync(join(dir, 'src'), { recursive: true });
     writeFileSync(
       join(dir, 'tsconfig.app.json'),
@@ -280,11 +412,13 @@ describe('liveReload ngtsc integration', () => {
     return dir;
   }
 
-  async function startNgtscServer(
+  async function startServer(
     root: string,
     extra: {
+      compilationBackend?: 'ngtsc' | 'compilation-api';
       base?: string;
       proxy?: ViteDevServer['config']['server']['proxy'];
+      watch?: ViteDevServer['config']['server']['watch'];
     } = {},
   ): Promise<{ server: ViteDevServer; origin: string }> {
     process.env['NODE_ENV'] = 'development';
@@ -292,6 +426,7 @@ describe('liveReload ngtsc integration', () => {
     process.chdir(root);
 
     const ctx = createAngularBuildContext({
+      compilationBackend: extra.compilationBackend,
       workspaceRoot: root,
       tsconfig: join(root, 'tsconfig.app.json'),
       jit: false,
@@ -299,10 +434,11 @@ describe('liveReload ngtsc integration', () => {
     });
     const server = await createServer({
       root,
+      cacheDir: join(root, '.vite'),
       base: extra.base,
       configFile: false,
       logLevel: 'silent',
-      server: { port: 0, proxy: extra.proxy },
+      server: { port: 0, proxy: extra.proxy, watch: extra.watch },
       plugins: composeAngularPlugins(ctx),
     });
     await server.listen();
@@ -313,6 +449,42 @@ describe('liveReload ngtsc integration', () => {
     }
     return { server, origin: originOf(addr) };
   }
+
+  it.each(['ngtsc', 'compilation-api'] as const)(
+    'serves edits to App.ts using the component ID emitted by %s',
+    async (compilationBackend) => {
+      const source = `
+        import { Component } from '@angular/core';
+        @Component({ selector: 'app-root', template: '<p>Before edit</p>' })
+        export class App {}
+      `;
+      const root = createFixture({ 'src/App.ts': source });
+      const { server, origin } = await startServer(root, {
+        compilationBackend,
+      });
+      const compiled = await server.transformRequest('/src/App.ts');
+      const id = compiled?.code.match(/src%2F[Aa]pp\.ts%40App/)?.[0];
+      expect(id).toBeDefined();
+
+      const send = vi.spyOn(server.ws, 'send');
+      const file = join(root, 'src/App.ts');
+      writeFileSync(file, source.replace('Before edit', 'After edit'));
+      server.watcher.emit('change', file);
+      await vi.waitFor(
+        () => {
+          expect(send).toHaveBeenCalledWith(
+            'angular:component-update',
+            expect.objectContaining({ id }),
+          );
+        },
+        { timeout: 3000 },
+      );
+
+      const response = await fetch(`${origin}/src/@ng/component?c=${id}&t=1`);
+      expect(response.status).toBe(200);
+      expect(await response.text()).toContain('After edit');
+    },
+  );
 
   it('serves per-component HMR updates and broadcasts updates for every component in a multi-component file', async () => {
     const root = createFixture({
@@ -357,7 +529,7 @@ describe('liveReload ngtsc integration', () => {
       `,
     });
 
-    const { server, origin } = await startNgtscServer(root);
+    const { server, origin } = await startServer(root);
     const sentComponentIds = new Set<string>();
     const origSend = server.ws.send.bind(server.ws);
     server.ws.send = ((...args: Parameters<typeof server.ws.send>) => {
@@ -475,8 +647,8 @@ describe('liveReload ngtsc integration', () => {
       `,
     });
 
-    const remote = await startNgtscServer(remoteRoot, { base: '/remote/' });
-    const host = await startNgtscServer(hostRoot, {
+    const remote = await startServer(remoteRoot, { base: '/remote/' });
+    const host = await startServer(hostRoot, {
       proxy: {
         '^/remote/': {
           target: remote.origin,
@@ -550,4 +722,229 @@ describe('liveReload ngtsc integration', () => {
     expect(proxiedSharedCode).toContain('Remote Shared v2');
     expect(proxiedSharedCode).not.toContain('Host Shared v2');
   }, 60_000);
+
+  it.each(['ngtsc', 'compilation-api'] as const)(
+    'gates %s TS logic edits to full reload, updates custom templateUrl and external CSS files, preserves stylesheet registry, and keeps initial SSR empty',
+    async (compilationBackend) => {
+      const root = createFixture({
+        'src/app.component.ts': `
+          import { Component } from '@angular/core';
+
+          @Component({
+            selector: 'app-root',
+            standalone: true,
+            templateUrl: './custom-view.html',
+            styleUrl: './app.component.css',
+            styles: ['.inline { color: blue; }'],
+          })
+          export class AppComponent {
+            count = 1;
+          }
+        `,
+        'src/custom-view.html': '<h1>Custom v1 {{ count }}</h1>',
+        'src/app.component.css': '.title { color: red; }',
+        'src/other.component.ts': `
+          import { Component } from '@angular/core';
+
+          @Component({
+            selector: 'app-other',
+            standalone: true,
+            template: '<p>Other v1</p>',
+          })
+          export class OtherComponent {}
+        `,
+      });
+
+      const { server, origin } = await startServer(root, {
+        compilationBackend,
+        watch: { ignored: ['**/*'] },
+      });
+      const wsEvents: Array<{
+        type?: string;
+        event?: string;
+        id?: string;
+        updates?: Array<{ type: string; path: string }>;
+      }> = [];
+      const origSend = server.ws.send.bind(server.ws);
+      server.ws.send = ((...args: Parameters<typeof server.ws.send>) => {
+        if (typeof args[0] === 'string') {
+          wsEvents.push({
+            event: args[0],
+            id: args[1]?.id ? decodeURIComponent(args[1].id) : undefined,
+          });
+        } else if (args[0] && typeof args[0] === 'object') {
+          wsEvents.push({
+            type: args[0].type,
+            updates:
+              args[0].type === 'update'
+                ? args[0].updates.map((u) => ({ type: u.type, path: u.path }))
+                : undefined,
+          });
+        }
+        return origSend(...args);
+      }) as typeof server.ws.send;
+
+      const waitForEvent = async (
+        predicate: () => boolean,
+        timeoutMs = 10_000,
+      ) => {
+        const deadline = Date.now() + timeoutMs;
+        while (!predicate()) {
+          if (Date.now() > deadline) {
+            throw new Error(
+              `Timed out waiting for HMR event; observed: ${JSON.stringify(wsEvents)}`,
+            );
+          }
+          await new Promise((r) => setTimeout(r, 25));
+        }
+      };
+
+      // 1. Initial load: transform components and verify SSR /@ng/component is empty
+      const appTransformed = await server.transformRequest(
+        '/src/app.component.ts',
+      );
+      await server.transformRequest('/src/other.component.ts');
+      const styleIds = [
+        ...(appTransformed?.code.matchAll(/["']([^"']+\.css)["']/g) ?? []),
+      ].map((m) => m[1]);
+      expect(styleIds.length).toBeGreaterThanOrEqual(2);
+      const externalStyleUrl = styleIds[0].startsWith('/')
+        ? styleIds[0]
+        : `/${styleIds[0]}`;
+      const inlineStyleId = styleIds[1];
+
+      // Load the external stylesheet through Vite so the module graph tracks the live ?direct&ngcomp module
+      const initialCssRes = await fetch(
+        `${origin}${externalStyleUrl}?direct&ngcomp=ng-c1&e=0`,
+      );
+      expect(initialCssRes.status).toBe(200);
+      expect(await initialCssRes.text()).toContain('color: red');
+
+      const liveReload = server.config.plugins.find(
+        (p) => p.name === 'analogjs-live-reload-plugin',
+      )!;
+      const loadHook = liveReload.load as any;
+      const load = typeof loadHook === 'function' ? loadHook : loadHook.handler;
+      const ssrInitial = load(
+        `\0file:///@ng/component?c=${encodeURIComponent('src/app.component.ts@AppComponent')}&t=1`,
+        { ssr: true },
+      );
+      expect(ssrInitial).toBe('');
+
+      // 2. External template with non-matching filename hot-updates AppComponent without full-reload
+      const templateFile = join(root, 'src/custom-view.html');
+      writeFileSync(templateFile, '<h1>Custom v2 {{ count }}</h1>');
+      server.watcher.emit('change', templateFile);
+      await waitForEvent(() =>
+        wsEvents.some(
+          (e) =>
+            e.event === 'angular:component-update' &&
+            e.id === 'src/app.component.ts@AppComponent',
+        ),
+      );
+      expect(wsEvents.some((e) => e.type === 'full-reload')).toBe(false);
+
+      const templateUpdateRes = await fetch(
+        `${origin}/src/@ng/component?c=${encodeURIComponent('src/app.component.ts@AppComponent')}&t=2`,
+      );
+      const templateUpdateCode = await templateUpdateRes.text();
+      expect(templateUpdateRes.status).toBe(200);
+      expect(templateUpdateCode).toContain('Custom v2');
+
+      // 3. Full document load (transformIndexHtml) clears pending updates
+      await server.transformIndexHtml('/', '<html><body></body></html>');
+      const afterReloadRes = await fetch(
+        `${origin}/src/@ng/component?c=${encodeURIComponent('src/app.component.ts@AppComponent')}&t=3`,
+      );
+      expect(await afterReloadRes.text()).toBe('');
+
+      // 4. Editing TS class logic triggers full-reload instead of component HMR
+      wsEvents.length = 0;
+      const appFile = join(root, 'src/app.component.ts');
+      writeFileSync(
+        appFile,
+        `
+          import { Component } from '@angular/core';
+
+          @Component({
+            selector: 'app-root',
+            standalone: true,
+            templateUrl: './custom-view.html',
+            styleUrl: './app.component.css',
+            styles: ['.inline { color: blue; }'],
+          })
+          export class AppComponent {
+            count = 2;
+          }
+        `,
+      );
+      server.watcher.emit('change', appFile);
+      await waitForEvent(() => wsEvents.some((e) => e.type === 'full-reload'));
+
+      expect(wsEvents.some((e) => e.event === 'angular:component-update')).toBe(
+        false,
+      );
+
+      const afterLogicEditRes = await fetch(
+        `${origin}/src/@ng/component?c=${encodeURIComponent('src/app.component.ts@AppComponent')}&t=4`,
+      );
+      expect(await afterLogicEditRes.text()).toBe('');
+
+      // 5. Incremental TS edit on another component preserves AppComponent's stylesheet in the registry
+      wsEvents.length = 0;
+      const otherFile = join(root, 'src/other.component.ts');
+      writeFileSync(
+        otherFile,
+        `
+          import { Component } from '@angular/core';
+
+          @Component({
+            selector: 'app-other',
+            standalone: true,
+            template: '<p>Other v2</p>',
+          })
+          export class OtherComponent {}
+        `,
+      );
+      server.watcher.emit('change', otherFile);
+      await waitForEvent(() =>
+        wsEvents.some(
+          (e) =>
+            e.event === 'angular:component-update' &&
+            e.id === 'src/other.component.ts@OtherComponent',
+        ),
+      );
+
+      const inlineStyleUrl = inlineStyleId.startsWith('/')
+        ? inlineStyleId
+        : `/${inlineStyleId}`;
+      const styleRes = await fetch(
+        `${origin}${inlineStyleUrl}?direct&ngcomp=ng-c1&e=0`,
+      );
+      expect(styleRes.status).toBe(200);
+      expect(await styleRes.text()).toContain('color: blue');
+
+      // 6. Editing external component stylesheet sends css-update and serves updated CSS
+      wsEvents.length = 0;
+      const cssFile = join(root, 'src/app.component.css');
+      writeFileSync(cssFile, '.title { color: green; }');
+      server.watcher.emit('change', cssFile);
+      await waitForEvent(() =>
+        wsEvents.some(
+          (e) =>
+            e.type === 'update' &&
+            e.updates?.some(
+              (u) => u.type === 'css-update' && u.path.includes('ngcomp=ng-c1'),
+            ),
+        ),
+      );
+
+      const updatedCssRes = await fetch(
+        `${origin}${externalStyleUrl}?direct&ngcomp=ng-c1&e=0`,
+      );
+      expect(updatedCssRes.status).toBe(200);
+      expect(await updatedCssRes.text()).toContain('color: green');
+    },
+    60_000,
+  );
 });

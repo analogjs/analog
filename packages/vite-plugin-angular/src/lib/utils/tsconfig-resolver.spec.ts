@@ -45,4 +45,38 @@ describe('TsconfigResolver integration includes', () => {
 
     expect(resolver.ensureIncludeCache()).toEqual([]);
   });
+
+  it('uses isProdMode semantics for sourceMap emission in readAngularTsconfigConfiguration', () => {
+    const originalNodeEnv = process.env['NODE_ENV'];
+    const tsconfigPath = join(workspaceRoot, 'tsconfig.json');
+    writeFileSync(tsconfigPath, JSON.stringify({ compilerOptions: {} }));
+
+    const resolver = new TsconfigResolver({
+      workspaceRoot,
+      include: [],
+      liveReload: false,
+      isTest: false,
+    });
+
+    try {
+      process.env['NODE_ENV'] = 'production';
+      const stagingProd = resolver.getCachedTsconfigOptions(tsconfigPath, {
+        mode: 'staging',
+        build: { sourcemap: false },
+      } as any);
+      expect(stagingProd.options.sourceMap).toBe(false);
+
+      const explicitDev = resolver.getCachedTsconfigOptions(tsconfigPath, {
+        mode: 'development',
+        build: { sourcemap: false },
+      } as any);
+      expect(explicitDev.options.sourceMap).toBe(true);
+    } finally {
+      if (originalNodeEnv === undefined) {
+        delete process.env['NODE_ENV'];
+      } else {
+        process.env['NODE_ENV'] = originalNodeEnv;
+      }
+    }
+  });
 });

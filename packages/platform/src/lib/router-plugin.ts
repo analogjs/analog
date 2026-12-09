@@ -1,3 +1,4 @@
+import { contentGlob, pageGlobs, serverGlob } from './route-file-discovery.js';
 import { normalizePath, Plugin, UserConfig, ViteDevServer } from 'vite';
 import { globSync } from 'tinyglobby';
 import { readFileSync } from 'node:fs';
@@ -91,14 +92,7 @@ export function routerPlugin(options?: Options): Plugin[] {
   };
   const discoverRouteFiles = () => {
     routeFilesCache ??= globSync(
-      [
-        `${root}/src/app/pages/**/*.page.ts`,
-        `${root}/src/app/pages/**/*.page.tsrx`,
-        ...additionalPagesDirs.flatMap((dir) => [
-          `${dir}/**/*.page.ts`,
-          `${dir}/**/*.page.tsrx`,
-        ]),
-      ],
+      [`${root}/src/app/pages`, ...additionalPagesDirs].flatMap(pageGlobs),
       { dot: true, absolute: true },
     );
 
@@ -107,10 +101,10 @@ export function routerPlugin(options?: Options): Plugin[] {
   const discoverContentRouteFiles = () => {
     contentRouteFilesCache ??= globSync(
       [
-        `${root}/src/app/pages/**/*.md`,
-        `${root}/src/content/**/*.md`,
-        ...additionalContentDirs.map((dir) => `${dir}/**/*.md`),
-      ],
+        `${root}/src/app/pages`,
+        `${root}/src/content`,
+        ...additionalContentDirs,
+      ].map(contentGlob),
       { dot: true, absolute: true },
     );
 
@@ -118,10 +112,7 @@ export function routerPlugin(options?: Options): Plugin[] {
   };
   const discoverEndpointFiles = () => {
     endpointFilesCache ??= globSync(
-      [
-        `${root}/src/app/pages/**/*.server.ts`,
-        ...additionalPagesDirs.map((dir) => `${dir}/**/*.server.ts`),
-      ],
+      [`${root}/src/app/pages`, ...additionalPagesDirs].map(serverGlob),
       { dot: true, absolute: true },
     );
 
@@ -306,6 +297,24 @@ export function routerPlugin(options?: Options): Plugin[] {
         config = _config;
         root = normalizePath(resolve(workspaceRoot, config.root || '.') || '.');
       },
+      configureVitest(vitestContext: {
+        defineCacheKeyGenerator?: (
+          callback: (ctx: { sourceCode: string }) => false | undefined,
+        ) => void;
+        experimental_defineCacheKeyGenerator?: (
+          callback: (ctx: { sourceCode: string }) => false | undefined,
+        ) => void;
+      }) {
+        const registerCacheKeyGenerator =
+          vitestContext.defineCacheKeyGenerator ??
+          vitestContext.experimental_defineCacheKeyGenerator;
+        registerCacheKeyGenerator?.(({ sourceCode }) =>
+          sourceCode.includes('ANALOG_ROUTE_FILES') ||
+          sourceCode.includes('ANALOG_CONTENT_ROUTE_FILES')
+            ? false
+            : undefined,
+        );
+      },
       /**
        * Transforms code to replace ANALOG_ROUTE_FILES and ANALOG_CONTENT_ROUTE_FILES
        * placeholders with actual dynamic imports of discovered route and content files.
@@ -377,13 +386,28 @@ export function routerPlugin(options?: Options): Plugin[] {
           return;
         },
       },
-    },
+    } as Plugin,
     {
       name: 'analog-glob-endpoints',
       // enforce: 'post' ensures this transform runs AFTER the Angular compiler
       // plugin, which replaces module content with its own compiled output.
       // Without this, the Angular plugin would overwrite the endpoint replacements.
       enforce: 'post',
+      configureVitest(vitestContext: {
+        defineCacheKeyGenerator?: (
+          callback: (ctx: { sourceCode: string }) => false | undefined,
+        ) => void;
+        experimental_defineCacheKeyGenerator?: (
+          callback: (ctx: { sourceCode: string }) => false | undefined,
+        ) => void;
+      }) {
+        const registerCacheKeyGenerator =
+          vitestContext.defineCacheKeyGenerator ??
+          vitestContext.experimental_defineCacheKeyGenerator;
+        registerCacheKeyGenerator?.(({ sourceCode }) =>
+          sourceCode.includes('ANALOG_PAGE_ENDPOINTS') ? false : undefined,
+        );
+      },
       /**
        * Transforms code to replace ANALOG_PAGE_ENDPOINTS placeholder
        * with actual dynamic imports of discovered server endpoint files.
@@ -419,6 +443,6 @@ export function routerPlugin(options?: Options): Plugin[] {
           return;
         },
       },
-    },
+    } as Plugin,
   ];
 }

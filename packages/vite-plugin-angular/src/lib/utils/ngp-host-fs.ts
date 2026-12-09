@@ -97,16 +97,32 @@ export function fromWasmPath(path: string): string {
 /**
  * The disk, with each module of a source format served as a TypeScript file
  * named after it (`x.tsrx` as `x.tsrx.ts`) and the module itself hidden, so an
- * import of `./x.tsrx` resolves to its TypeScript. Also translates Windows
- * drive paths at the WebAssembly boundary.
+ * import of `./x.tsrx` resolves to its TypeScript. Optional `overlayCode`
+ * replaces existing files in-place (for `fileReplacements` shims) without
+ * hiding sibling paths or altering `readDir`. Also translates Windows drive
+ * paths at the WebAssembly boundary.
  *
  * @param programCode The TypeScript of a module's program file, by the file's
  *   normalized, canonical path.
+ * @param overlayCode Virtual replacement contents keyed by normalized path
+ *   (or canonical path when symlinks are not preserved).
  */
 export function createNgpHostFs(
   programCode?: (path: string) => string | undefined,
+  overlayCode?: (path: string) => string | undefined,
 ): NgpHostFs {
   const programFile = (path: string) => programCode?.(canonicalPath(path));
+  const overlayFile = (path: string) => {
+    if (!overlayCode) return undefined;
+    const normalized = normalizePath(path);
+    const direct = overlayCode(normalized);
+    if (direct !== undefined) return { path: normalized, code: direct };
+    const canonical = canonicalPath(normalized);
+    const byCanonical = overlayCode(canonical);
+    return byCanonical !== undefined
+      ? { path: canonical, code: byCanonical }
+      : undefined;
+  };
   const isHidden = (path: string) =>
     programCode?.(`${canonicalPath(path)}.ts`) !== undefined;
   const encoder = new TextEncoder();
@@ -114,7 +130,7 @@ export function createNgpHostFs(
   return {
     read(path) {
       const hostPath = fromWasmPath(path);
-      const code = programFile(hostPath);
+      const code = programFile(hostPath) ?? overlayFile(hostPath)?.code;
       if (code !== undefined) return encoder.encode(code);
       if (isHidden(hostPath)) return null;
       const buffer = orNull(() => fs.readFileSync(hostPath));
@@ -122,14 +138,18 @@ export function createNgpHostFs(
     },
     metadata(path) {
       const hostPath = fromWasmPath(path);
-      if (programFile(hostPath) !== undefined) return FILE;
+      if (programFile(hostPath) !== undefined || overlayFile(hostPath)) {
+        return FILE;
+      }
       if (isHidden(hostPath)) return null;
       const stats = orNull(() => fs.statSync(hostPath));
       return stats && toStat(stats);
     },
     symlinkMetadata(path) {
       const hostPath = fromWasmPath(path);
-      if (programFile(hostPath) !== undefined) return FILE;
+      if (programFile(hostPath) !== undefined || overlayFile(hostPath)) {
+        return FILE;
+      }
       if (isHidden(hostPath)) return null;
       const stats = orNull(() => fs.lstatSync(hostPath));
       return stats && toStat(stats);
@@ -143,6 +163,10 @@ export function createNgpHostFs(
       if (programFile(hostPath) !== undefined) {
         const dir = orNull(() => fs.realpathSync(dirname(hostPath)));
         return dir && toWasmPath(join(dir, basename(hostPath)));
+      }
+      const overlay = overlayFile(hostPath);
+      if (overlay) {
+        return toWasmPath(overlay.path);
       }
       if (isHidden(hostPath)) return null;
       const real = orNull(() => fs.realpathSync(hostPath));

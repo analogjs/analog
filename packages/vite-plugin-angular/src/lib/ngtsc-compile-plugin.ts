@@ -32,6 +32,7 @@ import {
   StyleUrlsResolver,
   TemplateUrlsResolver,
 } from './component-resolvers.js';
+import { ANGULAR_DECORATOR_CALL_RE } from './compiler/constants.js';
 import {
   findTemplateOwnerModules,
   getModulesForChangedFile,
@@ -39,7 +40,10 @@ import {
   isModuleForChangedResource,
   markModuleSelfAccepting,
 } from './component-styles-plugin.js';
-import { isComponentStyleSheet } from './encapsulation-plugin.js';
+import {
+  COMPONENT_STYLE_SHEET_RE,
+  isComponentStyleSheet,
+} from './encapsulation-plugin.js';
 import {
   augmentHostWithCaching,
   augmentHostWithModuleResolution,
@@ -72,18 +76,22 @@ import {
   createJitResourceTransformer,
   SourceFileCache,
 } from './utils/devkit.js';
+import { collectHmrCandidates } from './utils/hmr-candidates.js';
 import { toJitInlineStyleId } from './utils/jit-inline-styles.js';
 import {
   createDepOptimizerConfig,
   EXCLUDED_TS_EXT_REGEX,
+  isProdMode,
   TS_EXT_REGEX,
 } from './utils/plugin-config.js';
 import { getJsTransformConfigKey } from './utils/rolldown.js';
 import { markStylePathSafe } from './utils/safe-module-paths.js';
 import type { SourceFileCache as SourceFileCacheType } from './utils/source-file-cache.js';
-import { toVirtualRawId } from './utils/virtual-ids.js';
+import { registerVirtualRawPath } from './utils/virtual-resources.js';
 import {
+  LOAD_ANGULAR_VIRTUAL_ID_RE,
   loadAngularVirtualModule,
+  RESOLVE_ANGULAR_VIRTUAL_ID_RE,
   resolveAngularVirtualId,
 } from './virtual-modules-plugin.js';
 
@@ -97,7 +105,7 @@ interface DeclarationFile {
 
 export interface FileMetadataResult {
   errors?: string[];
-  warnings?: (string | ts.DiagnosticMessageChain)[];
+  warnings?: string[];
   hmrUpdateCodes?: Map<string, string>;
   hmrEligible?: boolean;
 }
@@ -246,7 +254,10 @@ export function ngtscCompilePlugin(
   };
 
   ctx.hmr.setFileEmitter((file, className) => ({
-    hmrUpdateCode: fileEmitter(file)?.hmrUpdateCodes?.get(className),
+    hmrUpdateCode: ctx.hmr.getPendingUpdate(
+      normalizeEmitterLookupId(file),
+      className,
+    ),
   }));
 
   const compilerApi = {
@@ -268,17 +279,29 @@ export function ngtscCompilePlugin(
   let initialCompilation = false;
   let activeBuilds = 0;
   let closeRequested = false;
+  // A build reports every file's type errors at `buildEnd`, as `ng build` does,
+  // rather than stopping at the first file. Keyed by environment name.
+  const buildErrors = new Map<string, Set<string>>();
   const declarationFiles: DeclarationFile[] = [];
   const fileTransformMap = new Map<string, string>();
+  const pendingWatcherChangedFiles = new Set<string>();
+  const componentStyleDeps = new Map<string, Set<string>>();
   let styleTransform: (
     code: string,
     filename: string,
   ) => Promise<vite.PreprocessCSSResult>;
   let pendingCompilation: Promise<void> | null = null;
   let compilationLock = Promise.resolve();
-  const hotUpdates = createHotUpdateBatcher((ids) =>
-    performCompilation(ctx.resolvedConfig!, ids),
-  );
+  const pendingChangedFiles = new Set<string>();
+  const hotUpdates = createHotUpdateBatcher((ids) => {
+    const changedFiles = [...pendingChangedFiles];
+    pendingChangedFiles.clear();
+    return performCompilation(ctx.resolvedConfig!, ids, changedFiles);
+  });
+  function scheduleHotUpdate(file: string, ids: string[]): Promise<void> {
+    pendingChangedFiles.add(normalizePath(file.split('?')[0]));
+    return hotUpdates.schedule(file, ids);
+  }
 
   function releaseCompilation(): void {
     cachedBuilder = undefined;
@@ -288,6 +311,9 @@ export function ngtscCompilePlugin(
     outputFile = undefined;
     outputFiles.clear();
     fileTransformMap.clear();
+    pendingChangedFiles.clear();
+    pendingWatcherChangedFiles.clear();
+    componentStyleDeps.clear();
     tsSourceFileCache.clear();
     sourceFileCache.clear();
     sourceFileCache.modifiedFiles.clear();
@@ -333,6 +359,7 @@ export function ngtscCompilePlugin(
   async function performCompilation(
     config: ResolvedConfig,
     ids?: string[],
+    changedFiles?: string[],
   ): Promise<void> {
     let releaseLock: (() => unknown) | undefined;
     const previousLock = compilationLock;
@@ -342,7 +369,7 @@ export function ngtscCompilePlugin(
     try {
       await previousLock;
       await ctx.refreshIntegrations(config);
-      await _doPerformCompilation(config, ids);
+      await _doPerformCompilation(config, ids, changedFiles);
     } finally {
       releaseLock!();
     }
@@ -356,16 +383,46 @@ export function ngtscCompilePlugin(
   async function _doPerformCompilation(
     config: ResolvedConfig,
     ids?: string[],
+    changedFiles?: string[],
   ): Promise<void> {
-    const isProd = config.mode === 'production';
-    const modifiedFiles = new Set<string>(ids ?? []);
-    invalidateSourceFiles(modifiedFiles);
-
-    if (ids?.length) {
-      for (const id of ids) {
-        fileTransformMap.delete(id);
+    const isProd = isProdMode(config.mode);
+    const previousProgram = nextProgram;
+    const watcherChangedFiles =
+      !changedFiles?.length && pendingWatcherChangedFiles.size > 0
+        ? [...pendingWatcherChangedFiles]
+        : [];
+    if (watcherChangedFiles.length > 0) {
+      pendingWatcherChangedFiles.clear();
+    }
+    const actualChangedFiles = changedFiles?.length
+      ? changedFiles
+      : [...(ids ?? []), ...watcherChangedFiles];
+    const staleSourceFiles = new Map<string, ts.SourceFile>();
+    if (previousProgram && actualChangedFiles.length > 0) {
+      const prevTsProgram = previousProgram.compiler.getCurrentProgram();
+      for (const file of actualChangedFiles) {
+        const realFile = toRealPath(file);
+        const staleSource =
+          prevTsProgram.getSourceFile(realFile) ??
+          prevTsProgram.getSourceFile(normalizePath(file));
+        if (staleSource) {
+          staleSourceFiles.set(realFile, staleSource);
+        }
       }
     }
+
+    const modifiedFiles = new Set<string>();
+    for (const file of [...(ids ?? []), ...actualChangedFiles]) {
+      const normalized = normalizePath(file);
+      const realFile = toRealPath(file);
+      modifiedFiles.add(normalized);
+      modifiedFiles.add(realFile);
+      fileTransformMap.delete(file);
+      fileTransformMap.delete(normalized);
+      fileTransformMap.delete(realFile);
+      componentStyleDeps.delete(realFile);
+    }
+    invalidateSourceFiles(modifiedFiles);
 
     const resolvedTsConfigPath = ctx.resolveTsConfigPath();
     const cached = ctx.tsconfigResolver.getCachedTsconfigOptions(
@@ -451,6 +508,9 @@ export function ngtscCompilePlugin(
         },
       });
       augmentHostWithModuleResolution(host, tsCompilerOptions);
+      if (ctx.shouldEnableLiveReload() && !host.useCaseSensitiveFileNames()) {
+        ctx.hmr.getCanonicalFileName = host.getCanonicalFileName.bind(host);
+      }
       cachedHost = host;
       cachedHostKey = hostKey;
 
@@ -462,7 +522,9 @@ export function ngtscCompilePlugin(
 
     if (!jit) {
       const externalizeStyles = !!tsCompilerOptions['externalRuntimeStyles'];
-      const stylesheetRegistry = ctx.styles.resetRegistry(externalizeStyles);
+      const stylesheetRegistry = externalizeStyles
+        ? ctx.styles.ensureRegistry()
+        : ctx.styles.resetRegistry(false);
       debugStyles('stylesheet registry initialized (NgtscProgram path)', {
         externalizeStyles,
       });
@@ -474,6 +536,17 @@ export function ngtscCompilePlugin(
         stylePreprocessor: ctx.stylePreprocessor,
         logger: ctx.resolvedConfig?.logger,
         isBuild: ctx.resolvedConfig?.command === 'build',
+        onStyleDependencies: (containingFile, deps) => {
+          const owner = toRealPath(containingFile);
+          let tracked = componentStyleDeps.get(owner);
+          if (!tracked) {
+            tracked = new Set<string>();
+            componentStyleDeps.set(owner, tracked);
+          }
+          for (const dep of deps) {
+            tracked.add(normalizePath(dep));
+          }
+        },
       });
     }
 
@@ -483,6 +556,7 @@ export function ngtscCompilePlugin(
      * This is shared between an initial build and a hot update.
      */
     let typeScriptProgram: ts.Program;
+    let angularProgram: NgtscProgram | undefined;
     let angularCompiler: NgtscProgram['compiler'] | undefined;
     // Declaration changes can invalidate diagnostics in unchanged consumers.
     let builder:
@@ -494,7 +568,7 @@ export function ngtscCompilePlugin(
 
     if (!jit) {
       // Create the Angular specific program that contains the Angular compiler
-      const angularProgram: NgtscProgram = new compilerCli.NgtscProgram(
+      angularProgram = new compilerCli.NgtscProgram(
         rootNames,
         tsCompilerOptions,
         host,
@@ -543,6 +617,87 @@ export function ngtscCompilePlugin(
       }
     }
 
+    // Gate component HMR updates with Angular CLI's candidate rule: only
+    // edits confined to component templates/styles produce HMR payloads; any
+    // TS logic or unsupported metadata edit clears pending updates so Vite
+    // performs a full reload.
+    const batchHmrUpdates = new Map<string, Map<string, string>>();
+    if (
+      ctx.shouldEnableLiveReload() &&
+      angularProgram &&
+      angularCompiler &&
+      previousProgram &&
+      actualChangedFiles.length > 0
+    ) {
+      const changedRealFiles = new Set(actualChangedFiles.map(toRealPath));
+      const candidates = collectHmrCandidates(
+        changedRealFiles,
+        angularProgram,
+        staleSourceFiles,
+      );
+
+      let aborted = false;
+      const checkedErrorFiles = new Set<string>();
+      for (const node of candidates) {
+        if (!ts.isClassDeclaration(node) || !node.name) {
+          continue;
+        }
+        const sourceFile = node.getSourceFile();
+        const candidateFile = normalizePath(sourceFile.fileName);
+
+        if (!checkedErrorFiles.has(candidateFile)) {
+          checkedErrorFiles.add(candidateFile);
+          const candidateDiagnostics = getDiagnosticsForSourceFile(
+            sourceFile,
+            !!ctx.options.disableTypeChecking,
+            builder,
+            angularCompiler,
+          );
+          if (
+            candidateDiagnostics.some(
+              (d) => d.category === ts.DiagnosticCategory?.Error,
+            )
+          ) {
+            aborted = true;
+            break;
+          }
+        }
+
+        const updateCode = angularCompiler.emitHmrUpdateModule(node);
+        if (updateCode == null) {
+          aborted = true;
+          break;
+        }
+
+        const className = node.name.getText();
+        let fileUpdates = batchHmrUpdates.get(candidateFile);
+        if (!fileUpdates) {
+          fileUpdates = new Map<string, string>();
+          batchHmrUpdates.set(candidateFile, fileUpdates);
+        }
+        fileUpdates.set(className, updateCode);
+        debugHmr('NgtscProgram emitHmrUpdateModule', {
+          file: candidateFile,
+          className,
+        });
+      }
+
+      if (aborted || batchHmrUpdates.size === 0) {
+        batchHmrUpdates.clear();
+        ctx.hmr.clearPendingUpdates();
+      } else {
+        for (const [candidateFile, fileUpdates] of batchHmrUpdates) {
+          ctx.hmr.registerComponentPath(candidateFile);
+          for (const [className, updateCode] of fileUpdates) {
+            ctx.hmr.addClassName(candidateFile, className);
+            ctx.hmr.setPendingUpdate(candidateFile, className, updateCode);
+          }
+        }
+      }
+    } else if (actualChangedFiles.length > 0) {
+      ctx.hmr.clearPendingUpdates();
+    }
+
     const beforeTransformers = jit
       ? [
           compilerCli.constructorParametersDownlevelTransform(
@@ -562,9 +717,11 @@ export function ngtscCompilePlugin(
     const fileMetadata = getFileMetadata(
       builder,
       angularCompiler,
-      ctx.options.liveReload,
+      // HMR update modules are only needed by the dev server.
+      ctx.watchMode && ctx.options.liveReload,
       ctx.options.disableTypeChecking,
       ctx.hmr.classNames,
+      batchHmrUpdates,
     );
 
     const writeFileCallback: ts.WriteFileCallback = (
@@ -583,7 +740,6 @@ export function ngtscCompilePlugin(
       // Skip declaration outputs and declaration source files.
       if (
         filename.includes('ngtypecheck.ts') ||
-        filename.includes('.d.') ||
         _filename.endsWith('.d.ts') ||
         _filename.endsWith('.d.mts') ||
         _filename.endsWith('.d.cts')
@@ -606,7 +762,16 @@ export function ngtscCompilePlugin(
         return;
       }
 
-      const metadata = ctx.watchMode ? fileMetadata(filename) : {};
+      // A build has to collect diagnostics too, unless type checking is off.
+      const metadata =
+        ctx.watchMode || !ctx.options.disableTypeChecking
+          ? fileMetadata(filename)
+          : {};
+      if (ctx.hmr.classNames.get(filename)?.size) {
+        ctx.hmr.registerComponentPath(filename);
+      } else if (ctx.hmr.getCanonicalFileName) {
+        ctx.hmr.removeComponentPath(filename);
+      }
       const existing = outputFiles.get(filename);
 
       outputFiles.set(filename, {
@@ -692,8 +857,9 @@ export function ngtscCompilePlugin(
     };
 
     if (ctx.watchMode) {
-      if (ids && ids.length > 0) {
-        ids.forEach((id) => writeOutputFile(id));
+      const idsToEmit = new Set([...(ids ?? []), ...batchHmrUpdates.keys()]);
+      if (idsToEmit.size > 0) {
+        idsToEmit.forEach((id) => writeOutputFile(id));
       } else if (isTest) {
         /**
          * Only block the server from starting up
@@ -723,6 +889,28 @@ export function ngtscCompilePlugin(
     }
   }
 
+  function findCompilerResourceOwners(resourceFile: string): string[] {
+    const compiler = nextProgram?.compiler;
+    if (!compiler) {
+      return [];
+    }
+    const candidates = new Set([
+      toRealPath(resourceFile),
+      normalizePath(resourceFile.split('?')[0]),
+    ]);
+    const isHtml = /\.(html|htm)$/i.test(resourceFile);
+    const owners = new Set<string>();
+    for (const candidate of candidates) {
+      const nodes = isHtml
+        ? compiler.getComponentsWithTemplateFile(candidate)
+        : compiler.getComponentsWithStyleFile(candidate);
+      for (const node of nodes) {
+        owners.add(normalizePath(node.getSourceFile().fileName));
+      }
+    }
+    return [...owners];
+  }
+
   return {
     name: '@analogjs/vite-plugin-angular',
     api: compilerApi,
@@ -735,7 +923,7 @@ export function ngtscCompilePlugin(
 
       const esbuild = config.esbuild ?? false;
       const oxc = config.oxc ?? false;
-      const jsTransformConfigKey = getJsTransformConfigKey();
+      const jsTransformConfigKey = getJsTransformConfigKey(this?.meta);
       const jsTransformConfigValue =
         jsTransformConfigKey === 'oxc' ? oxc : esbuild;
 
@@ -746,6 +934,7 @@ export function ngtscCompilePlugin(
         watchMode: ctx.watchMode,
         isTest: ctx.options.isTest,
         isAstroIntegration: ctx.options.isAstroIntegration,
+        meta: this?.meta,
       });
 
       return {
@@ -783,7 +972,11 @@ export function ngtscCompilePlugin(
         const id = normalizePath(file);
         outputFiles.delete(id);
         tsSourceFileCache.delete(id);
+        componentStyleDeps.delete(toRealPath(file));
         sourceFileCache.invalidate(new Set([id]));
+        ctx.hmr.removeComponentPath(id);
+        ctx.hmr.deletePendingUpdate(id);
+        ctx.styles.registry?.removeSource(id);
         evictDeletedFileMetadata(file, {
           classNamesMap: ctx.hmr.classNames,
           fileTransformMap,
@@ -791,8 +984,16 @@ export function ngtscCompilePlugin(
         return invalidateCompilationOnFsChange();
       });
       server.watcher.on('change', (file) => {
+        const normalized = normalizePath(file);
+        const realFile = toRealPath(file);
+        fileTransformMap.delete(file);
+        fileTransformMap.delete(normalized);
+        fileTransformMap.delete(realFile);
         if (file.includes('tsconfig')) {
           invalidateTsconfigCaches();
+        }
+        if (isTest || !ctx.hasViteHmrTransport()) {
+          pendingWatcherChangedFiles.add(normalized);
         }
       });
     },
@@ -820,15 +1021,24 @@ export function ngtscCompilePlugin(
       }
     },
     async buildEnd(): Promise<void> {
+      const environment = this.environment?.name ?? '';
+      const errors = [...(buildErrors.get(environment) ?? [])];
+      buildErrors.delete(environment);
       // Environments (e.g. client and ssr) build in parallel and share this
       // plugin's compilation state, so only reset after the last one ends.
       activeBuilds = Math.max(0, activeBuilds - 1);
-      if (activeBuilds > 0) return;
-      if (closeRequested) {
-        await closeCompilation();
-        return;
+      if (activeBuilds === 0) {
+        if (closeRequested) {
+          await closeCompilation();
+        } else if (!ctx.watchMode) {
+          releaseCompilation();
+        }
       }
-      if (!ctx.watchMode) releaseCompilation();
+      if (errors.length > 0) {
+        this.error(
+          `${errors.length} TypeScript/Angular error(s):\n\n${errors.join('\n\n')}`,
+        );
+      }
     },
     async handleHotUpdate(hmrCtx) {
       if (ctx.hmr.isIgnoredFile(hmrCtx.file)) {
@@ -838,9 +1048,10 @@ export function ngtscCompilePlugin(
 
       if (TS_EXT_REGEX.test(hmrCtx.file)) {
         const [fileId] = hmrCtx.file.split('?');
+        const hadComponentClasses = !!ctx.hmr.classNames.get(fileId)?.size;
         debugHmr('TS file changed', { file: hmrCtx.file, fileId });
 
-        await hotUpdates.schedule(hmrCtx.file, [fileId]);
+        await scheduleHotUpdate(hmrCtx.file, [fileId]);
 
         if (EXCLUDED_TS_EXT_REGEX.test(fileId)) {
           // Declaration dependencies have no runtime modules for Vite to invalidate.
@@ -883,8 +1094,10 @@ export function ngtscCompilePlugin(
         }
 
         const tsUpdateIds =
-          ctx.shouldEnableLiveReload() && result?.hmrEligible
-            ? ctx.hmr.toComponentUpdateIds(fileId)
+          ctx.shouldEnableLiveReload() &&
+          result?.hmrEligible &&
+          result.hmrUpdateCodes?.size
+            ? ctx.hmr.toComponentUpdateIds(fileId, result.hmrUpdateCodes.keys())
             : [];
 
         if (tsUpdateIds.length > 0) {
@@ -906,6 +1119,19 @@ export function ngtscCompilePlugin(
             return mod;
           });
         }
+
+        if (
+          ctx.shouldEnableLiveReload() &&
+          (hadComponentClasses || !!ctx.hmr.classNames.get(fileId)?.size)
+        ) {
+          hmrCtx.modules.forEach((mod) =>
+            hmrCtx.server.moduleGraph.invalidateModule(mod),
+          );
+          hmrCtx.server.ws.send({ type: 'full-reload', triggeredBy: fileId });
+          return [];
+        }
+
+        return hmrCtx.modules;
       }
 
       if (/\.(html|htm|css|less|sass|scss)$/.test(hmrCtx.file)) {
@@ -928,12 +1154,13 @@ export function ngtscCompilePlugin(
          * Check to see if this was a direct request
          * for an external resource (styles, html).
          */
-        const isDirect = fileModules.find(
+        const directModules = fileModules.filter(
           (mod) =>
             !!mod.id &&
             mod.id.includes('?direct') &&
             isModuleForChangedResource(mod, hmrCtx.file, stylesheetRegistry),
         );
+        const isDirect = directModules[0];
         const isInline = fileModules.find(
           (mod) =>
             !!mod.id &&
@@ -943,27 +1170,32 @@ export function ngtscCompilePlugin(
         debugHmrV('resource direct/inline detection', {
           file: hmrCtx.file,
           hasDirect: !!isDirect,
-          directId: isDirect?.id,
+          directIds: directModules.map((mod) => mod.id),
           hasInline: !!isInline,
           inlineId: isInline?.id,
         });
 
         if (isDirect || isInline) {
-          if (ctx.shouldExternalizeStyles() && isDirect?.id && isDirect.file) {
-            const isComponentStyle =
-              isDirect.type === 'css' && isComponentStyleSheet(isDirect.id);
+          if (ctx.shouldExternalizeStyles() && directModules.length > 0) {
+            const directComponentStyleModules = directModules.filter(
+              (mod) =>
+                !!mod.id &&
+                !!mod.file &&
+                mod.type === 'css' &&
+                isComponentStyleSheet(mod.id),
+            );
             debugHmrV('resource direct branch', {
               file: hmrCtx.file,
-              directId: isDirect.id,
-              directType: isDirect.type,
+              directIds: directComponentStyleModules.map((mod) => mod.id),
               shouldExternalize: ctx.shouldExternalizeStyles(),
-              isComponentStyle,
+              isComponentStyle: directComponentStyleModules.length > 0,
             });
-            if (isComponentStyle) {
+            if (directComponentStyleModules.length > 0) {
               return handleDirectComponentStyleHmr({
                 server: hmrCtx.server,
                 file: hmrCtx.file,
-                directModule: isDirect,
+                directModule: directComponentStyleModules[0],
+                directModules: directComponentStyleModules,
                 fileModules,
                 stylesheetRegistry,
                 stylePreprocessor: ctx.stylePreprocessor,
@@ -973,165 +1205,175 @@ export function ngtscCompilePlugin(
           return fileModules;
         }
 
-        if (
-          ctx.shouldEnableLiveReload() &&
-          /\.(html|htm)$/.test(hmrCtx.file) &&
-          fileModules.length === 0
-        ) {
-          const ownerModules = findTemplateOwnerModules(
-            hmrCtx.server,
-            hmrCtx.file,
-          );
-          debugHmrV('template owner lookup', {
-            file: hmrCtx.file,
-            ownerCount: ownerModules.length,
-            ownerIds: ownerModules.map((mod) => mod.id),
-            hint:
-              ownerModules.length > 0
-                ? 'The external template has candidate TS owner modules that can be recompiled for HMR.'
-                : 'No TS owner modules were visible for this external template change; HMR will fall through to the generic importer path.',
-          });
-          if (ownerModules.length > 0) {
-            const ownerIds = ownerModules
-              .map((mod) => mod.id)
-              .filter(Boolean) as string[];
+        // Resolve owning TS components from Angular's compiler resource graph
+        // first (works for arbitrary templateUrl/styleUrl filenames and shared
+        // resources), then merge Vite importers and filename fallback.
+        const ownerModulesById = new Map<string, ModuleNode>();
+        const ownerIdsSet = new Set<string>();
 
-            ownerModules.forEach((mod) =>
-              hmrCtx.server.moduleGraph.invalidateModule(mod),
-            );
-
-            await hotUpdates.schedule(hmrCtx.file, ownerIds);
-
-            const updates = ownerIds.filter(
-              (id) => ctx.hmr.classNames.get(id)?.size,
-            );
-            debugHmrV('template owner recompilation result', {
-              file: hmrCtx.file,
-              ownerIds,
-              updates,
-              updateClassNames: updates.map((id) => ({
-                id,
-                classNames: [...(ctx.hmr.classNames.get(id) ?? [])],
-              })),
-              hint:
-                updates.length > 0
-                  ? 'External template recompilation produced Angular component update targets.'
-                  : 'External template recompilation completed, but no Angular component update targets were surfaced.',
+        for (const ownerFile of findCompilerResourceOwners(hmrCtx.file)) {
+          ownerIdsSet.add(ownerFile);
+          hmrCtx.server.moduleGraph
+            .getModulesByFile(ownerFile)
+            ?.forEach((mod) => {
+              if (mod.id) {
+                ownerModulesById.set(mod.id, mod);
+              }
             });
-            if (updates.length > 0) {
-              debugHmr('template owner module invalidation', {
-                file: hmrCtx.file,
-                ownerIds,
-                updateCount: updates.length,
-              });
-              updates.forEach((updateId) => {
-                for (const relativeFileId of ctx.hmr.toComponentUpdateIds(
-                  updateId,
-                )) {
-                  ctx.hmr.sendComponentUpdate(hmrCtx.server, relativeFileId);
-                }
-              });
+          const byId = hmrCtx.server.moduleGraph.getModuleById?.(ownerFile);
+          if (byId?.id) {
+            ownerModulesById.set(byId.id, byId);
+          }
+        }
 
-              return ownerModules.map((mod) => markModuleSelfAccepting(mod));
+        for (const mod of fileModules) {
+          for (const imp of mod.importers) {
+            if (imp.id) {
+              ownerIdsSet.add(imp.id);
+              ownerModulesById.set(imp.id, imp);
             }
           }
         }
 
-        const importers = fileModules.flatMap((mod) => [...mod.importers]);
-        if (importers.length === 0) return [];
-
-        importers.forEach((imp) =>
-          hmrCtx.server.moduleGraph.invalidateModule(imp),
-        );
-        await hotUpdates.schedule(
-          hmrCtx.file,
-          importers.map((imp) => imp.id as string),
-        );
-
-        // Classify after compiling: the compile is what records component
-        // class names, and the map may have been cleared since the last one.
-        const mods: ModuleNode[] = [];
-        const updates: string[] = [];
-        importers.forEach((imp) => {
-          if (
-            ctx.shouldExternalizeStyles() &&
-            imp.id &&
-            ctx.hmr.classNames.get(imp.id)?.size
-          ) {
-            updates.push(imp.id);
-          } else {
-            mods.push(imp);
+        if (ownerIdsSet.size === 0 && /\.(html|htm)$/.test(hmrCtx.file)) {
+          for (const mod of findTemplateOwnerModules(
+            hmrCtx.server,
+            hmrCtx.file,
+          )) {
+            if (mod.id) {
+              ownerIdsSet.add(mod.id);
+              ownerModulesById.set(mod.id, mod);
+            }
           }
-        });
-        debugHmrV('resource importer analysis', {
+        }
+
+        const ownerIds = [...ownerIdsSet];
+        const ownerModules = [...ownerModulesById.values()];
+        if (ownerIds.length === 0) {
+          return [];
+        }
+
+        ownerModules.forEach((mod) =>
+          hmrCtx.server.moduleGraph.invalidateModule(mod),
+        );
+        await scheduleHotUpdate(hmrCtx.file, ownerIds);
+
+        const mods: ModuleNode[] = [];
+        const componentUpdateIds: string[] = [];
+        for (const ownerId of ownerIds) {
+          const emitted =
+            outputFiles.get(normalizeEmitterLookupId(ownerId)) ??
+            fileEmitter(ownerId);
+          if (
+            ctx.shouldEnableLiveReload() &&
+            emitted?.hmrEligible &&
+            emitted.hmrUpdateCodes?.size
+          ) {
+            componentUpdateIds.push(
+              ...ctx.hmr.toComponentUpdateIds(
+                ownerId,
+                emitted.hmrUpdateCodes.keys(),
+              ),
+            );
+          } else {
+            const ownerMod = ownerModulesById.get(ownerId);
+            if (ownerMod) {
+              mods.push(ownerMod);
+            }
+          }
+        }
+        debugHmrV('resource owner analysis', {
           file: hmrCtx.file,
           fileModuleCount: fileModules.length,
-          importerCount: importers.length,
-          updates,
+          ownerIds,
+          componentUpdateIds,
           mods: mods.map((mod) => mod.id),
         });
 
-        if (updates.length > 0) {
-          debugHmr('resource importer component updates', {
+        if (componentUpdateIds.length > 0) {
+          debugHmr('resource component updates', {
             file: hmrCtx.file,
-            updateCount: updates.length,
+            updateCount: componentUpdateIds.length,
           });
-          updates.forEach((updateId) => {
-            for (const relativeFileId of ctx.hmr.toComponentUpdateIds(
-              updateId,
-            )) {
-              ctx.hmr.sendComponentUpdate(hmrCtx.server, relativeFileId);
-            }
-          });
+          for (const relativeFileId of componentUpdateIds) {
+            ctx.hmr.sendComponentUpdate(hmrCtx.server, relativeFileId);
+          }
 
-          return fileModules.map((mod) => {
-            if (mod.id === hmrCtx.file) {
-              return markModuleSelfAccepting(mod);
+          if (mods.length === 0) {
+            if (fileModules.length > 0) {
+              return fileModules.map((mod) => {
+                if (mod.id === hmrCtx.file) {
+                  return markModuleSelfAccepting(mod);
+                }
+
+                return mod;
+              });
             }
 
-            return mod;
-          });
+            return ownerModules.map((mod) => markModuleSelfAccepting(mod));
+          }
         }
 
         return mods;
       }
 
-      // clear HMR updates with a full reload
+      // clear pending HMR updates on unrecognized file changes
       debugHmr('full reload — unrecognized file type', { file: hmrCtx.file });
-      ctx.hmr.clear();
+      ctx.hmr.clearPendingUpdates();
       return hmrCtx.modules;
     },
-    resolveId(id, importer) {
-      const virtualId = resolveAngularVirtualId(id, importer, {
-        jit,
-        resolvedConfig: ctx.resolvedConfig,
-      });
-      if (virtualId !== undefined) {
-        return virtualId;
-      }
+    resolveId: {
+      filter: {
+        id: [RESOLVE_ANGULAR_VIRTUAL_ID_RE, COMPONENT_STYLE_SHEET_RE],
+      },
+      handler(id, importer) {
+        const virtualId = resolveAngularVirtualId(id, importer, {
+          jit,
+          resolvedConfig: ctx.resolvedConfig,
+          allowedVirtualRawPaths: ctx.virtualRawPaths,
+        });
+        if (virtualId !== undefined) {
+          return virtualId;
+        }
 
-      return ctx.styles.resolveComponentStyleId(id);
+        return ctx.styles.resolveComponentStyleId(id);
+      },
     },
-    async load(id) {
-      const virtualModule = await loadAngularVirtualModule(
-        this,
-        id,
-        ctx.resolvedConfig,
-      );
-      if (virtualModule !== undefined) {
-        return virtualModule;
-      }
+    load: {
+      filter: {
+        id: [LOAD_ANGULAR_VIRTUAL_ID_RE, COMPONENT_STYLE_SHEET_RE],
+      },
+      async handler(id) {
+        const virtualModule = await loadAngularVirtualModule(
+          this,
+          id,
+          ctx.resolvedConfig,
+          ctx.virtualRawPaths,
+        );
+        if (virtualModule !== undefined) {
+          return virtualModule;
+        }
 
-      return ctx.styles.loadComponentStyle(id);
+        return ctx.styles.loadComponentStyle(id);
+      },
     },
     transform: {
       filter: {
         id: {
           include: [TS_EXT_REGEX],
-          exclude: [/node_modules/, 'type=script', '@ng/component'],
+          exclude: [
+            /node_modules/,
+            'type=script',
+            '@ng/component',
+            /[?&]raw\b/,
+            COMPONENT_STYLE_SHEET_RE,
+          ],
         },
       },
       async handler(code, id) {
+        if (isComponentStyleSheet(id)) {
+          return;
+        }
         if (ctx.transformFilter && !ctx.transformFilter(code, id)) {
           return;
         }
@@ -1212,6 +1454,17 @@ export function ngtscCompilePlugin(
         }
         await hotUpdates.wait();
 
+        if (ctx.watchMode) {
+          const styleDeps = componentStyleDeps.get(
+            normalizeEmitterLookupId(id),
+          );
+          if (styleDeps) {
+            for (const dep of styleDeps) {
+              this.addWatchFile(dep);
+            }
+          }
+        }
+
         const typescriptResult = fileEmitter(id);
         if (!typescriptResult) {
           debugCompilerV('transform skip (file not emitted by Angular)', {
@@ -1222,7 +1475,7 @@ export function ngtscCompilePlugin(
           // an Angular file that should have been compiled.
           const isAngular =
             !id.includes('@ng/component') &&
-            /(Component|Directive|Pipe|Injectable|NgModule)\(/.test(code);
+            ANGULAR_DECORATOR_CALL_RE.test(code);
           debugEmit('transform emit miss', {
             id,
             normalizedId: normalizeEmitterLookupId(id),
@@ -1246,7 +1499,22 @@ export function ngtscCompilePlugin(
         }
 
         if (typescriptResult.errors && typescriptResult.errors.length > 0) {
-          this.error(`${typescriptResult.errors.join('\n')}`);
+          // Watch builds fail here too: Rollup only attaches the watch files
+          // to errors thrown while building the graph, so an error from
+          // `buildEnd` would leave the watcher without files to rebuild on.
+          const buildWatch = (this.environment?.config ?? ctx.resolvedConfig)
+            ?.build?.watch;
+          if (ctx.watchMode || buildWatch) {
+            this.error(`${typescriptResult.errors.join('\n')}`);
+          } else {
+            const environment = this.environment?.name ?? '';
+            const errors = buildErrors.get(environment) ?? new Set<string>();
+            // A Set: query variants of one file report its errors once
+            for (const error of typescriptResult.errors) {
+              errors.add(ts.flattenDiagnosticMessageText(error, '\n'));
+            }
+            buildErrors.set(environment, errors);
+          }
         }
 
         let data = typescriptResult.content ?? '';
@@ -1273,10 +1541,17 @@ export function ngtscCompilePlugin(
           templateUrls.forEach((templateUrlSet) => {
             const [templateFile, resolvedTemplateUrl] =
               templateUrlSet.split('|');
-            data = data.replace(
-              `angular:jit:template:file;${templateFile}`,
-              toVirtualRawId(resolvedTemplateUrl),
+            const virtualRawId = registerVirtualRawPath(
+              ctx.virtualRawPaths,
+              resolvedTemplateUrl,
+              ctx.resolvedConfig,
             );
+            if (virtualRawId) {
+              data = data.replace(
+                `angular:jit:template:file;${templateFile}`,
+                virtualRawId,
+              );
+            }
           });
 
           // External styles use native ?inline imports. We mark each
@@ -1348,6 +1623,7 @@ export function getFileMetadata(
   hmrEnabled?: boolean,
   disableTypeChecking?: boolean,
   classNamesMap: Map<string, Set<string>> = new Map(),
+  hmrCandidateUpdates?: ReadonlyMap<string, Map<string, string>>,
 ): (file: string) => FileMetadataResult {
   const ts = require('typescript') as typeof import('typescript');
   return (file: string): FileMetadataResult => {
@@ -1365,35 +1641,58 @@ export function getFileMetadata(
 
     const errors = diagnostics
       .filter((d) => d.category === ts.DiagnosticCategory?.Error)
-      .map((d) =>
-        typeof d.messageText === 'object'
-          ? d.messageText.messageText
-          : d.messageText,
-      );
+      .map((d) => formatDiagnostic(ts, d));
 
     const warnings = diagnostics
       .filter((d) => d.category === ts.DiagnosticCategory?.Warning)
-      .map((d) => d.messageText);
+      .map((d) => formatDiagnostic(ts, d));
 
     const hmrUpdateCodes = new Map<string, string>();
     let hmrEligible = false;
     if (hmrEnabled) {
-      for (const node of sourceFile.statements) {
-        if (ts.isClassDeclaration(node) && node.name != null) {
-          const updateCode = angularCompiler?.emitHmrUpdateModule(node);
-          if (updateCode) {
-            const className = node.name.getText();
-            hmrUpdateCodes.set(className, updateCode);
-            hmrEligible = true;
-            debugHmr('NgtscProgram emitHmrUpdateModule', { file, className });
+      if (hmrCandidateUpdates) {
+        const componentNames = new Set<string>();
+        for (const node of sourceFile.statements) {
+          if (ts.isClassDeclaration(node) && node.name != null) {
+            const meta = angularCompiler?.getMeta(node) as
+              | { isComponent?: boolean }
+              | undefined;
+            if (meta?.isComponent === true) {
+              componentNames.add(node.name.getText());
+            }
           }
         }
-      }
-
-      if (hmrUpdateCodes.size > 0) {
-        classNamesMap.set(file, new Set(hmrUpdateCodes.keys()));
+        const candidateUpdates = hmrCandidateUpdates.get(file);
+        if (candidateUpdates?.size) {
+          for (const [className, updateCode] of candidateUpdates) {
+            componentNames.add(className);
+            hmrUpdateCodes.set(className, updateCode);
+          }
+          hmrEligible = true;
+        }
+        if (componentNames.size > 0) {
+          classNamesMap.set(file, componentNames);
+        } else {
+          classNamesMap.delete(file);
+        }
       } else {
-        classNamesMap.delete(file);
+        for (const node of sourceFile.statements) {
+          if (ts.isClassDeclaration(node) && node.name != null) {
+            const updateCode = angularCompiler?.emitHmrUpdateModule(node);
+            if (updateCode) {
+              const className = node.name.getText();
+              hmrUpdateCodes.set(className, updateCode);
+              hmrEligible = true;
+              debugHmr('NgtscProgram emitHmrUpdateModule', { file, className });
+            }
+          }
+        }
+
+        if (hmrUpdateCodes.size > 0) {
+          classNamesMap.set(file, new Set(hmrUpdateCodes.keys()));
+        } else {
+          classNamesMap.delete(file);
+        }
       }
     }
 
@@ -1404,6 +1703,29 @@ export function getFileMetadata(
       hmrEligible,
     };
   };
+}
+
+/**
+ * Formats a diagnostic as `ng build` does: `file:line:col - TS2322: message`,
+ * with Angular's negative codes as `NG8002` and every message in the chain.
+ */
+function formatDiagnostic(
+  ts: typeof import('typescript'),
+  diagnostic: ts.Diagnostic,
+): string {
+  const message = ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n');
+  // Angular diagnostic codes are `-99` followed by the NG code
+  const code =
+    diagnostic.code < 0
+      ? `NG${String(-diagnostic.code).slice(2)}`
+      : `TS${diagnostic.code}`;
+  if (!diagnostic.file || diagnostic.start === undefined) {
+    return `${code}: ${message}`;
+  }
+  const { line, character } = diagnostic.file.getLineAndCharacterOfPosition(
+    diagnostic.start,
+  );
+  return `${diagnostic.file.fileName}:${line + 1}:${character + 1} - ${code}: ${message}`;
 }
 
 function getDiagnosticsForSourceFile(

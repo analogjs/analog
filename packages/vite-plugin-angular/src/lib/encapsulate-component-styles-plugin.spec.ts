@@ -1,13 +1,24 @@
 import { describe, expect, it } from 'vitest';
 import type { Plugin } from 'vite';
 import { encapsulateStyle } from '@angular/compiler';
+import {
+  loadComponentStyle,
+  resolveComponentStyleId,
+} from './angular-build-context';
 import { angular } from './angular-vite-plugin';
 import {
   encapsulationPlugin as encapsulateComponentStylesPlugin,
   encapsulateViteCssOutput,
   getComponentStyleSheetMeta,
+  getComponentStyleWrapperId,
   isComponentStyleSheet,
+  isComponentStyleWrapper,
+  isDirectComponentStyleSheet,
 } from './encapsulation-plugin';
+import {
+  AnalogStylesheetRegistry,
+  registerStylesheetContent,
+} from './stylesheet-registry';
 
 const HOST_CSS = ':host { display: block; }\n.wrapper { color: red; }';
 const COMPONENT_ID = 'ng-c3153525609';
@@ -27,6 +38,54 @@ describe('component stylesheet id helpers', () => {
     expect(isComponentStyleSheet(EMULATED_ID)).toBe(true);
     expect(isComponentStyleSheet('/src/app/card.component.scss')).toBe(false);
     expect(isComponentStyleSheet('/src/app/card.component.ts')).toBe(false);
+  });
+
+  it('detects stylesheet ids that carry ngcomp without a component id', () => {
+    expect(isComponentStyleSheet('/abc123.css?ngcomp&e=2')).toBe(true);
+    expect(isComponentStyleSheet('/abc123.css?direct&ngcomp&e=3')).toBe(true);
+    expect(isComponentStyleSheet('/abc123.css?e=2&ngcomp')).toBe(true);
+    expect(isComponentStyleSheet('/abc123.css?ngcompat=1')).toBe(false);
+    expect(isComponentStyleSheet('/abc123.css?x=ngcomp&e=2')).toBe(false);
+  });
+
+  it('derives the wrapper id from a direct stylesheet id with or without a component id', () => {
+    expect(isDirectComponentStyleSheet('/abc123.css?direct&ngcomp&e=2')).toBe(
+      true,
+    );
+    expect(isDirectComponentStyleSheet(EMULATED_ID)).toBe(true);
+    expect(isDirectComponentStyleSheet('/abc123.css?direct&ngcompat=1')).toBe(
+      false,
+    );
+    expect(isComponentStyleWrapper('/abc123.css?ngcomp&e=2')).toBe(true);
+    expect(isComponentStyleWrapper('/abc123.css?ngcomp=ng-c1&e=0')).toBe(true);
+    expect(isComponentStyleWrapper('/abc123.css?direct&ngcomp&e=2')).toBe(
+      false,
+    );
+    expect(isComponentStyleWrapper('/abc123.css?ngcompat=1')).toBe(false);
+    expect(getComponentStyleWrapperId('/abc123.css')).toBe('/abc123.css');
+    expect(getComponentStyleWrapperId('/abc123.css?direct&ngcomp&e=2')).toBe(
+      '/abc123.css?ngcomp&e=2',
+    );
+    expect(getComponentStyleWrapperId(EMULATED_ID)).toBe(
+      `/src/app/card.component.scss?ngcomp=${COMPONENT_ID}&e=0`,
+    );
+  });
+
+  it('serves a stylesheet requested without a component id', () => {
+    const registry = new AnalogStylesheetRegistry();
+    const stylesheetId = registerStylesheetContent(registry, {
+      code: '.demo { color: red; }',
+      containingFile: '/project/src/app/demo.component.ts',
+      className: 'DemoComponent',
+      order: 0,
+      inlineStylesExtension: 'css',
+    });
+    const request = `/${stylesheetId}?ngcomp&e=2`;
+
+    expect(resolveComponentStyleId(request, registry)).toBe(
+      '/project/src/app/demo.component.ts.DemoComponent-0.css?ngcomp&e=2',
+    );
+    expect(loadComponentStyle(request, registry)).toBe('.demo { color: red; }');
   });
 
   it('maps Angular ViewEncapsulation numbers from the e query param', () => {

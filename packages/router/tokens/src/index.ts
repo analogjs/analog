@@ -27,20 +27,22 @@ export type ServerContext = {
 };
 
 export const REQUEST: InjectionToken<ServerRequest> =
-  new InjectionToken<ServerRequest>('@analogjs/router Server Request');
+  /* @__PURE__ */ new InjectionToken<ServerRequest>(
+    '@analogjs/router Server Request',
+  );
 export const RESPONSE: InjectionToken<ServerResponse> =
-  new InjectionToken<ServerResponse>('@analogjs/router Server Response');
-export const BASE_URL: InjectionToken<string> = new InjectionToken<string>(
-  '@analogjs/router Base URL',
-);
+  /* @__PURE__ */ new InjectionToken<ServerResponse>(
+    '@analogjs/router Server Response',
+  );
+export const BASE_URL: InjectionToken<string> =
+  /* @__PURE__ */ new InjectionToken<string>('@analogjs/router Base URL');
 export const INTERNAL_FETCH: InjectionToken<ServerInternalFetch> =
-  new InjectionToken<ServerInternalFetch>(
+  /* @__PURE__ */ new InjectionToken<ServerInternalFetch>(
     '@analogjs/router Internal Server Fetch',
   );
 
-export const API_PREFIX: InjectionToken<string> = new InjectionToken<string>(
-  '@analogjs/router API Prefix',
-);
+export const API_PREFIX: InjectionToken<string> =
+  /* @__PURE__ */ new InjectionToken<string>('@analogjs/router API Prefix');
 
 export function injectRequest(): ServerRequest | null {
   return inject(REQUEST, { optional: true });
@@ -62,9 +64,8 @@ export function injectAPIPrefix(): string {
   return inject(API_PREFIX);
 }
 
-export const LOCALE: InjectionToken<string> = new InjectionToken<string>(
-  '@analogjs/router Locale',
-);
+export const LOCALE: InjectionToken<string> =
+  /* @__PURE__ */ new InjectionToken<string>('@analogjs/router Locale');
 
 export function injectLocale(): string | null {
   assertInInjectionContext(injectLocale);

@@ -69,6 +69,18 @@ export function walkOxc(node: any, visit: (node: any) => boolean): void {
   }
 }
 
+/**
+ * Unwrap TSParameterProperty and AssignmentPattern wrappers on a constructor
+ * parameter to reach the binding node that carries `typeAnnotation`.
+ */
+export function unwrapConstructorParam(param: any): any {
+  let node = param?.type === 'TSParameterProperty' ? param.parameter : param;
+  if (node?.type === 'AssignmentPattern') {
+    node = node.left;
+  }
+  return node;
+}
+
 /** Unwrap forwardRef(() => X) to X for OXC AST nodes. Returns the original node if not a forwardRef call. */
 export function unwrapForwardRefOxc(node: any): any {
   if (
@@ -133,7 +145,11 @@ export function resolveSyntheticImportSpecifier(
   // their file path is not a usable relative import target, so defer to the
   // module/tuple specifier the consumer already imports from.
   if (entry.fileName && !entry.fileName.endsWith('.d.ts')) {
-    if (entry.fileName === currentFileName) return undefined;
+    if (
+      entry.fileName.replace(/\\/g, '/') === currentFileName.replace(/\\/g, '/')
+    ) {
+      return undefined;
+    }
     return deriveRelativeImportPath(currentFileName, entry.fileName);
   }
   return fallbackSpecifier;

@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { createRouteFileDiscovery } from './route-file-discovery.js';
+import {
+  contentGlob,
+  createRouteFileDiscovery,
+  pageGlobs,
+  serverGlob,
+} from './route-file-discovery.js';
 
 describe('createRouteFileDiscovery', () => {
   const discovery = createRouteFileDiscovery({
@@ -161,5 +166,46 @@ describe('watcher scope', () => {
     expect(
       discovery.isAppLocal('/apps/app-extra/src/app/pages/about.page.ts'),
     ).toBe(false);
+  });
+
+  it('classifies app-local files when root is filesystem root', () => {
+    const discovery = createRouteFileDiscovery({
+      root: '/',
+      workspaceRoot: '/',
+      additionalPagesDirs: [],
+      additionalContentDirs: [],
+    });
+    expect(
+      discovery.getDiscoveredFileKind('/src/app/pages/about.page.ts'),
+    ).toBe('route');
+    expect(discovery.getDiscoveredFileKind('/src/content/post.md')).toBe(
+      'content',
+    );
+    expect(
+      discovery.getDiscoveredFileKind('/src/app/pages/about.server.ts'),
+    ).toBe('server');
+  });
+});
+
+describe('glob builders', () => {
+  it('normalizes directory paths before escaping glob characters', () => {
+    const rawDir = '/workspace/@acme/tmp/../app(qa)/src';
+
+    expect(pageGlobs(rawDir)).toEqual([
+      '/workspace/@acme/app\\(qa\\)/src/**/*.page.ts',
+      '/workspace/@acme/app\\(qa\\)/src/**/*.page.tsrx',
+    ]);
+    expect(contentGlob(rawDir)).toBe(
+      '/workspace/@acme/app\\(qa\\)/src/**/*.md',
+    );
+    expect(serverGlob(rawDir)).toBe(
+      '/workspace/@acme/app\\(qa\\)/src/**/*.server.ts',
+    );
+
+    if (process.platform === 'win32') {
+      expect(serverGlob('C:\\work\\@acme\\app(qa)\\src')).toBe(
+        'C:/work/@acme/app\\(qa\\)/src/**/*.server.ts',
+      );
+    }
   });
 });

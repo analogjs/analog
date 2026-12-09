@@ -232,7 +232,9 @@ describe('angular hmr style preprocessing', () => {
           inline: false,
         },
       );
-      expect(await plugin.load(`${externalId}?ngcomp=ng-c123&e=0`)).toBe(
+      const loadHook =
+        typeof plugin.load === 'function' ? plugin.load : plugin.load.handler;
+      expect(await loadHook(`${externalId}?ngcomp=ng-c123&e=0`)).toBe(
         '/* /project/src/app/demo.component.css */\n.demo { color: red; }',
       );
 
@@ -248,9 +250,9 @@ describe('angular hmr style preprocessing', () => {
 
       expect(stylePreprocessor).toHaveBeenCalledWith(
         '.demo { display: grid; }',
-        '/project/src/app/demo.component.css',
+        '/project/src/app/demo.component.ts.DemoComponent-1.css',
         {
-          filename: '/project/src/app/demo.component.css',
+          filename: '/project/src/app/demo.component.ts.DemoComponent-1.css',
           containingFile: '/project/src/app/demo.component.ts',
           resourceFile: undefined,
           className: 'DemoComponent',
@@ -258,8 +260,8 @@ describe('angular hmr style preprocessing', () => {
           inline: true,
         },
       );
-      expect(await plugin.load(`${inlineId}?ngcomp=ng-c123&e=0`)).toBe(
-        '/* /project/src/app/demo.component.css */\n.demo { display: grid; }',
+      expect(await loadHook(`${inlineId}?ngcomp=ng-c123&e=0`)).toBe(
+        '/* /project/src/app/demo.component.ts.DemoComponent-1.css */\n.demo { display: grid; }',
       );
 
       // preprocessCSS is NOT called during compilation; Vite processes
@@ -293,7 +295,9 @@ describe('angular hmr style preprocessing', () => {
     );
 
     expect(preprocessCSSMock).not.toHaveBeenCalled();
-    expect(await plugin.load(`${stylesheetId}?ngcomp=ng-c123&e=0`)).toBe(
+    const loadHook =
+      typeof plugin.load === 'function' ? plugin.load : plugin.load.handler;
+    expect(await loadHook(`${stylesheetId}?ngcomp=ng-c123&e=0`)).toBe(
       '@reference "../styles/tailwind.css";\n.demo { @apply sa:text-red-500; }',
     );
   });
@@ -330,9 +334,9 @@ describe('angular hmr style preprocessing', () => {
 
       expect(preprocessStylesheet).toHaveBeenCalledWith(
         '.demo { color: red; }',
-        '/project/src/app/demo.component.css',
+        '/project/src/app/demo.component.ts.DemoComponent-1.css',
         {
-          filename: '/project/src/app/demo.component.css',
+          filename: '/project/src/app/demo.component.ts.DemoComponent-1.css',
           containingFile: '/project/src/app/demo.component.ts',
           resourceFile: undefined,
           className: 'DemoComponent',
@@ -340,8 +344,10 @@ describe('angular hmr style preprocessing', () => {
           inline: true,
         },
       );
-      expect(await plugin.load(`${initialId}?ngcomp=ng-c123&e=0`)).toBe(
-        '/* /project/src/app/demo.component.css DemoComponent 1 */\n.demo { color: red; }',
+      const loadHook =
+        typeof plugin.load === 'function' ? plugin.load : plugin.load.handler;
+      expect(await loadHook(`${initialId}?ngcomp=ng-c123&e=0`)).toBe(
+        '/* /project/src/app/demo.component.ts.DemoComponent-1.css DemoComponent 1 */\n.demo { color: red; }',
       );
 
       preprocessStylesheet.mockClear();
@@ -356,9 +362,9 @@ describe('angular hmr style preprocessing', () => {
 
       expect(preprocessStylesheet).toHaveBeenCalledWith(
         '.demo { color: blue; }',
-        '/project/src/app/demo.component.css',
+        '/project/src/app/demo.component.ts.DemoComponent-1.css',
         {
-          filename: '/project/src/app/demo.component.css',
+          filename: '/project/src/app/demo.component.ts.DemoComponent-1.css',
           containingFile: '/project/src/app/demo.component.ts',
           resourceFile: undefined,
           className: 'DemoComponent',
@@ -366,8 +372,8 @@ describe('angular hmr style preprocessing', () => {
           inline: true,
         },
       );
-      expect(await plugin.load(`${updatedId}?ngcomp=ng-c123&e=0`)).toBe(
-        '/* /project/src/app/demo.component.css DemoComponent 1 */\n.demo { color: blue; }',
+      expect(await loadHook(`${updatedId}?ngcomp=ng-c123&e=0`)).toBe(
+        '/* /project/src/app/demo.component.ts.DemoComponent-1.css DemoComponent 1 */\n.demo { color: blue; }',
       );
     },
   );

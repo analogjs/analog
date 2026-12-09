@@ -1,6 +1,6 @@
 {
   "name": "analogjs-platform",
-  "version": "3.0.1",
+  "version": "3.1.0-beta.36",
   "license": "MIT",
   "type": "module",
   "scripts": {
@@ -134,7 +134,7 @@
     "@storybook/addon-links": "catalog:",
     "@storybook/addon-vitest": "catalog:",
     "@storybook/angular": "catalog:",
-    "@storybook/builder-vite": "catalog:peerStorybook10",
+    "@storybook/builder-vite": "catalog:",
     "@swc-node/register": "catalog:",
     "@swc/core": "catalog:",
     "@swc/helpers": "catalog:",
@@ -185,7 +185,6 @@
     "marked-shiki": "catalog:",
     "md4x": "catalog:",
     "minimist": "catalog:",
-    "ng-packagr": "catalog:",
     "nitro": "catalog:",
     "nitropack": "catalog:nitroV2",
     "nx": "catalog:",

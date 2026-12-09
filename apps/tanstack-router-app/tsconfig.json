@@ -1,0 +1,30 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "files": [],
+  "references": [
+    {
+      "path": "../../packages/tanstack-angular-router"
+    },
+    {
+      "path": "../../packages/tanstack-angular-router-devtools"
+    },
+    {
+      "path": "../../packages/tanstack-angular-start"
+    },
+    {
+      "path": "../../packages/tanstack-angular-start-client"
+    },
+    {
+      "path": "../../packages/tanstack-angular-start-server"
+    },
+    {
+      "path": "../../packages/vitest-angular"
+    },
+    {
+      "path": "./tsconfig.app.json"
+    },
+    {
+      "path": "./tsconfig.spec.json"
+    }
+  ]
+}

@@ -1,50 +1,22 @@
 {
   "name": "@analogjs/router",
-  "version": "3.0.1",
+  "version": "3.1.0-beta.36",
   "description": "Filesystem-based routing for Angular",
   "type": "module",
+  "sideEffects": false,
   "author": "Brandon Roberts <robertsbt@gmail.com>",
   "exports": {
-    ".": {
-      "types": "./dist/types/src/index.d.ts",
-      "import": "./dist/fesm2022/analogjs-router.mjs",
-      "default": "./dist/fesm2022/analogjs-router.mjs"
-    },
-    "./content": {
-      "types": "./dist/types/content/src/index.d.ts",
-      "import": "./dist/fesm2022/analogjs-router-content.mjs",
-      "default": "./dist/fesm2022/analogjs-router-content.mjs"
-    },
-    "./i18n": {
-      "types": "./dist/types/i18n/src/index.d.ts",
-      "import": "./dist/fesm2022/analogjs-router-i18n.mjs",
-      "default": "./dist/fesm2022/analogjs-router-i18n.mjs"
-    },
-    "./tanstack-query": {
-      "types": "./dist/types/tanstack-query/src/index.d.ts",
-      "import": "./dist/fesm2022/analogjs-router-tanstack-query.mjs",
-      "default": "./dist/fesm2022/analogjs-router-tanstack-query.mjs"
-    },
-    "./tanstack-query/server": {
-      "types": "./dist/types/tanstack-query/server/src/index.d.ts",
-      "import": "./dist/fesm2022/analogjs-router-tanstack-query-server.mjs",
-      "default": "./dist/fesm2022/analogjs-router-tanstack-query-server.mjs"
-    },
-    "./server": {
-      "types": "./dist/types/server/src/index.d.ts",
-      "import": "./dist/fesm2022/analogjs-router-server.mjs",
-      "default": "./dist/fesm2022/analogjs-router-server.mjs"
-    },
-    "./server/actions": {
-      "types": "./dist/types/server/actions/src/index.d.ts",
-      "import": "./dist/fesm2022/analogjs-router-server-actions.mjs",
-      "default": "./dist/fesm2022/analogjs-router-server-actions.mjs"
-    },
-    "./tokens": {
-      "types": "./dist/types/tokens/src/index.d.ts",
-      "import": "./dist/fesm2022/analogjs-router-tokens.mjs",
-      "default": "./dist/fesm2022/analogjs-router-tokens.mjs"
-    },
+    ".": "./src/index.ts",
+    "./content": "./content/src/index.ts",
+    "./content/signals": "./content/signals/src/index.ts",
+    "./i18n": "./i18n/src/index.ts",
+    "./tanstack-query": "./tanstack-query/src/index.ts",
+    "./tanstack-query/signals": "./tanstack-query/signals/src/index.ts",
+    "./tanstack-query/server": "./tanstack-query/server/src/index.ts",
+    "./server": "./server/src/index.ts",
+    "./server/actions": "./server/actions/src/index.ts",
+    "./signals": "./signals/src/index.ts",
+    "./tokens": "./tokens/src/index.ts",
     "./package.json": {
       "default": "./package.json"
     }
@@ -85,6 +57,9 @@
     "@angular/platform-server": {
       "optional": true
     },
+    "@angular/router": {
+      "optional": true
+    },
     "@standard-schema/spec": {
       "optional": true
     },
@@ -123,6 +98,8 @@
   },
   "publishConfig": {
     "access": "public",
-    "provenance": true
+    "provenance": true,
+    "directory": "dist",
+    "linkDirectory": true
   }
 }

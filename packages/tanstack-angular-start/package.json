@@ -1,0 +1,94 @@
+{
+  "name": "@analogjs/tanstack-angular-start",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Full-stack TanStack Start framework adapter for Angular",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "peerDependencies": {
+    "@angular/common": ">=20.0.0",
+    "@angular/core": ">=20.0.0",
+    "@angular/platform-browser": ">=20.0.0",
+    "@angular/platform-server": ">=20.0.0",
+    "@analogjs/tanstack-angular-router": "*",
+    "vite": ">=6.0.0"
+  },
+  "peerDependenciesMeta": {
+    "vite": {
+      "optional": true
+    }
+  },
+  "dependencies": {
+    "@analogjs/tanstack-angular-start-client": "workspace:*",
+    "@analogjs/tanstack-angular-start-server": "workspace:*",
+    "@tanstack/router-core": "catalog:",
+    "@tanstack/start-client-core": "catalog:",
+    "@tanstack/start-plugin-core": "catalog:",
+    "@tanstack/start-server-core": "catalog:"
+  },
+  "devDependencies": {
+    "@analogjs/tanstack-angular-router": "workspace:*",
+    "@analogjs/vite-plugin-angular": "workspace:*",
+    "@analogjs/vitest-angular": "workspace:*",
+    "@tanstack/router-generator": "catalog:",
+    "@tanstack/router-plugin": "catalog:",
+    "@tanstack/start-storage-context": "catalog:",
+    "typescript": "catalog:"
+  },
+  "exports": {
+    "./package.json": {
+      "default": "./package.json"
+    },
+    ".": {
+      "types": "./dist/src/index.d.ts",
+      "import": "./dist/src/index.js",
+      "default": "./dist/src/index.js"
+    },
+    "./client": {
+      "types": "./dist/src/client.d.ts",
+      "import": "./dist/src/client.js",
+      "default": "./dist/src/client.js"
+    },
+    "./server": {
+      "types": "./dist/src/server.d.ts",
+      "import": "./dist/src/server.js",
+      "default": "./dist/src/server.js"
+    },
+    "./client-rpc": {
+      "types": "./dist/src/client-rpc.d.ts",
+      "import": "./dist/src/client-rpc.js",
+      "default": "./dist/src/client-rpc.js"
+    },
+    "./server-rpc": {
+      "types": "./dist/src/server-rpc.d.ts",
+      "import": "./dist/src/server-rpc.js",
+      "default": "./dist/src/server-rpc.js"
+    },
+    "./ssr-rpc": {
+      "types": "./dist/src/ssr-rpc.d.ts",
+      "import": "./dist/src/ssr-rpc.js",
+      "default": "./dist/src/ssr-rpc.js"
+    },
+    "./plugin/vite": {
+      "types": "./dist/src/plugin/vite.d.ts",
+      "import": "./dist/src/plugin/vite.js",
+      "default": "./dist/src/plugin/vite.js"
+    },
+    "./server-only": {
+      "types": "./dist/src/server-only.d.ts",
+      "import": "./dist/src/server-only.js",
+      "default": "./dist/src/server-only.js"
+    },
+    "./client-only": {
+      "types": "./dist/src/client-only.d.ts",
+      "import": "./dist/src/client-only.js",
+      "default": "./dist/src/client-only.js"
+    },
+    "./server-entry": {
+      "types": "./dist/src/default-entry/server.d.ts",
+      "import": "./dist/src/default-entry/server.js",
+      "default": "./dist/src/default-entry/server.js"
+    }
+  }
+}

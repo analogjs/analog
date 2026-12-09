@@ -17,22 +17,47 @@ interface AngularMemoryPluginOptions {
   external?: string[];
 }
 
+interface VitestConfigureContext {
+  defineCacheKeyGenerator?: (
+    callback: (context: {
+      id: string;
+      sourceCode: string;
+    }) => false | undefined,
+  ) => void;
+  experimental_defineCacheKeyGenerator?: (
+    callback: (context: {
+      id: string;
+      sourceCode: string;
+    }) => false | undefined,
+  ) => void;
+}
+
 export async function createAngularMemoryPlugin(
   options: AngularMemoryPluginOptions,
 ): Promise<{
   name: string;
   enforce: string;
   config: (userConfig: any) => void;
+  configureVitest: (context: VitestConfigureContext) => void;
   resolveId: (source: string, importer: string) => Promise<string | undefined>;
   load: (id: string) => { code: string; map: string | undefined } | undefined;
 }> {
-  const { normalizePath } = await (Function(
-    'return import("vite")',
-  )() as Promise<typeof import('vite')>);
+  const { normalizePath } = await import('vite');
   const { outputFiles, external } = options;
   let config;
   let projectRoot: string;
   const workspaceRoot = options?.workspaceRoot || process.cwd();
+
+  const getRelativeOutputKey = (id: string): string => {
+    const [file] = id.split('?', 1);
+    return (
+      'spec-' +
+      normalizePath(relative(projectRoot ?? workspaceRoot, file))
+        .replace('.ts', '.js')
+        .replace(/^[./]+/, '_')
+        .replace(/\//g, '-')
+    );
+  };
 
   return {
     name: 'vite:angular-memory',
@@ -41,6 +66,21 @@ export async function createAngularMemoryPlugin(
     config(userConfig: any) {
       config = userConfig;
       projectRoot = resolve(workspaceRoot, config.root || '.');
+    },
+    configureVitest(vitestContext: VitestConfigureContext) {
+      const registerCacheKeyGenerator =
+        vitestContext.defineCacheKeyGenerator ??
+        vitestContext.experimental_defineCacheKeyGenerator;
+      if (typeof registerCacheKeyGenerator !== 'function') {
+        return;
+      }
+
+      registerCacheKeyGenerator(({ id }) => {
+        if (outputFiles.has(getRelativeOutputKey(id)) || outputFiles.has(id)) {
+          return false;
+        }
+        return undefined;
+      });
     },
     async resolveId(source: string, importer: string) {
       // Prevent vite from resolving an explicit external dependency (`externalDependencies` option)
@@ -75,13 +115,7 @@ export async function createAngularMemoryPlugin(
       return;
     },
     load(id: string) {
-      const [file] = id.split('?', 1);
-      const relativeFile =
-        'spec-' +
-        normalizePath(relative(projectRoot, file))
-          .replace('.ts', '.js')
-          .replace(/^[./]+/, '_')
-          .replace(/\//g, '-');
+      const relativeFile = getRelativeOutputKey(id);
 
       const codeContents =
         outputFiles.get(relativeFile)?.contents ||

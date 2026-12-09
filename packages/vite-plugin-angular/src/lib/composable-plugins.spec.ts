@@ -3,13 +3,20 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { createServer, normalizePath, resolveConfig, type Plugin } from 'vite';
+import {
+  createFilter,
+  createServer,
+  normalizePath,
+  resolveConfig,
+  type Plugin,
+} from 'vite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { angular, angularCompilationPlugin } from '../index.js';
@@ -124,18 +131,22 @@ describe('composable Angular Vite plugins', () => {
 
       const reloadA = liveReloadPlugin(ctxA);
       const reloadB = liveReloadPlugin(ctxB);
+      const loadA =
+        typeof reloadA.load === 'function'
+          ? reloadA.load
+          : (reloadA.load as any).handler;
+      const loadB =
+        typeof reloadB.load === 'function'
+          ? reloadB.load
+          : (reloadB.load as any).handler;
 
       const reqA = `\0file:///@ng/component?c=${encodeURIComponent(`${fileA}@AComponent`)}`;
       const reqB = `\0file:///@ng/component?c=${encodeURIComponent(`${fileB}@BComponent`)}`;
 
-      expect((reloadA.load as any)(reqA, { ssr: true })).toBe(
-        'export const a = 1;',
-      );
-      expect((reloadA.load as any)(reqB, { ssr: true })).toBe('');
-      expect((reloadB.load as any)(reqB, { ssr: true })).toBe(
-        'export const b = 2;',
-      );
-      expect((reloadB.load as any)(reqA, { ssr: true })).toBe('');
+      expect(loadA(reqA, { ssr: true })).toBe('export const a = 1;');
+      expect(loadA(reqB, { ssr: true })).toBe('');
+      expect(loadB(reqB, { ssr: true })).toBe('export const b = 2;');
+      expect(loadB(reqA, { ssr: true })).toBe('');
 
       // Clearing ctxA must not wipe ctxB's HMR registry
       ctxA.hmr.clear();
@@ -269,32 +280,35 @@ describe('composable Angular Vite plugins', () => {
       );
       (plugin.configResolved as any)(resolvedConfig);
 
+      const resolveId =
+        typeof plugin.resolveId === 'function'
+          ? plugin.resolveId
+          : (plugin.resolveId as any).handler;
+      const load =
+        typeof plugin.load === 'function'
+          ? plugin.load
+          : (plugin.load as any).handler;
+
       // .html?raw rewrite + load
-      const rawId = (plugin.resolveId as any)(
-        './card.component.html?raw',
-        tsFile,
-      );
+      const rawId = resolveId('./card.component.html?raw', tsFile);
       expect(rawId).toBeDefined();
-      const loadedRaw = await (plugin.load as any).call(
-        { addWatchFile: vi.fn() },
-        rawId,
-      );
+      const loadedRaw = await load.call({ addWatchFile: vi.fn() }, rawId);
       expect(loadedRaw).toContain('<div class=\\"card\\">Hello</div>');
 
       // angular:jit:template:file rewrite + load
-      const jitTplId = (plugin.resolveId as any)(
+      const jitTplId = resolveId(
         'angular:jit:template:file;./card.component.html',
         tsFile,
       );
-      const jitTplResolved = (plugin.resolveId as any)(jitTplId, tsFile);
-      const loadedJitTpl = await (plugin.load as any).call(
+      const jitTplResolved = resolveId(jitTplId, tsFile);
+      const loadedJitTpl = await load.call(
         { addWatchFile: vi.fn() },
         jitTplResolved,
       );
       expect(loadedJitTpl).toContain('Hello');
 
       // angular:jit:style:file marks style path safe and delegates to ?inline
-      const jitStyleId = (plugin.resolveId as any)(
+      const jitStyleId = resolveId(
         'angular:jit:style:file;./card.component.scss',
         tsFile,
       );
@@ -305,7 +319,7 @@ describe('composable Angular Vite plugins', () => {
       ).toContain(normalizePath(scssFile));
 
       // Vitest load fallback marks un-resolved ?inline style paths safe and returns undefined
-      const fallbackResult = await (plugin.load as any).call(
+      const fallbackResult = await load.call(
         { addWatchFile: vi.fn() },
         `${fallbackScssFile}?inline`,
       );
@@ -601,6 +615,142 @@ export class HelloComponent {}
 
       expect(existsSync(dtsPath)).toBe(true);
       expect(readFileSync(dtsPath, 'utf-8')).toContain('"v2"');
+    }, 30_000);
+
+    /**
+     * A build-mode ngtsc compilation of a component with a strict template error
+     * and a file with a chained TypeScript error
+     */
+    async function setUpDiagnosticsBuild(build: Record<string, unknown>) {
+      vi.stubEnv('NODE_ENV', 'production');
+      vi.stubEnv('VITEST', '');
+
+      // The real path: TypeScript names files by it (`/var` is a symlink on macOS)
+      const root = realpathSync(makeTempDir('analog-ngtsc-build-diagnostics-'));
+      symlinkSync(
+        resolve(import.meta.dirname, '../../../../node_modules'),
+        join(root, 'node_modules'),
+        'junction',
+      );
+      mkdirSync(join(root, 'src'), { recursive: true });
+      const tsconfig = join(root, 'tsconfig.app.json');
+      const componentFile = join(root, 'src', 'app.component.ts');
+      const handlerFile = join(root, 'src', 'handler.ts');
+
+      writeFileSync(
+        componentFile,
+        `import { Component, input } from '@angular/core';
+
+@Component({ selector: 'app-child', template: '{{ flag() }}' })
+export class ChildComponent {
+  readonly flag = input.required<boolean>();
+}
+
+@Component({
+  selector: 'app-root',
+  imports: [ChildComponent],
+  template: \`<app-child [flag]="'not a boolean'" />\`,
+})
+export class AppComponent {}
+`,
+        'utf-8',
+      );
+      writeFileSync(
+        handlerFile,
+        'export const handler: (value: string) => void = (value: number) => {};\n',
+        'utf-8',
+      );
+      writeFileSync(
+        tsconfig,
+        JSON.stringify({
+          compilerOptions: {
+            target: 'es2022',
+            module: 'esnext',
+            moduleResolution: 'bundler',
+            strict: true,
+            skipLibCheck: true,
+            types: [],
+          },
+          angularCompilerOptions: { strictTemplates: true },
+          files: ['src/app.component.ts', 'src/handler.ts'],
+        }),
+        'utf-8',
+      );
+
+      const ctx = createAngularBuildContext({
+        tsconfig,
+        workspaceRoot: root,
+        jit: false,
+        disableTypeChecking: false,
+      });
+      const compiler = ngtscCompilePlugin(ctx);
+
+      const inlineConfig = {
+        configFile: false as const,
+        root,
+        mode: 'production',
+        build: { outDir: 'dist', ...build },
+      };
+      await (compiler.config as any)(inlineConfig, {
+        command: 'build',
+        mode: 'production',
+      });
+      const resolved = await resolveConfig(inlineConfig, 'build', 'production');
+      await (compiler.configResolved as any)(resolved);
+
+      const pluginContext = {
+        addWatchFile: vi.fn(),
+        environment: undefined,
+        warn: vi.fn(),
+        error: (message: string) => {
+          throw new Error(message);
+        },
+      };
+      await (compiler.buildStart as any).call(pluginContext);
+
+      return {
+        componentFile,
+        handlerFile,
+        transform: (id: string) =>
+          (compiler.transform as any).handler.call(
+            pluginContext,
+            readFileSync(id.replace(/\?.*/, ''), 'utf-8'),
+            id,
+          ),
+        buildEnd: () => (compiler.buildEnd as any).call(pluginContext),
+      };
+    }
+
+    it('reports the type errors of every file at buildEnd with their location, code and full message', async () => {
+      const { componentFile, handlerFile, transform, buildEnd } =
+        await setUpDiagnosticsBuild({});
+
+      // No transform fails: the build reports every error at the end, and a
+      // query variant of a file doesn't report its errors twice
+      for (const id of [componentFile, handlerFile, `${handlerFile}?variant`]) {
+        await transform(id);
+      }
+
+      const result = buildEnd();
+      await expect(result).rejects.toThrow('2 TypeScript/Angular error(s)');
+      const message = await result.catch((error: Error) => error.message);
+      expect(message).toContain(
+        `${normalizePath(componentFile)}:11:26 - TS2322: Type 'string' is not assignable to type 'boolean'.`,
+      );
+      expect(message).toContain(`${normalizePath(handlerFile)}:1:14 - TS2322:`);
+      // The whole message chain, not just its first line
+      expect(message).toContain("Types of parameters 'value' and 'value'");
+    }, 30_000);
+
+    it('fails the transform of the first file with type errors in a watch build', async () => {
+      const { componentFile, transform, buildEnd } =
+        await setUpDiagnosticsBuild({ watch: {} });
+
+      // Rollup only watches the files of an error thrown while building the graph
+      await expect(transform(componentFile)).rejects.toThrow(
+        `${normalizePath(componentFile)}:11:26 - TS2322:`,
+      );
+      await expect(buildEnd()).resolves.toBeUndefined();
     }, 30_000);
 
     it('skips redundant Vitest sourcemap OXC re-transform for files already emitted by fastCompilePlugin', async () => {
@@ -1059,5 +1209,167 @@ export class App {
         debugHmrV.enabled = prevEnabled;
       }
     });
+
+    it('uses unique synthetic inline stylesheet paths in AngularBuildContext without corrupting .ts ancestor directories', async () => {
+      const ctx = createAngularBuildContext({
+        inlineStylesExtension: 'scss',
+        jit: false,
+      });
+      const eagerTransform = vi
+        .fn()
+        .mockResolvedValue({ code: '.inline { color: blue; }' });
+
+      const result = await ctx.styles.transformStylesheet({
+        data: '.inline { color: blue; }',
+        containingFile: '/work/my.tsapp/src/demo.component.ts',
+        className: 'DemoComponent',
+        order: 1,
+        eagerTransform,
+      });
+
+      expect(eagerTransform).toHaveBeenCalledWith(
+        '.inline { color: blue; }',
+        '/work/my.tsapp/src/demo.component.ts.DemoComponent-1.scss?direct',
+      );
+      expect(result).toEqual({
+        content: '.inline { color: blue; }',
+        externalized: false,
+      });
+    });
+
+    it('excludes synthetic inline component stylesheet IDs from ngtsc and compilation-api TS transforms', async () => {
+      const syntheticIds = [
+        '/project/src/app/demo.component.ts.DemoComponent-0.css?direct&ngcomp=ng-c1&e=0',
+        '/project/src/app/demo.component.ts.DemoComponent-0.css?ngcomp=ng-c1&e=0',
+        '/work/my.ts/src/demo.component.css?direct&ngcomp=ng-c1&e=0',
+      ];
+      const plugins = [
+        ngtscCompilePlugin(createAngularBuildContext({ jit: false })),
+        compilationApiPlugin(createAngularBuildContext({ jit: false })),
+      ];
+
+      for (const plugin of plugins) {
+        const transform = plugin.transform as {
+          filter: { id: { include: RegExp[]; exclude: (RegExp | string)[] } };
+          handler: (code: string, id: string) => Promise<unknown>;
+        };
+        const matchesFilter = createFilter(
+          transform.filter.id.include,
+          transform.filter.id.exclude,
+        );
+
+        expect(matchesFilter('/project/src/app/demo.component.ts')).toBe(true);
+        for (const id of syntheticIds) {
+          expect(matchesFilter(id)).toBe(false);
+          await expect(
+            transform.handler('.inline { color: blue; }', id),
+          ).resolves.toBeUndefined();
+        }
+      }
+    });
+  });
+
+  describe('config() env.mode fallback (#2962)', () => {
+    function createLibFixture(): {
+      root: string;
+      devTsconfig: string;
+      prodTsconfig: string;
+    } {
+      const root = makeTempDir('analog-env-mode-');
+      const devTsconfig = resolve(root, 'tsconfig.lib.json');
+      const prodTsconfig = resolve(root, 'tsconfig.lib.prod.json');
+      writeFileSync(devTsconfig, JSON.stringify({ compilerOptions: {} }));
+      writeFileSync(prodTsconfig, JSON.stringify({ compilerOptions: {} }));
+      return { root, devTsconfig, prodTsconfig };
+    }
+
+    it('falls back to env.mode in AngularBuildContext.initConfig and preserves explicit config.mode precedence', () => {
+      const { root, devTsconfig, prodTsconfig } = createLibFixture();
+
+      vi.stubEnv('NODE_ENV', 'development');
+      vi.stubEnv('VITEST', '');
+      const prodCtx = createAngularBuildContext({
+        workspaceRoot: root,
+        jit: false,
+      });
+      const prodRes = prodCtx.initConfig(
+        { root, build: { lib: { entry: 'index.ts' } } },
+        { command: 'build', mode: 'production' },
+      );
+      expect(prodRes.isProd).toBe(true);
+      expect(prodCtx.resolveTsConfigPath()).toBe(prodTsconfig);
+
+      vi.stubEnv('NODE_ENV', 'production');
+      const devCtx = createAngularBuildContext({
+        workspaceRoot: root,
+        jit: false,
+      });
+      const devRes = devCtx.initConfig(
+        { root, mode: 'development', build: { lib: { entry: 'index.ts' } } },
+        { command: 'build', mode: 'production' },
+      );
+      expect(devRes.isProd).toBe(false);
+      expect(devCtx.resolveTsConfigPath()).toBe(devTsconfig);
+    });
+
+    it('falls back to env.mode when ngtscCompilePlugin runs via resolveConfig without userConfig.mode', async () => {
+      const { root, prodTsconfig } = createLibFixture();
+      vi.stubEnv('NODE_ENV', 'development');
+      vi.stubEnv('VITEST', '');
+
+      const ctx = createAngularBuildContext({
+        workspaceRoot: root,
+        jit: false,
+      });
+      const plugin = ngtscCompilePlugin(ctx);
+
+      await resolveConfig(
+        {
+          configFile: false,
+          root,
+          build: { lib: { entry: 'index.ts' } },
+          plugins: [plugin],
+        },
+        'build',
+        'production',
+      );
+
+      expect(ctx.resolveTsConfigPath()).toBe(prodTsconfig);
+    });
+
+    it.each([
+      ['fastCompilePlugin', fastCompilePlugin],
+      ['ngpCompilePlugin', ngpCompilePlugin],
+    ] as const)(
+      'falls back to env.mode and preserves explicit config.mode in standalone %s',
+      async (_name, createPlugin) => {
+        const { root, devTsconfig, prodTsconfig } = createLibFixture();
+        const standaloneOpts = {
+          tsconfigGetter: () => '',
+          workspaceRoot: root,
+          inlineStylesExtension: 'css',
+          jit: false,
+          liveReload: false,
+          isTest: false,
+          isAstroIntegration: false,
+        };
+
+        vi.stubEnv('NODE_ENV', 'development');
+        const prodPlugin = createPlugin(standaloneOpts);
+        await (prodPlugin.config as any)(
+          { root, build: { lib: { entry: 'index.ts' } } },
+          { command: 'build', mode: 'production' },
+        );
+        expect(prodPlugin.api.getTsConfigPath()).toBe(prodTsconfig);
+
+        vi.stubEnv('NODE_ENV', 'production');
+        const devPlugin = createPlugin(standaloneOpts);
+        await (devPlugin.config as any)(
+          { root, mode: 'development', build: { lib: { entry: 'index.ts' } } },
+          { command: 'build', mode: 'production' },
+        );
+        expect(devPlugin.api.getTsConfigPath()).toBe(devTsconfig);
+      },
+    );
   });
 });

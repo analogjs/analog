@@ -361,6 +361,31 @@ export default defineConfig({
 
 Library pages are compiled automatically, so `angular()` doesn't need a matching `include`.
 
+## Build-Time Route Discovery
+
+To inspect the file-based routes Analog discovers from a CLI script, linter, or Vite plugin without starting a dev server or executing page modules, use `discoverFileRoutes()` (experimental) from `@analogjs/platform`:
+
+```ts
+import { resolve } from 'node:path';
+import { discoverFileRoutes, discoverLibraryRoutes } from '@analogjs/platform';
+
+const workspaceRoot = resolve(import.meta.dirname, '../..');
+const libs = discoverLibraryRoutes(workspaceRoot);
+
+const { routes, collisions } = discoverFileRoutes({
+  root: import.meta.dirname,
+  workspaceRoot,
+  additionalPagesDirs: libs.additionalPagesDirs,
+  additionalContentDirs: libs.additionalContentDirs,
+});
+
+for (const route of routes) {
+  console.log(route.fullPath, route.sourceFile, route.kind);
+}
+```
+
+Each call performs a fresh filesystem scan and applies the same app-local precedence and collision rules as Analog's typed route generator. `sourceFile` is relative to `root` for app files (e.g. `/src/app/pages/info.page.ts`) and relative to `workspaceRoot` for files from `additionalPagesDirs` or `additionalContentDirs` (e.g. `/libs/shared/src/pages/about.page.ts`). `discoverFileRoutes()` does not log collision warnings; `collisions` reports each conflicting `fullPath`, `keptFile`, `droppedFile`, and whether both sources tied in priority (`samePriority`).
+
 ## Visualizing and Debugging Routes
 
 During development, Analog automatically registers a debug route that displays the pages and layouts for your application. Navigate to `/__analog/routes` in the browser to see the routes table. No configuration is needed — the debug route is available in any app using `provideFileRouter()` and is automatically removed from production builds.

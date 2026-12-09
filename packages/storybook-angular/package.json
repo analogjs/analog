@@ -1,6 +1,6 @@
 {
   "name": "@analogjs/storybook-angular",
-  "version": "3.0.1",
+  "version": "3.1.0-beta.36",
   "description": "Storybook Integration for Angular & Vite",
   "type": "module",
   "keywords": [
@@ -36,13 +36,13 @@
   },
   "main": "dist/src/index.js",
   "dependencies": {
-    "@storybook/builder-vite": "catalog:peerStorybook10",
+    "@storybook/builder-vite": "catalog:peerStorybook",
     "obug": "catalog:"
   },
   "peerDependencies": {
-    "@storybook/angular": "catalog:peerStorybook10",
+    "@storybook/angular": "catalog:peerStorybook",
     "@analogjs/vite-plugin-angular": "catalog:peerVitestAngular",
-    "storybook": "catalog:peerStorybook10",
+    "storybook": "catalog:peerStorybook",
     "vite": "catalog:peerCompat"
   },
   "engines": {

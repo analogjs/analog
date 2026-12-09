@@ -1,0 +1,42 @@
+diff --git a/dist/cjs/core/code-splitter/framework-options.cjs b/dist/cjs/core/code-splitter/framework-options.cjs
+index 7fd2237a0fb4e1cffefcb751aa69708c88ef3222..9e5178a7ec706c5183462e8fd70e38a406ca30a2 100644
+--- a/dist/cjs/core/code-splitter/framework-options.cjs
++++ b/dist/cjs/core/code-splitter/framework-options.cjs
+@@ -32,6 +32,16 @@ function getFrameworkOptions(framework) {
+ 				}
+ 			};
+ 			break;
++		case "angular":
++			frameworkOptions = {
++				package: "@analogjs/tanstack-angular-router",
++				idents: {
++					createFileRoute: "createFileRoute",
++					lazyFn: "lazyFn",
++					lazyRouteComponent: "lazyRouteComponent"
++				}
++			};
++			break;
+ 		default: throw new Error(`[getFrameworkOptions] - Unsupported framework: ${framework}`);
+ 	}
+ 	return frameworkOptions;
+diff --git a/dist/esm/core/code-splitter/framework-options.js b/dist/esm/core/code-splitter/framework-options.js
+index 0ac33c092977152198f3391ee13e15da0735bd9c..29565e791dc49f0240123c0e580e56d3aa9a3887 100644
+--- a/dist/esm/core/code-splitter/framework-options.js
++++ b/dist/esm/core/code-splitter/framework-options.js
+@@ -32,6 +32,16 @@ function getFrameworkOptions(framework) {
+ 				}
+ 			};
+ 			break;
++		case "angular":
++			frameworkOptions = {
++				package: "@analogjs/tanstack-angular-router",
++				idents: {
++					createFileRoute: "createFileRoute",
++					lazyFn: "lazyFn",
++					lazyRouteComponent: "lazyRouteComponent"
++				}
++			};
++			break;
+ 		default: throw new Error(`[getFrameworkOptions] - Unsupported framework: ${framework}`);
+ 	}
+ 	return frameworkOptions;

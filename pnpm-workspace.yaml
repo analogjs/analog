@@ -60,7 +60,20 @@ catalog:
   '@tailwindcss/vite': ^4.2.2
   '@standard-schema/spec': ^1.1.0
   '@tanstack/angular-query': 5.108.0
+  '@tanstack/angular-store': ^0.11.3
+  '@tanstack/history': ^1.162.5
   '@tanstack/query-core': 5.108.0
+  '@tanstack/router-core': ^1.171.39
+  '@tanstack/router-devtools-core': ^1.168.4
+  '@tanstack/router-generator': ^1.169.0
+  '@tanstack/router-plugin': ^1.170.0
+  '@tanstack/start-client-core': ^1.170.39
+  '@tanstack/start-plugin-core': ^1.173.0
+  '@tanstack/start-server-core': ^1.169.45
+  '@tanstack/start-storage-context': ^1.167.41
+  '@testing-library/angular': ^19.6.0
+  '@testing-library/dom': ^10.4.0
+  '@testing-library/jest-dom': ^6.6.3
   '@tsrx/core': ^0.6.2
   '@types/hast': ^3.0.4
   '@types/node': ^25.5.0
@@ -68,9 +81,9 @@ catalog:
   '@types/react': ^19.2.14
   '@types/react-dom': ^19.2.3
   '@types/semver': ^7.7.1
-  '@vitest/browser-playwright': 5.0.0
-  '@vitest/coverage-v8': 5.0.0
-  '@vitest/ui': 5.0.0
+  '@vitest/browser-playwright': 5.1.2
+  '@vitest/coverage-v8': 5.1.2
+  '@vitest/ui': 5.1.2
   '@angular-devkit/architect': 0.2203.0
   '@angular-devkit/build-angular': 22.3.0
   '@angular-devkit/core': 22.3.0
@@ -96,6 +109,7 @@ catalog:
   '@storybook/addon-links': ^10.6.0
   '@storybook/addon-vitest': 10.6.9
   '@storybook/angular': 10.6.9
+  '@storybook/builder-vite': 10.6.9
   '@typescript-eslint/eslint-plugin': 8.69.0
   '@typescript-eslint/parser': 8.69.0
   '@typescript-eslint/type-utils': 8.69.0
@@ -126,6 +140,7 @@ catalog:
   happy-dom: ^20.8.9
   jiti: 2.6.1
   jsdom: 29.0.2
+  jsesc: ^3.0.2
   jsonc-eslint-parser: ^3.1.0
   jsonc-parser: 3.3.1
   kolorist: ^1.8.0
@@ -140,7 +155,6 @@ catalog:
   md4x: ^0.0.30
   mermaid: ^11.13.0
   minimist: ^1.2.8
-  ng-packagr: 22.2.1
   h3: ^2.0.8
   nitro: 3.0.261103-rc
   nx: 24.0.7
@@ -175,10 +189,13 @@ catalog:
   semantic-release-replace-plugin: ^1.2.7
   shiki: ^1.29.2 || ^4.0.2
   sharp: ^0.34.5
+  solid-js: ^1.9.5
   srvx: ^1.0.8
   start-server-and-test: ^3.0.0
   storybook: 10.6.9
   tslib: ^2.3.0
+  tiny-invariant: ^1.3.3
+  tiny-warning: ^1.0.3
   tinyglobby: ^0.2.15
   tailwindcss: ^4.2.2
   ts-dedent: ^2.2.0
@@ -194,7 +211,7 @@ catalog:
   vite-plugin-static-copy: 4.1.1
   vite-tsconfig-paths: ^6.1.1
   vitefu: ^1.1.2
-  vitest: 5.0.0
+  vitest: 5.1.2
   xhr2: ^0.2.1
   xmlbuilder2: ^4.0.3
   zod: ^4.3.6
@@ -254,10 +271,10 @@ catalogs:
     '@angular/platform-server': ^20.0.0 || ^21.0.0 || ^22.0.0
     rxjs: ^7.8.0
     tslib: ^2.4.0
-  peerStorybook10:
-    '@storybook/angular': ^10.0.0
-    '@storybook/builder-vite': ^10.3.5
-    storybook: ^10.0.0
+  peerStorybook:
+    '@storybook/angular': ^10.0.0 || ^11.0.0
+    '@storybook/builder-vite': ^10.3.5 || ^11.0.0
+    storybook: ^10.0.0 || ^11.0.0
   peerVitestAngular:
     '@analogjs/vite-plugin-angular': '*'
     '@angular-devkit/architect': '>=0.2000.0 < 0.2300.0'
@@ -267,6 +284,10 @@ catalogs:
   peerContentOptional:
     md4x: '>=0.0.29'
     satori: ^0.10.14
+patchedDependencies:
+  '@tanstack/router-generator': .grafts/tanstack-router-generator-angular-target/variants/v1.patch
+  '@tanstack/router-plugin': .grafts/tanstack-router-plugin-angular-target/variants/v1.patch
+ignorePatchFailures: false
 
 # Build-script allowlists belong in the root package.json under pnpm.* config.
 # Keep this file focused on workspace membership and shared dependency versions.

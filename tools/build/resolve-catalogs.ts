@@ -14,8 +14,7 @@
  * pnpm normally resolves these during `pnpm publish`, but the smoke test
  * pipeline uses `npm pack` which does not understand the workspace protocol.
  *
- * Used by both the library build pipeline (build-lib.mts) and the artifact
- * verification script (verify-package-artifacts.mts).
+ * Used by the artifact verification script (verify-package-artifacts.mts).
  */
 
 import { existsSync, globSync, readFileSync } from 'node:fs';

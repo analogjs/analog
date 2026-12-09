@@ -3,6 +3,7 @@ import * as fs from 'node:fs';
 
 vi.mock('fs');
 vi.mock('tinyglobby', () => ({
+  convertPathToPattern: (path: string) => path,
   globSync: vi.fn(() => []),
 }));
 
@@ -282,8 +283,25 @@ describe('content plugin', () => {
     const contentFilePlugin = contentPlugin({ highlighter: 'prism' }).find(
       (p) => p.name === 'analogjs-content-file',
     )!;
+    const loadHook = contentFilePlugin.load as {
+      filter: { id: RegExp };
+      handler: (id: string) => Promise<string | undefined>;
+    };
 
-    const code = (await (contentFilePlugin.load as any).call(
+    expect(
+      loadHook.filter.id.test('/src/content/post.md?analog-content-file=true'),
+    ).toBe(true);
+    expect(
+      loadHook.filter.id.test(
+        'C:\\ws\\src\\content\\post.md?foo=1&analog-content-file=true',
+      ),
+    ).toBe(true);
+    expect(loadHook.filter.id.test('/src/content/post.md')).toBe(false);
+    expect(
+      loadHook.filter.id.test('/src/content/post.md?analog-content-list=true'),
+    ).toBe(false);
+
+    const code = (await loadHook.handler.call(
       contentFilePlugin,
       '/src/content/post.md?analog-content-file=true',
     )) as string;
@@ -298,5 +316,27 @@ describe('content plugin', () => {
       date: new Date('2024-01-02T00:00:00.000Z'),
       tags: ['angular'],
     });
+  });
+
+  it('opts ANALOG_CONTENT_FILE_LIST placeholder modules out of Vitest fsModuleCache', () => {
+    const contentGlobPlugin = contentPlugin({ highlighter: 'prism' }).find(
+      (p) => p.name === 'analog-content-glob-routes',
+    ) as any;
+
+    let generator:
+      | ((ctx: { sourceCode: string }) => false | undefined)
+      | undefined;
+    contentGlobPlugin.configureVitest({
+      defineCacheKeyGenerator: (cb: typeof generator) => {
+        generator = cb;
+      },
+    });
+
+    expect(
+      generator!({ sourceCode: 'export const ANALOG_CONTENT_FILE_LIST = {};' }),
+    ).toBe(false);
+    expect(
+      generator!({ sourceCode: 'export const other = 1;' }),
+    ).toBeUndefined();
   });
 });

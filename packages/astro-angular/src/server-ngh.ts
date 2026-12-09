@@ -146,7 +146,10 @@ async function renderToStaticMarkup(
 
   const correctedHtml = styleTags + document.body.innerHTML;
 
-  platformRef.destroy();
+  // renderApplication may have already destroyed the platform.
+  if (!platformRef.destroyed) {
+    platformRef.destroy();
+  }
 
   return { html: correctedHtml };
 }

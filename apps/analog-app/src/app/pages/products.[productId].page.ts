@@ -1,16 +1,18 @@
-import { injectLoad, injectParams, type RouteMeta } from '@analogjs/router';
+import {
+  injectLoad,
+  injectParams,
+  type RouteMeta,
+} from '@analogjs/router/signals';
 import { CurrencyPipe } from '@angular/common';
 import { Component, computed, inject } from '@angular/core';
-import { toSignal } from '@angular/core/rxjs-interop';
 
 import { CartService } from '../cart.service';
 import { LiveProductsService } from '../live-products.service';
 import type { Product } from '../products';
-import type { load } from './products.[productId].server';
 
 export const routeMeta: RouteMeta = {
   jsonLd: (route) => {
-    const productId = route.parent?.paramMap.get('productId') ?? 'unknown';
+    const productId = route.params['productId'] ?? 'unknown';
 
     return {
       '@context': 'https://schema.org',
@@ -127,9 +129,7 @@ export default class ProductDetailsComponent {
   private readonly params = injectParams('/products/[productId]');
   private readonly cartService = inject(CartService);
   private readonly liveProducts = inject(LiveProductsService);
-  private readonly initialData = toSignal(injectLoad<typeof load>(), {
-    requireSync: true,
-  });
+  private readonly initialData = injectLoad('/products/[productId]');
 
   readonly product = computed<Product | undefined>(() =>
     this.liveProducts

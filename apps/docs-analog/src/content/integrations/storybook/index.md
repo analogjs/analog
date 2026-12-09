@@ -12,11 +12,12 @@ This guides you through the process of switching to building and serving your St
 
 The AnalogJS Storybook integration for using Angular and Vite supports multiple versions of Storybook. See the table below for which version to install based on the project dependencies.
 
-| Storybook Version | Analog Version |
-| ----------------- | -------------- |
-| ^10.0.0           | ^2.0.0         |
-| ^9.0.0            | ^1.22.0        |
-| ^8.6.0            | ^1.22.0        |
+| Storybook Version      | Analog Version |
+| ---------------------- | -------------- |
+| `^10.0.0 \|\| ^11.0.0` | ^3.1.0         |
+| ^10.0.0                | ^2.0.0         |
+| ^9.0.0                 | ^1.22.0        |
+| ^8.6.0                 | ^1.22.0        |
 
 ## Setting up Storybook
 

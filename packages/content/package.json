@@ -1,8 +1,9 @@
 {
   "name": "@analogjs/content",
-  "version": "3.0.1",
+  "version": "3.1.0-beta.36",
   "description": "Content Rendering for Analog",
   "type": "module",
+  "sideEffects": false,
   "author": "Brandon Roberts <robertsbt@gmail.com>",
   "keywords": [
     "angular",
@@ -37,6 +38,9 @@
     "md4x": "catalog:peerContentOptional"
   },
   "peerDependenciesMeta": {
+    "@angular/router": {
+      "optional": true
+    },
     "@nx/devkit": {
       "optional": true
     },
@@ -57,31 +61,12 @@
     }
   },
   "exports": {
-    ".": {
-      "types": "./dist/types/src/index.d.ts",
-      "import": "./dist/fesm2022/analogjs-content.mjs",
-      "default": "./dist/fesm2022/analogjs-content.mjs"
-    },
-    "./og": {
-      "types": "./dist/types/og/src/index.d.ts",
-      "import": "./dist/fesm2022/analogjs-content-og.mjs",
-      "default": "./dist/fesm2022/analogjs-content-og.mjs"
-    },
-    "./mdc": {
-      "types": "./dist/types/mdc/src/index.d.ts",
-      "import": "./dist/fesm2022/analogjs-content-mdc.mjs",
-      "default": "./dist/fesm2022/analogjs-content-mdc.mjs"
-    },
-    "./md4x": {
-      "types": "./dist/types/md4x/src/index.d.ts",
-      "import": "./dist/fesm2022/analogjs-content-md4x.mjs",
-      "default": "./dist/fesm2022/analogjs-content-md4x.mjs"
-    },
-    "./resources": {
-      "types": "./dist/types/resources/src/index.d.ts",
-      "import": "./dist/fesm2022/analogjs-content-resources.mjs",
-      "default": "./dist/fesm2022/analogjs-content-resources.mjs"
-    },
+    ".": "./src/index.ts",
+    "./og": "./og/src/index.ts",
+    "./mdc": "./mdc/src/index.ts",
+    "./md4x": "./md4x/src/index.ts",
+    "./resources": "./resources/src/index.ts",
+    "./signals": "./signals/src/index.ts",
     "./package.json": {
       "default": "./package.json"
     }
@@ -109,6 +94,8 @@
   },
   "publishConfig": {
     "access": "public",
-    "provenance": true
+    "provenance": true,
+    "directory": "dist",
+    "linkDirectory": true
   }
 }

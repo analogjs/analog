@@ -51,6 +51,7 @@ async function* vitestApplicationBuilder(
     environment: 'jsdom',
     exclude: options?.exclude || [],
     ...extraArgs,
+    fsModuleCache: false,
   };
 
   const includes: string[] = findIncludes({

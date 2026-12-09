@@ -52,6 +52,8 @@ export interface RegistryEntry {
   sourcePackage?: string;
   /** Whether this declaration is the file's default export */
   isDefaultExport?: boolean;
+  /** Public export name when exported under an alias (e.g. `export { Foo as ɵFoo }`) */
+  exportName?: string;
 }
 
 /** Maps class name → registry entry */
@@ -86,6 +88,9 @@ export function scanFile(
   // Without registering them, the fast-compile path treats the bare
   // identifier as an unknown directive and Angular's runtime never
   // matches the underlying classes.
+  // The same arrays, flattened, so NgModule metadata can be resolved to
+  // class names: the array itself may not be exported.
+  const localArrays = new Map<string, string[]>();
   for (const node of program.body) {
     const varDecl =
       node.type === 'ExportNamedDeclaration' &&
@@ -104,14 +109,24 @@ export function scanFile(
       const members: string[] = [];
       let allClassRefs = true;
       for (const el of init.elements || []) {
-        if (el?.type !== 'Identifier') {
+        if (el?.type === 'Identifier') {
+          members.push(el.name);
+        } else if (
+          el?.type === 'SpreadElement' &&
+          el.argument?.type === 'Identifier'
+        ) {
+          members.push(el.argument.name);
+        } else {
           allClassRefs = false;
           break;
         }
-        members.push(el.name);
       }
       if (!allClassRefs || members.length === 0) continue;
       const tupleName: string = declarator.id.name;
+      localArrays.set(
+        tupleName,
+        members.flatMap((m) => localArrays.get(m) ?? [m]),
+      );
       entries.push({
         selector: tupleName,
         kind: 'tuple',
@@ -122,9 +137,12 @@ export function scanFile(
     }
   }
 
-  // Collect the local identifier name of a separate `export default Foo` or
-  // `export { Foo as default }` so classes declared earlier are marked too.
+  // Collect separate `export default Foo`, `export { Foo as default }`,
+  // `export { Foo }`, and `export { Foo as Bar }` bindings so classes
+  // declared earlier record default and aliased export names.
   let defaultExportedName: string | undefined;
+  const directNamedExports = new Set<string>();
+  const localExportAliases = new Map<string, string>();
   for (const node of program.body) {
     if (
       node.type === 'ExportDefaultDeclaration' &&
@@ -133,15 +151,24 @@ export function scanFile(
       defaultExportedName = (node as any).declaration.name;
     } else if (
       node.type === 'ExportNamedDeclaration' &&
-      !(node as any).source
+      !(node as any).source &&
+      (node as any).exportKind !== 'type'
     ) {
       for (const spec of (node as any).specifiers || []) {
+        if (spec.exportKind === 'type') continue;
         const exported =
           spec.exported?.type === 'Identifier'
             ? spec.exported.name
             : spec.exported?.value;
-        if (exported === 'default' && spec.local?.type === 'Identifier') {
-          defaultExportedName = spec.local.name;
+        const local =
+          spec.local?.type === 'Identifier' ? spec.local.name : undefined;
+        if (!local || typeof exported !== 'string') continue;
+        if (exported === 'default') {
+          defaultExportedName = local;
+        } else if (exported === local) {
+          directNamedExports.add(local);
+        } else if (!localExportAliases.has(local)) {
+          localExportAliases.set(local, exported);
         }
       }
     }
@@ -162,6 +189,11 @@ export function scanFile(
     const isDefaultExport =
       node.type === 'ExportDefaultDeclaration' ||
       className === defaultExportedName;
+    const exportName =
+      node.type !== 'ExportNamedDeclaration' &&
+      !directNamedExports.has(className)
+        ? localExportAliases.get(className)
+        : undefined;
     const decorators: any[] = decl.decorators || [];
 
     for (const dec of decorators) {
@@ -180,12 +212,22 @@ export function scanFile(
       let moduleDeclarations: string[] | undefined;
       let moduleImports: string[] | undefined;
 
-      // Class names from an NgModule metadata array: bare `Identifier`s and the
-      // module out of `Module.forRoot(...)`/`forChild(...)` ModuleWithProviders.
+      // Class names from an NgModule metadata array: bare `Identifier`s, the
+      // members of this file's arrays (nested or spread), cross-file tuple
+      // identifiers (expanded at compile time), and the module out of
+      // `Module.forRoot(...)`/`forChild(...)` ModuleWithProviders.
       const classNamesFrom = (val: any): string[] =>
         (val?.elements ?? [])
-          .map((e: any) => {
-            if (e?.type === 'Identifier') return e.name;
+          .flatMap((e: any) => {
+            if (e?.type === 'Identifier') {
+              return localArrays.get(e.name) ?? e.name;
+            }
+            if (
+              e?.type === 'SpreadElement' &&
+              e.argument?.type === 'Identifier'
+            ) {
+              return localArrays.get(e.argument.name) ?? e.argument.name;
+            }
             if (
               e?.type === 'CallExpression' &&
               // OXC emits `StaticMemberExpression`; the ESTree shape some
@@ -221,11 +263,18 @@ export function scanFile(
         ) {
           pipeName = val.value;
         }
-        if (val?.type === 'ArrayExpression' && decoratorName === 'NgModule') {
-          if (key === 'exports') moduleExports = classNamesFrom(val);
-          else if (key === 'declarations')
-            moduleDeclarations = classNamesFrom(val);
-          else if (key === 'imports') moduleImports = classNamesFrom(val);
+        if (decoratorName === 'NgModule') {
+          const resolved =
+            val?.type === 'ArrayExpression'
+              ? classNamesFrom(val)
+              : val?.type === 'Identifier'
+                ? (localArrays.get(val.name) ?? [val.name])
+                : undefined;
+          if (resolved) {
+            if (key === 'exports') moduleExports = resolved;
+            else if (key === 'declarations') moduleDeclarations = resolved;
+            else if (key === 'imports') moduleImports = resolved;
+          }
         }
       }
 
@@ -239,6 +288,7 @@ export function scanFile(
           fileName,
           className,
           ...(isDefaultExport ? { isDefaultExport: true } : {}),
+          ...(exportName ? { exportName } : {}),
         });
       } else if (decoratorName === 'Pipe' && pipeName) {
         entries.push({
@@ -248,6 +298,7 @@ export function scanFile(
           fileName,
           className,
           ...(isDefaultExport ? { isDefaultExport: true } : {}),
+          ...(exportName ? { exportName } : {}),
         });
       } else if (selector) {
         // Extract inputs/outputs from class members
@@ -397,6 +448,7 @@ export function scanFile(
           ...(Object.keys(inputs).length > 0 ? { inputs } : {}),
           ...(Object.keys(outputs).length > 0 ? { outputs } : {}),
           ...(isDefaultExport ? { isDefaultExport: true } : {}),
+          ...(exportName ? { exportName } : {}),
         });
       }
     }

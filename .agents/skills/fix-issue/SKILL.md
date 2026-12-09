@@ -31,7 +31,7 @@ Take the issue number/URL from the user. If none is given, ask for it.
 
 ## 4. Hand off to open-pr
 
-- Once the fix is on the feature branch and verified, invoke the **`open-pr`** skill to format, commit (with `Closes #<n>`), push, and open the PR against `beta`.
+- Once the fix is on the feature branch and verified, invoke the **`open-pr`** skill to format, commit (with `Closes analogjs/analog#<n>`), push, and open the PR against `beta`.
 - Don't duplicate open-pr's logic here — it owns commit message conventions, the PR template, scope mapping, and the outward-facing confirmation.
 
 ## Notes

@@ -6,7 +6,7 @@ import type { ContentFileLoader } from './parse-content-file';
 
 export const CONTENT_FILES_TOKEN: InjectionToken<
   Record<string, ContentFileLoader>
-> = new InjectionToken<Record<string, ContentFileLoader>>(
+> = /* @__PURE__ */ new InjectionToken<Record<string, ContentFileLoader>>(
   '@analogjs/content Content Files',
   {
     providedIn: 'root',
@@ -71,12 +71,11 @@ export const CONTENT_FILES_TOKEN: InjectionToken<
 
 export const CONTENT_FILES_MAP_TOKEN: InjectionToken<
   Signal<Record<string, ContentFileLoader>>
-> = new InjectionToken<Signal<Record<string, ContentFileLoader>>>(
-  '@analogjs/content Content Files',
-  {
-    providedIn: 'root',
-    factory() {
-      return signal(inject(CONTENT_FILES_TOKEN));
-    },
+> = /* @__PURE__ */ new InjectionToken<
+  Signal<Record<string, ContentFileLoader>>
+>('@analogjs/content Content Files', {
+  providedIn: 'root',
+  factory() {
+    return signal(inject(CONTENT_FILES_TOKEN));
   },
-);
+});

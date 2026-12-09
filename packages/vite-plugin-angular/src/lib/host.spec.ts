@@ -107,9 +107,9 @@ describe('augmentHostWithResources', () => {
 
     expect(stylePreprocessor).toHaveBeenCalledWith(
       '.demo { display: grid; }',
-      '/project/src/app/demo.component.css',
+      '/project/src/app/demo.component.ts.inline-0.css',
       {
-        filename: '/project/src/app/demo.component.css',
+        filename: '/project/src/app/demo.component.ts.inline-0.css',
         containingFile: '/project/src/app/demo.component.ts',
         resourceFile: undefined,
         className: undefined,
@@ -118,8 +118,49 @@ describe('augmentHostWithResources', () => {
       },
     );
     expect(transform).toHaveBeenCalledWith(
-      '/* /project/src/app/demo.component.css */\n.demo { display: grid; }',
-      '/project/src/app/demo.component.css?direct',
+      '/* /project/src/app/demo.component.ts.inline-0.css */\n.demo { display: grid; }',
+      '/project/src/app/demo.component.ts.inline-0.css?direct',
+    );
+  });
+
+  it('preserves ancestor directories containing .ts in inline style filenames', async () => {
+    const host = { readFile: vi.fn() } as unknown as ts.CompilerHost;
+    const transform = vi
+      .fn()
+      .mockResolvedValue({ code: '.demo{display:grid}' });
+    const stylePreprocessor = vi.fn(
+      (code: string, filename: string) => `/* ${filename} */\n${code}`,
+    );
+
+    augmentHostWithResources(host, transform as any, {
+      inlineStylesExtension: 'scss',
+      stylePreprocessor,
+    });
+
+    await (host as any).transformResource('.demo { display: grid; }', {
+      type: 'style',
+      containingFile: '/work/my.tsapp/src/demo.component.ts',
+      className: 'DemoComponent',
+      order: 1,
+    });
+
+    const expectedFilename =
+      '/work/my.tsapp/src/demo.component.ts.DemoComponent-1.scss';
+    expect(stylePreprocessor).toHaveBeenCalledWith(
+      '.demo { display: grid; }',
+      expectedFilename,
+      {
+        filename: expectedFilename,
+        containingFile: '/work/my.tsapp/src/demo.component.ts',
+        resourceFile: undefined,
+        className: 'DemoComponent',
+        order: 1,
+        inline: true,
+      },
+    );
+    expect(transform).toHaveBeenCalledWith(
+      `/* ${expectedFilename} */\n.demo { display: grid; }`,
+      `${expectedFilename}?direct`,
     );
   });
 
@@ -149,9 +190,9 @@ describe('augmentHostWithResources', () => {
 
     expect(stylePreprocessor).toHaveBeenCalledWith(
       '.demo { color: red; }',
-      '/project/src/app/demo.component.css',
+      '/project/src/app/demo.component.ts.DemoComponent-0.css',
       {
-        filename: '/project/src/app/demo.component.css',
+        filename: '/project/src/app/demo.component.ts.DemoComponent-0.css',
         containingFile: '/project/src/app/demo.component.ts',
         resourceFile: undefined,
         className: 'DemoComponent',
@@ -161,7 +202,7 @@ describe('augmentHostWithResources', () => {
     );
     expect(transform).not.toHaveBeenCalled();
     expect(stylesheetRegistry.getServedContent(result.content)).toBe(
-      '/* /project/src/app/demo.component.css */\n.demo { color: red; }',
+      '/* /project/src/app/demo.component.ts.DemoComponent-0.css */\n.demo { color: red; }',
     );
   });
 
@@ -234,5 +275,51 @@ describe('augmentHostWithResources', () => {
         containingFile: '/project/src/app/demo.component.ts',
       }),
     ).resolves.toBeNull();
+  });
+
+  it.each(['.css', '.scss', '.sass', '.less'])(
+    'registers %s external stylesheets in the stylesheet registry',
+    (ext) => {
+      const host = { readFile: vi.fn() } as unknown as ts.CompilerHost;
+      const stylesheetRegistry = new AnalogStylesheetRegistry();
+
+      augmentHostWithResources(host, vi.fn() as any, {
+        inlineStylesExtension: 'css',
+        stylesheetRegistry,
+      });
+
+      const resolved = (host as any).resourceNameToFileName(
+        `./demo.component${ext}`,
+        '/project/src/app/demo.component.ts',
+      );
+
+      expect(resolved).toBe(`/project/src/app/demo.component${ext}`);
+      expect(stylesheetRegistry.externalCount).toBe(1);
+    },
+  );
+
+  it('reports transitive style dependencies from eager stylesheet transforms', async () => {
+    const host = { readFile: vi.fn() } as unknown as ts.CompilerHost;
+    const transform = vi.fn().mockResolvedValue({
+      code: 'p { color: red; }',
+      deps: new Set(['/project/src/styles/_vars.scss']),
+    });
+    const onStyleDependencies = vi.fn();
+
+    augmentHostWithResources(host, transform as any, {
+      inlineStylesExtension: 'scss',
+      onStyleDependencies,
+    });
+
+    await (host as any).transformResource("@use '../styles/vars';", {
+      type: 'style',
+      resourceFile: '/project/src/app/demo.component.scss',
+      containingFile: '/project/src/app/demo.component.ts',
+    });
+
+    expect(onStyleDependencies).toHaveBeenCalledWith(
+      '/project/src/app/demo.component.ts',
+      new Set(['/project/src/styles/_vars.scss']),
+    );
   });
 });

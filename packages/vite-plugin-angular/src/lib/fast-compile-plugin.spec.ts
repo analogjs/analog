@@ -782,6 +782,73 @@ export class SharedModule {}
     );
   });
 
+  it('aliases an NgModule-exported component shadowed by a same-named type-only import (#2958)', async () => {
+    write(
+      'lib/tag.component.ts',
+      `import { Component, NgModule } from '@angular/core';
+@Component({ selector: 'lib-tag', template: '<ng-content />', standalone: false })
+export class Tag {}
+@NgModule({ declarations: [Tag], exports: [Tag] })
+export class TagModule {}
+`,
+    );
+    write(
+      'models/tag.ts',
+      `export interface Tag { id: string; name: string; }\n`,
+    );
+    write('models/index.ts', `export { type Tag } from './tag';\n`);
+
+    const plugin = fastCompilePlugin({
+      tsconfigGetter: () => join(root, 'tsconfig.json'),
+      workspaceRoot: root,
+      inlineStylesExtension: 'css',
+      jit: false,
+      liveReload: false,
+      isTest: false,
+      isAstroIntegration: false,
+    });
+    await (plugin.config as any)({ root }, { command: 'build' });
+    await (plugin.buildStart as any)();
+
+    const resolve = async (spec: string) => {
+      if (spec === './lib/tag.component') {
+        return { id: normalizePath(join(root, 'lib/tag.component.ts')) };
+      }
+      if (spec === './models') {
+        return { id: normalizePath(join(root, 'models/index.ts')) };
+      }
+      return null;
+    };
+
+    const appId = normalizePath(join(root, 'app.component.ts'));
+    const appCode = `import { Component } from '@angular/core';
+import { TagModule } from './lib/tag.component';
+import { Tag } from './models';
+
+@Component({
+  selector: 'app-root',
+  imports: [TagModule],
+  template: \`@for (tag of tags; track tag.id) {<lib-tag>{{ tag.name }}</lib-tag>}\`,
+})
+export class AppComponent {
+  tags: Tag[] = [{ id: '1', name: 'one' }];
+}
+`;
+
+    const result = await getTransformHandler(plugin).call(
+      { resolve },
+      appCode,
+      appId,
+    );
+    const code = result.code as string;
+
+    expect(code).not.toContain('./models');
+    expect(code).toContain(
+      'import { Tag as ɵngDep_Tag } from "./lib/tag.component";',
+    );
+    expect(code).toContain('dependencies: () => [ɵngDep_Tag, AppComponent]');
+  });
+
   it('rescans barrels after a file they re-export changes', async () => {
     write('barrel.ts', `export * from './child';\n`);
     const { compileParent, hotUpdate } = await setup();
@@ -827,5 +894,271 @@ export const ExtraImports = [ChildC] as const;
       childModule,
       { id: parentId },
     ]);
+  });
+
+  it('invalidates every owning component when a shared external template changes', async () => {
+    const sharedHtml = write('shared.html', '<p>shared</p>');
+    const compA = write(
+      'a.component.ts',
+      `import { Component } from '@angular/core';
+@Component({ selector: 'app-a', templateUrl: './shared.html' })
+export class CompA {}
+`,
+    );
+    const compB = write(
+      'b.component.ts',
+      `import { Component } from '@angular/core';
+@Component({ selector: 'app-b', templateUrl: './shared.html' })
+export class CompB {}
+`,
+    );
+
+    const plugin = fastCompilePlugin({
+      tsconfigGetter: () => join(root, 'tsconfig.json'),
+      workspaceRoot: root,
+      inlineStylesExtension: 'css',
+      jit: false,
+      liveReload: true,
+      isTest: false,
+      isAstroIntegration: false,
+    });
+    await (plugin.config as any)(
+      { root, mode: 'development' },
+      { command: 'serve', mode: 'development' },
+    );
+    await (plugin.configResolved as any)({
+      root,
+      plugins: [],
+      css: {},
+      logger: { warn: () => {}, error: () => {} },
+    });
+    await (plugin.buildStart as any)();
+
+    const resolveHook = async () => null;
+    await (plugin.transform as any).handler.call(
+      { resolve: resolveHook },
+      readFileSync(compA, 'utf-8'),
+      compA,
+    );
+    await (plugin.transform as any).handler.call(
+      { resolve: resolveHook },
+      readFileSync(compB, 'utf-8'),
+      compB,
+    );
+
+    const modA = { id: compA };
+    const modB = { id: compB };
+    const mods = new Map([
+      [compA, modA],
+      [compB, modB],
+    ]);
+    const result = await (plugin.handleHotUpdate as any)({
+      file: sharedHtml,
+      modules: [],
+      server: {
+        moduleGraph: {
+          getModuleById: (id: string) => mods.get(id),
+          getModulesByFile: (id: string) =>
+            mods.has(id) ? new Set([mods.get(id)]) : undefined,
+        },
+      },
+    });
+
+    expect(result).toEqual([modA, modB]);
+  });
+
+  it('keeps template-only edits hot and sends full-reload for class logic edits in fastCompile serve mode', async () => {
+    const compPath = write(
+      'counter.component.ts',
+      `import { Component } from '@angular/core';
+@Component({ selector: 'app-counter', template: '<p>v1 {{ count }}</p>' })
+export class CounterComponent {
+  count = 1;
+}
+`,
+    );
+
+    const plugin = fastCompilePlugin({
+      tsconfigGetter: () => join(root, 'tsconfig.json'),
+      workspaceRoot: root,
+      inlineStylesExtension: 'css',
+      jit: false,
+      liveReload: true,
+      isTest: false,
+      isAstroIntegration: false,
+    });
+    await (plugin.config as any)(
+      { root, mode: 'development' },
+      { command: 'serve', mode: 'development' },
+    );
+    await (plugin.configResolved as any)({
+      root,
+      plugins: [],
+      css: {},
+      logger: { warn: () => {}, error: () => {} },
+    });
+    await (plugin.buildStart as any)();
+
+    const resolveHook = async () => null;
+    await (plugin.transform as any).handler.call(
+      { resolve: resolveHook },
+      readFileSync(compPath, 'utf-8'),
+      compPath,
+    );
+
+    const compMod = { id: compPath };
+    const invalidateModule = vi.fn();
+    const wsSend = vi.fn();
+    const server = {
+      moduleGraph: {
+        getModuleById: () => compMod,
+        getModulesByFile: () => new Set([compMod]),
+        invalidateModule,
+      },
+      ws: { send: wsSend },
+    };
+
+    // 1. Template-only edit stays in-place HMR
+    const templateEdit = readFileSync(compPath, 'utf-8').replace('v1', 'v2');
+    write('counter.component.ts', templateEdit);
+    const hmrResult = await (plugin.handleHotUpdate as any)({
+      file: compPath,
+      modules: [compMod],
+      read: () => templateEdit,
+      server,
+    });
+    expect(hmrResult).toEqual([compMod]);
+    expect(wsSend).not.toHaveBeenCalled();
+
+    // 2. Class logic edit triggers full-reload instead of stale hot accept
+    const logicEdit = templateEdit.replace('count = 1;', 'count = 2;');
+    write('counter.component.ts', logicEdit);
+    const reloadResult = await (plugin.handleHotUpdate as any)({
+      file: compPath,
+      modules: [compMod],
+      read: () => logicEdit,
+      server,
+    });
+    expect(reloadResult).toEqual([]);
+    expect(invalidateModule).toHaveBeenCalledWith(compMod);
+    expect(wsSend).toHaveBeenCalledWith({
+      type: 'full-reload',
+      triggeredBy: compPath,
+    });
+  });
+
+  it('preserves in-place HMR for registered custom source formats like .tsrx', async () => {
+    const tsrxPath = write(
+      'widget.tsrx',
+      '<component name="Widget"><h1>v1</h1></component>',
+    );
+    const loweredTs = `
+      import { Component } from '@angular/core';
+      @Component({ selector: 'app-widget', standalone: true, template: '<h1>v1</h1>' })
+      export class WidgetComponent {}
+    `;
+    const scanTs = `
+      import { Component } from '@angular/core';
+      @Component({ selector: 'app-widget', standalone: true, template: '' })
+      export class WidgetComponent {}
+    `;
+
+    const plugin = fastCompilePlugin({
+      workspaceRoot: root,
+      tsconfig: join(root, 'tsconfig.json'),
+      jit: false,
+      liveReload: true,
+      fastCompile: true,
+      isTest: false,
+      isAstroIntegration: false,
+    });
+    const api = (plugin as any).api.fastCompile;
+    api.registerSourceFormat({
+      name: 'tsrx',
+      test: (p: string) => p.endsWith('.tsrx'),
+      toScanSource: () => scanTs,
+    });
+
+    await (plugin.config as any)(
+      { root, mode: 'development' },
+      { command: 'serve', mode: 'development' },
+    );
+    await (plugin.configResolved as any)({
+      root,
+      plugins: [],
+      css: {},
+      logger: { warn: () => {}, error: () => {} },
+    });
+    await (plugin.buildStart as any)();
+
+    await api.compile(loweredTs, tsrxPath, {
+      resolve: async () => null,
+    });
+
+    const tsrxMod = { id: tsrxPath };
+    const wsSend = vi.fn();
+    const updatedRawTsrx = '<component name="Widget"><h1>v2</h1></component>';
+    write('widget.tsrx', updatedRawTsrx);
+
+    const hmrResult = await (plugin.handleHotUpdate as any)({
+      file: tsrxPath,
+      modules: [tsrxMod],
+      read: () => updatedRawTsrx,
+      server: {
+        moduleGraph: {
+          getModuleById: () => tsrxMod,
+          getModulesByFile: () => new Set([tsrxMod]),
+          invalidateModule: vi.fn(),
+        },
+        ws: { send: wsSend },
+      },
+    });
+
+    expect(hmrResult).toEqual([tsrxMod]);
+    expect(wsSend).not.toHaveBeenCalled();
+  });
+
+  it('skips HMR boilerplate under isTest and registers external resources with addWatchFile', async () => {
+    const tplPath = write('hello.component.html', '<p>hello</p>');
+    const compPath = write(
+      'hello.component.ts',
+      `import { Component } from '@angular/core';
+@Component({ selector: 'app-hello', templateUrl: './hello.component.html' })
+export class HelloComponent {}
+`,
+    );
+
+    const plugin = fastCompilePlugin({
+      tsconfigGetter: () => join(root, 'tsconfig.json'),
+      workspaceRoot: root,
+      inlineStylesExtension: 'css',
+      jit: false,
+      liveReload: true,
+      isTest: true,
+      isAstroIntegration: false,
+    });
+    await (plugin.config as any)(
+      { root, mode: 'test' },
+      { command: 'serve', mode: 'test' },
+    );
+    await (plugin.configResolved as any)({
+      root,
+      plugins: [],
+      css: {},
+      server: { hmr: false },
+      logger: { warn: () => {}, error: () => {} },
+    });
+    await (plugin.buildStart as any)();
+
+    const addWatchFile = vi.fn();
+    const result = await (plugin.transform as any).handler.call(
+      { resolve: async () => null, addWatchFile },
+      readFileSync(compPath, 'utf-8'),
+      compPath,
+    );
+
+    expect(result?.code).not.toContain('import.meta.hot');
+    expect(result?.code).not.toContain('replaceMetadata');
+    expect(addWatchFile).toHaveBeenCalledWith(tplPath.replace(/\\/g, '/'));
   });
 });

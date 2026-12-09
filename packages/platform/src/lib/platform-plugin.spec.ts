@@ -29,6 +29,7 @@ vi.mock('./nitro/analog-nitro-plugin.js', () => ({
 }));
 vi.mock('./ssr/ssr-build-plugin.js', () => ({
   ssrBuildPlugin: ssrBuildPluginSpy,
+  i18nDefRegistryPlugin: () => ({ name: 'analog-i18n-def-registry' }),
 }));
 vi.mock('./ssr/inject-html-plugin.js', () => ({
   injectHTMLPlugin: injectHTMLPluginSpy,
@@ -105,6 +106,30 @@ describe('platformPlugin', () => {
 
     expect(ssrBuildPluginSpy).not.toHaveBeenCalled();
     expect(injectHTMLPluginSpy).not.toHaveBeenCalled();
+  });
+
+  it('registers the i18n extractor when i18n.extract is configured', () => {
+    const plugins = platformPlugin({
+      i18n: {
+        defaultLocale: 'en',
+        locales: ['en', 'fr'],
+        extract: { format: 'json' },
+      },
+    });
+
+    expect(plugins.map((plugin) => plugin.name)).toContain(
+      'analog-i18n-extract',
+    );
+  });
+
+  it('does not register the i18n extractor without i18n.extract', () => {
+    const plugins = platformPlugin({
+      i18n: { defaultLocale: 'en', locales: ['en', 'fr'] },
+    });
+
+    expect(plugins.map((plugin) => plugin.name)).not.toContain(
+      'analog-i18n-extract',
+    );
   });
 
   it('registers the streaming plugin when experimental.streaming is on', () => {

@@ -64,10 +64,12 @@ function mergeFetchParams(
   );
 }
 
-const TRANSFER_CACHE_STATE = new InjectionToken<{ isActive: boolean }>(
-  'ANALOG_TRANSFER_CACHE_STATE',
-  { providedIn: 'root', factory: () => ({ isActive: true }) },
-);
+const TRANSFER_CACHE_STATE = /* @__PURE__ */ new InjectionToken<{
+  isActive: boolean;
+}>('ANALOG_TRANSFER_CACHE_STATE', {
+  providedIn: 'root',
+  factory: () => ({ isActive: true }),
+});
 
 /**
  * Stops restoring transferred responses once the app is first stable,

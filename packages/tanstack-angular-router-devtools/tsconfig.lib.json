@@ -1,0 +1,25 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "outDir": "../../dist/out-tsc",
+    "declaration": true,
+    "isolatedDeclarations": false,
+    "declarationMap": true,
+    "inlineSources": true,
+    "types": ["node", "vite/client"],
+    "target": "ES2022",
+    "useDefineForClassFields": false,
+    "moduleResolution": "bundler",
+    "rootDir": ".",
+    "composite": false
+  },
+  "exclude": [
+    "**/tests/**",
+    "**/*.spec.ts",
+    "**/*.test.ts",
+    "**/setup-tests.ts",
+    "oxlint.config.ts",
+    "vite.config.ts"
+  ],
+  "include": ["src/**/*.ts"]
+}

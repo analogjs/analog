@@ -58,6 +58,7 @@ export function depsPlugin(options?: Options): Plugin[] {
           ssr: {
             noExternal: [
               '@analogjs/**',
+              /^@analogjs\//,
               'es-toolkit',
               'firebase/**',
               'firebase-admin/**',

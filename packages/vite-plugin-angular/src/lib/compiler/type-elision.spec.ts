@@ -272,6 +272,24 @@ describe('detectTypeOnlyImportNames', () => {
     expect(result).not.toContain('Service');
   });
 
+  it('preserves DI token types when constructor params have default values', () => {
+    const code = `
+      import { Injectable, Optional } from '@angular/core';
+      import { PropDep } from './prop-dep';
+      import { PlainDep } from './plain-dep';
+      @Injectable()
+      export class S {
+        constructor(
+          public prop: PropDep = null as any,
+          @Optional() plain: PlainDep | null = null,
+        ) {}
+      }
+    `;
+    const result = detectTypeOnlyImportNames(code);
+    expect(result).not.toContain('PropDep');
+    expect(result).not.toContain('PlainDep');
+  });
+
   it('still elides type-only imports for non-decorated classes', () => {
     const code = `
       import { Helper } from './helper';

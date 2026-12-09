@@ -1,6 +1,5 @@
 import { Component, computed } from '@angular/core';
-import { toSignal } from '@angular/core/rxjs-interop';
-import { injectLoad, FormAction } from '@analogjs/router';
+import { injectLoad, FormAction } from '@analogjs/router/signals';
 
 import type { load } from './search.server';
 
@@ -26,6 +25,6 @@ import type { load } from './search.server';
   `,
 })
 export default class NewsletterComponent {
-  loader = toSignal(injectLoad<typeof load>(), { requireSync: true });
+  loader = injectLoad<typeof load>();
   searchTerm = computed(() => this.loader().searchTerm);
 }

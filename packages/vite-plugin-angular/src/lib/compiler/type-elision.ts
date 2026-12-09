@@ -1,6 +1,6 @@
 import MagicString from 'magic-string';
 import type { parseSync } from 'oxc-parser';
-import { findAllClasses, parseOxc } from './utils.js';
+import { findAllClasses, parseOxc, unwrapConstructorParam } from './utils.js';
 
 // ── Type-only import elision via OXC AST ────────────────────────────────
 
@@ -192,8 +192,7 @@ function collectConstructorDiTokens(
 
     const params: any[] = ctor.value?.params?.items || ctor.value?.params || [];
     for (const param of params) {
-      const actualParam =
-        param.type === 'TSParameterProperty' ? param.parameter : param;
+      const actualParam = unwrapConstructorParam(param);
       const typeAnn =
         actualParam?.typeAnnotation?.typeAnnotation ??
         param?.typeAnnotation?.typeAnnotation;

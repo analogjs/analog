@@ -45,6 +45,7 @@ vi.mock('./utils/devkit.js', async (importOriginal) => {
 import {
   angular,
   createFsWatcherCacheInvalidator,
+  diagnoseComponentStylesheetPipeline,
   evictDeletedFileMetadata,
   findTemplateOwnerModules,
   findComponentStylesheetWrapperModules,
@@ -158,6 +159,44 @@ describe('angularVitePlugin', () => {
         }
       },
     );
+
+    it('uses plugin context meta to select rolldownOptions/oxc or esbuildOptions/esbuild in dual-Vite setups', async () => {
+      const tempRoot = mkdtempSync(join(tmpdir(), 'analog-dual-vite-meta-'));
+      const tsconfigPath = join(tempRoot, 'tsconfig.json');
+      writeFileSync(tsconfigPath, '{ "compilerOptions": {} }', 'utf-8');
+
+      try {
+        const plugin = angular({ tsconfig: tsconfigPath }).find(
+          (p) => p.name === '@analogjs/vite-plugin-angular',
+        ) as Plugin;
+        const configHook =
+          typeof plugin.config === 'function'
+            ? plugin.config
+            : (plugin.config as any)?.handler;
+
+        const vite7Config = await configHook?.call(
+          { meta: { viteVersion: '7.3.6' } } as any,
+          { resolve: {} },
+          { command: 'serve', mode: 'development' },
+        );
+        expect(vite7Config?.optimizeDeps?.esbuildOptions).toBeDefined();
+        expect(vite7Config?.optimizeDeps?.rolldownOptions).toBeUndefined();
+        expect(vite7Config).toHaveProperty('esbuild', false);
+        expect(vite7Config).not.toHaveProperty('oxc');
+
+        const vite8Config = await configHook?.call(
+          { meta: { viteVersion: '8.4.1', rolldownVersion: '1.3.4' } } as any,
+          { resolve: {} },
+          { command: 'serve', mode: 'development' },
+        );
+        expect(vite8Config?.optimizeDeps?.rolldownOptions).toBeDefined();
+        expect(vite8Config?.optimizeDeps?.esbuildOptions).toBeUndefined();
+        expect(vite8Config).toHaveProperty('oxc', false);
+        expect(vite8Config).not.toHaveProperty('esbuild');
+      } finally {
+        rmSync(tempRoot, { recursive: true, force: true });
+      }
+    });
   });
 
   describe('dev SSR ngServerMode define', () => {
@@ -630,15 +669,64 @@ describe('findComponentStylesheetWrapperModules', () => {
       '/abc123.css?ngcomp=ng-c1&e=0',
     );
   });
+
+  it('recovers the js wrapper module from a direct request without a component id', async () => {
+    const wrapperModule = {
+      id: '/abc123.css?ngcomp&e=2',
+      file: '/abc123.css',
+      url: '/abc123.css?ngcomp&e=2',
+      type: 'js',
+    } as any;
+    const directModule = {
+      id: '/abc123.css?direct&ngcomp&e=2',
+      file: '/abc123.css',
+      url: '/abc123.css?direct&ngcomp&e=2',
+      type: 'css',
+    } as any;
+    const server = {
+      moduleGraph: {
+        getModuleByUrl: vi.fn().mockImplementation((id: string) => {
+          return id === '/abc123.css?ngcomp&e=2' ? wrapperModule : undefined;
+        }),
+        getModuleById: vi.fn(),
+      },
+    } as any;
+    const stylesheetRegistry = {
+      resolveExternalSource: vi.fn().mockImplementation((id: string) => {
+        return id === 'abc123.css'
+          ? '/workspace/apps/demo/src/app/demo.component.css'
+          : undefined;
+      }),
+      getRequestIdsForSource: vi
+        .fn()
+        .mockReturnValue(['/abc123.css?direct&ngcomp&e=2']),
+    } as any;
+
+    const result = await findComponentStylesheetWrapperModules(
+      server,
+      '/workspace/apps/demo/src/app/demo.component.css',
+      directModule,
+      [directModule],
+      stylesheetRegistry,
+    );
+
+    expect(result).toEqual([wrapperModule]);
+    expect(server.moduleGraph.getModuleByUrl).toHaveBeenCalledWith(
+      '/abc123.css?ngcomp&e=2',
+    );
+  });
 });
 
 describe('handleDirectComponentStyleHmr', () => {
   // A browser loads an external component stylesheet through a <link>, so
   // only the `?direct&ngcomp=` CSS module exists, with no JS wrapper module.
-  async function editLinkedStylesheet(encapsulation: string) {
+  async function editLinkedStylesheet(
+    encapsulation: string,
+    ngcomp = 'ngcomp=ng-c1',
+  ) {
     const file = '/workspace/src/app/demo.component.css';
     const sourceModule = { id: file, file, url: file, type: 'css' } as any;
-    const directId = `${file}?direct&ngcomp=ng-c1&e=${encapsulation}`;
+    const directId = `${file}?direct&${ngcomp}&e=${encapsulation}`;
     const directModule = { id: directId, file, url: directId, type: 'css' };
     const server = {
       ws: { send: vi.fn() },
@@ -677,13 +765,195 @@ describe('handleDirectComponentStyleHmr', () => {
     ]);
   });
 
+  it('sends a css-update for a stylesheet without a component id', async () => {
+    const payloads = await editLinkedStylesheet('2', 'ngcomp');
+
+    expect(payloads).toEqual([
+      {
+        type: 'update',
+        updates: [
+          expect.objectContaining({
+            type: 'css-update',
+            path: '/workspace/src/app/demo.component.css?direct&ngcomp&e=2',
+            acceptedPath: '/workspace/src/app/demo.component.css',
+          }),
+        ],
+      },
+    ]);
+  });
+
   it('reloads for a shadow DOM stylesheet', async () => {
     const payloads = await editLinkedStylesheet('3');
 
-    expect(payloads).toContainEqual({ type: 'full-reload' });
+    expect(payloads).toContainEqual(
+      expect.objectContaining({
+        type: 'full-reload',
+        triggeredBy: expect.stringContaining('.css'),
+      }),
+    );
     expect(payloads).not.toContainEqual(
       expect.objectContaining({ type: 'update' }),
     );
+  });
+
+  it('sends css-update entries for every ngcomp consumer of a shared stylesheet', async () => {
+    const file = '/workspace/src/app/shared.component.css';
+    const sourceModule = { id: file, file, url: file, type: 'css' } as any;
+    const directA = {
+      id: `${file}?direct&ngcomp=ng-c1&e=0`,
+      file,
+      url: `${file}?direct&ngcomp=ng-c1&e=0`,
+      type: 'css',
+    } as any;
+    const directB = {
+      id: `${file}?direct&ngcomp=ng-c2&e=0`,
+      file,
+      url: `${file}?direct&ngcomp=ng-c2&e=0`,
+      type: 'css',
+    } as any;
+    const server = {
+      ws: { send: vi.fn() },
+      moduleGraph: {
+        invalidateModule: vi.fn(),
+        getModuleByUrl: vi.fn(),
+        getModuleById: vi.fn(),
+      },
+    } as any;
+
+    await handleDirectComponentStyleHmr({
+      server,
+      file,
+      directModule: directA,
+      directModules: [directA, directB],
+      fileModules: [sourceModule, directA, directB],
+      stylesheetRegistry: new AnalogStylesheetRegistry(),
+    });
+
+    const payloads = server.ws.send.mock.calls.map(
+      ([payload]: unknown[]) => payload,
+    );
+    expect(payloads).toEqual([
+      {
+        type: 'update',
+        updates: [
+          expect.objectContaining({
+            type: 'css-update',
+            path: directA.url,
+            acceptedPath: file,
+          }),
+          expect.objectContaining({
+            type: 'css-update',
+            path: directB.url,
+            acceptedPath: file,
+          }),
+        ],
+      },
+    ]);
+    expect(server.moduleGraph.invalidateModule).toHaveBeenCalledWith(directA);
+    expect(server.moduleGraph.invalidateModule).toHaveBeenCalledWith(directB);
+  });
+
+  it('falls back to full reload when any consumer of a shared stylesheet uses Shadow DOM', async () => {
+    const file = '/workspace/src/app/shared.component.css';
+    const sourceModule = { id: file, file, url: file, type: 'css' } as any;
+    const emulated = {
+      id: `${file}?direct&ngcomp=ng-c1&e=0`,
+      file,
+      url: `${file}?direct&ngcomp=ng-c1&e=0`,
+      type: 'css',
+    } as any;
+    const shadow = {
+      id: `${file}?direct&ngcomp=ng-c2&e=3`,
+      file,
+      url: `${file}?direct&ngcomp=ng-c2&e=3`,
+      type: 'css',
+    } as any;
+    const server = {
+      ws: { send: vi.fn() },
+      moduleGraph: {
+        invalidateModule: vi.fn(),
+        getModuleByUrl: vi.fn(),
+        getModuleById: vi.fn(),
+      },
+    } as any;
+
+    await handleDirectComponentStyleHmr({
+      server,
+      file,
+      directModule: emulated,
+      directModules: [emulated, shadow],
+      fileModules: [sourceModule, emulated, shadow],
+      stylesheetRegistry: new AnalogStylesheetRegistry(),
+    });
+
+    const payloads = server.ws.send.mock.calls.map(
+      ([payload]: unknown[]) => payload,
+    );
+    expect(payloads).toContainEqual({
+      type: 'full-reload',
+      triggeredBy: file,
+    });
+    expect(payloads).not.toContainEqual(
+      expect.objectContaining({ type: 'update' }),
+    );
+  });
+});
+
+describe('diagnoseComponentStylesheetPipeline', () => {
+  it('reports the tracked wrapper of a stylesheet without a component id', () => {
+    const file = '/workspace/src/app/demo.component.css';
+    const registry = new AnalogStylesheetRegistry();
+    registry.registerExternalRequest('abc123.css', file);
+    registry.registerServedStylesheet({
+      publicId: 'abc123.css',
+      sourcePath: file,
+      normalizedCode: '.demo { color: red; }',
+    });
+    registry.registerActiveRequest('/abc123.css?direct&ngcomp&e=2');
+    const directModule = {
+      id: '/abc123.css?direct&ngcomp&e=2',
+      file,
+      url: '/abc123.css?direct&ngcomp&e=2',
+      type: 'css',
+    } as any;
+
+    const { anomalies } = diagnoseComponentStylesheetPipeline(
+      file,
+      directModule,
+      registry,
+      [],
+    );
+
+    expect(anomalies).toContain('tracked_wrapper_missing_from_module_graph');
+    expect(anomalies).not.toContain('wrapper_not_yet_tracked');
+  });
+
+  it('does not report registry_content_missing for an empty served stylesheet', () => {
+    const file = '/workspace/src/app/empty.component.css';
+    const registry = new AnalogStylesheetRegistry();
+    registry.registerExternalRequest('empty123.css', file);
+    registry.registerServedStylesheet({
+      publicId: 'empty123.css',
+      sourcePath: file,
+      normalizedCode: '',
+    });
+    const directModule = {
+      id: '/empty123.css?direct&ngcomp=ng-c1&e=0',
+      file,
+      url: '/empty123.css?direct&ngcomp=ng-c1&e=0',
+      type: 'css',
+    } as any;
+
+    const diagnosis = diagnoseComponentStylesheetPipeline(
+      file,
+      directModule,
+      registry,
+      [],
+    );
+
+    expect(diagnosis.anomalies).not.toContain('registry_content_missing');
+    expect(diagnosis.registry).toBeDefined();
+    expect(diagnosis.registry?.length).toBe(0);
   });
 });
 
@@ -723,7 +993,10 @@ describe('JIT resolveId', () => {
     );
     expect(mainPlugin).toBeDefined();
 
-    const resolveId = (mainPlugin as any).resolveId;
+    const resolveId =
+      typeof mainPlugin!.resolveId === 'function'
+        ? mainPlugin!.resolveId
+        : (mainPlugin!.resolveId as any)?.handler;
     expect(resolveId).toBeDefined();
 
     // configResolved is required so markStylePathSafe has a config to use
@@ -750,7 +1023,10 @@ describe('JIT resolveId', () => {
     );
     expect(mainPlugin).toBeDefined();
 
-    const resolveId = (mainPlugin as any).resolveId;
+    const resolveId =
+      typeof mainPlugin!.resolveId === 'function'
+        ? mainPlugin!.resolveId
+        : (mainPlugin!.resolveId as any)?.handler;
     expect(resolveId).toBeDefined();
 
     const result = resolveId(
@@ -763,17 +1039,26 @@ describe('JIT resolveId', () => {
     expect(result).not.toContain('.html');
   });
 
-  it('should resolve bare virtual raw ids to rollup virtual modules', () => {
+  it('should resolve emitted bare virtual raw ids to rollup virtual modules and refuse un-emitted ids', () => {
     const plugins = angular({ jit: true });
     const mainPlugin = plugins.find(
       (p) => p.name === '@analogjs/vite-plugin-angular:virtual-modules',
     );
     expect(mainPlugin).toBeDefined();
 
-    const resolveId = (mainPlugin as any).resolveId;
-    const virtualId = 'virtual:@analogjs/vite-plugin-angular:raw:test-raw-id';
+    const resolveId =
+      typeof mainPlugin!.resolveId === 'function'
+        ? mainPlugin!.resolveId
+        : (mainPlugin!.resolveId as any)?.handler;
+    const emittedId = resolveId(
+      'angular:jit:template:file;./my-component.html',
+      '/project/src/app/my-component.ts',
+    );
+    expect(resolveId(emittedId)).toBe(`\0${emittedId}`);
 
-    expect(resolveId(virtualId)).toBe(`\0${virtualId}`);
+    const fabricatedId =
+      'virtual:@analogjs/vite-plugin-angular:raw:test-raw-id';
+    expect(resolveId(fabricatedId)).toBeUndefined();
   });
 
   it('should intercept .html?raw imports and remap to virtual raw ids', () => {
@@ -782,7 +1067,10 @@ describe('JIT resolveId', () => {
       (p) => p.name === '@analogjs/vite-plugin-angular:virtual-modules',
     );
 
-    const resolveId = (mainPlugin as any).resolveId;
+    const resolveId =
+      typeof mainPlugin!.resolveId === 'function'
+        ? mainPlugin!.resolveId
+        : (mainPlugin!.resolveId as any)?.handler;
 
     // Relative path with importer
     const result = resolveId(
@@ -807,7 +1095,10 @@ describe('JIT resolveId', () => {
       (p) => p.name === '@analogjs/vite-plugin-angular:virtual-modules',
     );
 
-    const resolveId = (mainPlugin as any).resolveId;
+    const resolveId =
+      typeof mainPlugin!.resolveId === 'function'
+        ? mainPlugin!.resolveId
+        : (mainPlugin!.resolveId as any)?.handler;
 
     const result = resolveId(
       './my-component.html?raw',
@@ -823,7 +1114,10 @@ describe('JIT resolveId', () => {
       (p) => p.name === '@analogjs/vite-plugin-angular:virtual-modules',
     );
 
-    const resolveId = (mainPlugin as any).resolveId;
+    const resolveId =
+      typeof mainPlugin!.resolveId === 'function'
+        ? mainPlugin!.resolveId
+        : (mainPlugin!.resolveId as any)?.handler;
     const virtualId = resolveId(
       'angular:jit:template:file;./my-component.svg',
       '/project/src/app/my-component.ts',
@@ -831,6 +1125,39 @@ describe('JIT resolveId', () => {
 
     expect(assetRE.test(virtualId)).toBe(false);
   });
+
+  it.each([{ jit: true }, { jit: false }])(
+    'should exclude .ts?raw ids from the transform filter (jit: $jit)',
+    (options) => {
+      const plugins = angular(options);
+      const mainPlugin = plugins.find(
+        (p) => p.name === '@analogjs/vite-plugin-angular',
+      );
+      expect(mainPlugin).toBeDefined();
+
+      const { include, exclude } = (mainPlugin as any).transform.filter.id as {
+        include: unknown[];
+        exclude: unknown[];
+      };
+      const matches = (patterns: unknown[], id: string) =>
+        patterns.some((p) =>
+          p instanceof RegExp
+            ? p.test(id)
+            : typeof p === 'string' && id.includes(p),
+        );
+      const shouldTransform = (id: string) =>
+        matches(include, id) && !matches(exclude, id);
+
+      expect(shouldTransform('/project/src/app/foo.ts?raw')).toBe(false);
+      expect(shouldTransform('/project/src/app/foo.cts?raw')).toBe(false);
+      expect(shouldTransform('/project/src/app/foo.mts?raw')).toBe(false);
+      expect(shouldTransform('/project/src/app/foo.ts?import&raw')).toBe(false);
+
+      expect(shouldTransform('/project/src/app/foo.ts')).toBe(true);
+      expect(shouldTransform('/project/src/app/foo.ts?t=12345')).toBe(true);
+      expect(shouldTransform('/project/src/app/foo.ts?component')).toBe(true);
+    },
+  );
 
   it('should resolve style ?inline imports to absolute ?inline paths', () => {
     const plugins = angular({ jit: true });
@@ -843,7 +1170,10 @@ describe('JIT resolveId', () => {
       safeModulePaths: new Set(),
     });
 
-    const resolveId = (mainPlugin as any).resolveId;
+    const resolveId =
+      typeof mainPlugin!.resolveId === 'function'
+        ? mainPlugin!.resolveId
+        : (mainPlugin!.resolveId as any)?.handler;
     const importer = '/project/src/app/my-component.ts';
 
     // Relative .scss?inline
@@ -881,10 +1211,13 @@ describe('JIT resolveId', () => {
         safeModulePaths: new Set(),
       });
 
+      const resolveIdHook =
+        typeof mainPlugin!.resolveId === 'function'
+          ? mainPlugin!.resolveId
+          : (mainPlugin!.resolveId as any)?.handler;
+
       try {
-        test(root, (url) =>
-          (mainPlugin as any).resolveId(url, join(root, 'index.html')),
-        );
+        test(root, (url) => resolveIdHook(url, join(root, 'index.html')));
       } finally {
         rmSync(root, { recursive: true, force: true });
       }
@@ -965,7 +1298,10 @@ describe('JIT resolveId', () => {
       safeModulePaths: new Set(),
     });
 
-    const resolveId = (mainPlugin as any).resolveId;
+    const resolveId =
+      typeof mainPlugin!.resolveId === 'function'
+        ? mainPlugin!.resolveId
+        : (mainPlugin!.resolveId as any)?.handler;
 
     const result = resolveId(
       './my-component.scss?inline',
@@ -987,7 +1323,10 @@ describe('JIT resolveId', () => {
       safeModulePaths: new Set(),
     });
 
-    const resolveId = (mainPlugin as any).resolveId;
+    const resolveId =
+      typeof mainPlugin!.resolveId === 'function'
+        ? mainPlugin!.resolveId
+        : (mainPlugin!.resolveId as any)?.handler;
     const result = resolveId(
       'angular:jit:style:file;./my-component.scss',
       '/project/src/app/my-component.ts',
@@ -1013,7 +1352,11 @@ describe('load ?inline style imports', () => {
       server: { watch: {} },
       safeModulePaths: new Set(),
     });
-    return (mainPlugin as any).load.bind({});
+    const loadHook =
+      typeof mainPlugin!.load === 'function'
+        ? mainPlugin!.load
+        : (mainPlugin!.load as any)?.handler;
+    return loadHook.bind({});
   }
 
   it('does not handle ?inline style imports (delegates to Vite CSS pipeline)', async () => {
@@ -1038,25 +1381,29 @@ describe('load virtual raw template imports', () => {
   // fetchModule path, since resolveId is bypassed for the module-runner.
   const tmpDir = tmpdir();
 
-  function getMainPlugin() {
+  function getPlugins() {
     const plugins = angular({ jit: true });
-    return plugins.find((p) => p.name === '@analogjs/vite-plugin-angular');
-  }
-
-  function getVirtualModulesPlugin() {
-    const plugins = angular({ jit: true });
-    return plugins.find(
-      (p) => p.name === '@analogjs/vite-plugin-angular:virtual-modules',
-    );
+    return {
+      mainPlugin: plugins.find(
+        (p) => p.name === '@analogjs/vite-plugin-angular',
+      ),
+      vmPlugin: plugins.find(
+        (p) => p.name === '@analogjs/vite-plugin-angular:virtual-modules',
+      ),
+    };
   }
 
   function loadHook() {
-    const mainPlugin = getMainPlugin();
+    const { mainPlugin } = getPlugins();
     (mainPlugin as any).configResolved({
       server: { watch: {} },
       safeModulePaths: new Set(),
     });
-    return (mainPlugin as any).load.bind({ addWatchFile: vi.fn() });
+    const hook =
+      typeof mainPlugin!.load === 'function'
+        ? mainPlugin!.load
+        : (mainPlugin!.load as any)?.handler;
+    return hook.bind({ addWatchFile: vi.fn() });
   }
 
   it('loads an .svg templateUrl via its virtual raw id', async () => {
@@ -1070,8 +1417,11 @@ describe('load virtual raw template imports', () => {
     );
 
     try {
-      const vmPlugin = getVirtualModulesPlugin();
-      const resolveId = (vmPlugin as any).resolveId;
+      const { vmPlugin, mainPlugin } = getPlugins();
+      const resolveId =
+        typeof vmPlugin!.resolveId === 'function'
+          ? vmPlugin!.resolveId
+          : (vmPlugin!.resolveId as any)?.handler;
       const virtualId = resolveId(
         `angular:jit:template:file;./${path.basename(svgPath)}`,
         path.join(tmpDir, 'host.component.ts'),
@@ -1080,13 +1430,16 @@ describe('load virtual raw template imports', () => {
       expect(virtualId).toContain('virtual:@analogjs/vite-plugin-angular:raw:');
       expect(virtualId).not.toContain('.svg');
 
-      const mainPlugin = getMainPlugin();
       (mainPlugin as any).configResolved({
         server: { watch: {} },
         safeModulePaths: new Set(),
       });
       const addWatchFile = vi.fn();
-      const load = (mainPlugin as any).load.bind({ addWatchFile });
+      const mainLoad =
+        typeof mainPlugin!.load === 'function'
+          ? mainPlugin!.load
+          : (mainPlugin!.load as any)?.handler;
+      const load = mainLoad.bind({ addWatchFile });
       const result = await load(`\0${virtualId}`);
 
       expect(result).toBeDefined();
@@ -1109,18 +1462,24 @@ describe('load virtual raw template imports', () => {
     realFs.writeFileSync(htmlPath, '<h1>hello</h1>', 'utf-8');
 
     try {
-      const vmPlugin = getVirtualModulesPlugin();
-      const resolveId = (vmPlugin as any).resolveId;
+      const { vmPlugin, mainPlugin } = getPlugins();
+      const resolveId =
+        typeof vmPlugin!.resolveId === 'function'
+          ? vmPlugin!.resolveId
+          : (vmPlugin!.resolveId as any)?.handler;
       const virtualId = resolveId(
         `angular:jit:template:file;./${path.basename(htmlPath)}`,
         path.join(tmpDir, 'host.component.ts'),
       );
-      const mainPlugin = getMainPlugin();
       (mainPlugin as any).configResolved({
         server: { watch: {} },
         safeModulePaths: new Set(),
       });
-      const load = (mainPlugin as any).load.bind({ addWatchFile: vi.fn() });
+      const mainLoad =
+        typeof mainPlugin!.load === 'function'
+          ? mainPlugin!.load
+          : (mainPlugin!.load as any)?.handler;
+      const load = mainLoad.bind({ addWatchFile: vi.fn() });
 
       const result = await load(virtualId);
       expect(result).toBeDefined();
@@ -2050,6 +2409,49 @@ export class AppComponent {}
 
       await editTemplate('<h1>second</h1>');
       expect(componentUpdates()).toBe(2);
+
+      // Mixed HMR owners: template imported by both AppComponent and a non-component module
+      const previewMod = {
+        id: normalizePath(path.join(fixtureDir, 'src/preview.ts')),
+      };
+      realFs.writeFileSync(templatePath, '<h1>third</h1>');
+      const mixedResult = await mainPlugin.handleHotUpdate({
+        file: templatePath,
+        modules: [
+          {
+            id: templatePath,
+            file: templatePath,
+            importers: new Set([{ id: componentPath }, previewMod]),
+          },
+        ],
+        server,
+      });
+      expect(componentUpdates()).toBe(3);
+      expect(mixedResult).toEqual([previewMod]);
+
+      // Rejected component TS logic edit sends an explicit full-reload and returns []
+      // so accepting Vite importers cannot swallow the reload.
+      server.ws.send.mockClear();
+      realFs.writeFileSync(
+        componentPath,
+        `
+          import { Component } from '@angular/core';
+          @Component({ selector: 'app-root', standalone: true, templateUrl: './app.component.html' })
+          export class AppComponent { count = 2; }
+        `,
+      );
+      const compMod = { id: componentPath };
+      const logicResult = await mainPlugin.handleHotUpdate({
+        file: componentPath,
+        modules: [compMod],
+        server,
+      });
+      expect(logicResult).toEqual([]);
+      expect(server.moduleGraph.invalidateModule).toHaveBeenCalledWith(compMod);
+      expect(server.ws.send).toHaveBeenCalledWith({
+        type: 'full-reload',
+        triggeredBy: componentPath,
+      });
     } finally {
       await mainPlugin.buildEnd.call(ctx);
       await mainPlugin.closeBundle();
@@ -2412,5 +2814,128 @@ export class AppComponent {}
     );
 
     expect(result?.code).toContain('ɵcmp');
+  }, 60_000);
+
+  it('does not warn for non-Angular files calling encodeURIComponent outside tsconfig', async () => {
+    const mainPlugin = createAppBuildPlugin();
+    const strayFile = normalizePath(path.join(fixtureDir, 'stray-helper.ts'));
+    realFs.writeFileSync(
+      strayFile,
+      'export const buildUrl = (v: string) => encodeURIComponent(v);\n',
+      'utf-8',
+    );
+
+    await mainPlugin.config(
+      { root: fixtureDir, build: {} },
+      { command: 'build' },
+    );
+    const resolvedConfig = await resolveConfig(
+      { configFile: false, root: fixtureDir, mode: 'production' },
+      'build',
+    );
+    mainPlugin.configResolved(resolvedConfig);
+
+    const ctx = {
+      environment: { config: resolvedConfig.environments['client'] },
+      warn: vi.fn(),
+      error: vi.fn(),
+      addWatchFile: vi.fn(),
+    };
+
+    await mainPlugin.buildStart.call(ctx);
+    const result = await mainPlugin.transform.handler.call(
+      ctx,
+      realFs.readFileSync(strayFile, 'utf-8'),
+      strayFile,
+    );
+
+    expect(result).toBeUndefined();
+    expect(ctx.warn).not.toHaveBeenCalled();
+  }, 60_000);
+
+  it('recompiles edited templateUrl in Vitest watch mode when HMR is disabled', async () => {
+    const templatePath = normalizePath(
+      path.join(fixtureDir, 'src/app.component.html'),
+    );
+    const componentCode = `
+      import { Component } from '@angular/core';
+      @Component({ selector: 'app-root', standalone: true, templateUrl: './app.component.html' })
+      export class AppComponent {}
+    `;
+    realFs.writeFileSync(templatePath, '<p>v1</p>', 'utf-8');
+    realFs.writeFileSync(componentPath, componentCode, 'utf-8');
+
+    const plugins = angular({
+      tsconfig: path.join(fixtureDir, 'tsconfig.json'),
+      jit: false,
+      workspaceRoot: fixtureDir,
+    });
+    const mainPlugin = plugins.find(
+      (plugin) => plugin.name === '@analogjs/vite-plugin-angular',
+    ) as any;
+
+    await mainPlugin.config({ root: fixtureDir }, { command: 'serve' });
+    const resolvedConfig = await resolveConfig(
+      {
+        configFile: false,
+        root: fixtureDir,
+        mode: 'test',
+        server: { hmr: false },
+      },
+      'serve',
+    );
+    (resolvedConfig as any).test = { watch: true };
+    mainPlugin.configResolved(resolvedConfig);
+
+    const changeListeners: Array<(file: string) => void> = [];
+    const compMod = { id: componentPath, lastInvalidationTimestamp: 0 };
+    mainPlugin.configureServer({
+      watcher: {
+        on: (event: string, listener: (file: string) => void) => {
+          if (event === 'change') changeListeners.push(listener);
+        },
+      },
+      moduleGraph: {
+        getModuleById: (id: string) => (id === componentPath ? compMod : null),
+      },
+    });
+
+    const ctx = {
+      environment: { config: resolvedConfig },
+      warn: vi.fn(),
+      error: vi.fn(),
+      addWatchFile: vi.fn(),
+    };
+
+    try {
+      await mainPlugin.buildStart.call(ctx);
+      const first = await mainPlugin.transform.handler.call(
+        ctx,
+        componentCode,
+        componentPath,
+      );
+      expect(first?.code).toContain('v1');
+      expect(ctx.addWatchFile).toHaveBeenCalledWith(templatePath);
+
+      // Simulate Vitest watch mode: watcher emits 'change' on templateUrl,
+      // Vitest invalidates the owning component module, and re-transforms it
+      // without invoking Vite's handleHotUpdate (server.hmr is false).
+      realFs.writeFileSync(templatePath, '<p>v2</p>', 'utf-8');
+      for (const listener of changeListeners) {
+        listener(templatePath);
+      }
+      compMod.lastInvalidationTimestamp = Date.now();
+
+      const second = await mainPlugin.transform.handler.call(
+        ctx,
+        componentCode,
+        componentPath,
+      );
+      expect(second?.code).toContain('v2');
+      expect(second?.code).not.toContain('v1');
+    } finally {
+      await mainPlugin.buildEnd.call(ctx);
+      await mainPlugin.closeBundle();
+    }
   }, 60_000);
 });
