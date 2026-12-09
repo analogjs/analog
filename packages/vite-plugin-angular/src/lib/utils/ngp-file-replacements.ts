@@ -81,13 +81,20 @@ export function normalizeNgpFileReplacements(
       ? replacement.with
       : resolve(workspaceRoot, replacement.with);
     const withPath = resolveReplacementPath(withAbs, preserveSymlinks);
+    if (!isTypeScriptReplacementTarget(withPath)) continue;
     const analyzerReplacePath = preserveSymlinks
       ? resolveReplacementPath(replaceAbs, false)
       : replacePath;
     const analyzerWithPath = preserveSymlinks
       ? resolveReplacementPath(withAbs, false)
       : withPath;
-    if (withPath === replacePath || analyzerWithPath === analyzerReplacePath) {
+    if (
+      withPath === replacePath ||
+      analyzerWithPath === analyzerReplacePath ||
+      (preserveSymlinks &&
+        (!isTypeScriptReplacementTarget(analyzerReplacePath) ||
+          !isTypeScriptReplacementTarget(analyzerWithPath)))
+    ) {
       continue;
     }
 

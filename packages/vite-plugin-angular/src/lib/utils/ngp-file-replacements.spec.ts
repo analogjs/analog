@@ -141,6 +141,7 @@ describe('normalizeNgpFileReplacements', () => {
     writeFileSync(join(root, 'src/env.alt.ts'), '');
     writeFileSync(join(root, 'src/ssr.ts'), '');
     writeFileSync(join(root, 'src/ssr.server.ts'), '');
+    writeFileSync(join(root, 'src/config.ts'), '');
     writeFileSync(join(root, 'src/config.json'), '{}');
     writeFileSync(join(root, 'src/config.prod.json'), '{}');
 
@@ -151,6 +152,7 @@ describe('normalizeNgpFileReplacements', () => {
         { replace: 'src/ssr.ts', ssr: 'src/ssr.server.ts' },
         { replace: 'src/ssr.ts', with: 'src/env.prod.ts' },
         { replace: 'src/config.json', with: 'src/config.prod.json' },
+        { replace: 'src/config.ts', with: 'src/config.prod.json' },
         { replace: 'src/env.prod.ts', with: 'src/env.prod.ts' },
       ],
       root,
