@@ -53,12 +53,15 @@ export function getPageEndpoints({
       .replace(/\.server\.ts$/, '')
       .replace(/\[\.{3}(.+)\]/g, '**:$1')
       .replace(/\[\.{3}(\w+)\]/g, '**:$1')
+      // Expand dot-delimited segments before rewriting `(group)` segments so
+      // dot-delimited route groups like `foo.(group)` and `(a).(b)` match
+      // `@analogjs/router`.
+      .replace(/\./g, '/')
       // Strip Angular Router group syntax `(group)` from any segment, not
       // just trailing ones. Routes like `(auth)/login.server.ts` need to
       // become `/-auth-/login`, otherwise the literal parens leak through
       // and the endpoint is mounted under an invalid path.
       .replace(/\/\(([^/]+)\)/g, '/-$1-')
-      .replace(/\[(\w+)\]/g, ':$1')
-      .replace(/\./g, '/'),
+      .replace(/\[(\w+)\]/g, ':$1'),
   }));
 }
