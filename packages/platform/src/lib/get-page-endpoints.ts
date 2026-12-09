@@ -61,7 +61,7 @@ export function getPageEndpoints({
       // just trailing ones. Routes like `(auth)/login.server.ts` need to
       // become `/-auth-/login`, otherwise the literal parens leak through
       // and the endpoint is mounted under an invalid path.
-      .replace(/\/\(([^/)]+)\)/g, '/-$1-')
+      .replace(/\/\(([^/]+)\)/g, '/-$1-')
       .replace(/\[(\w+)\]/g, ':$1'),
   }));
 }
