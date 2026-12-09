@@ -44,6 +44,12 @@ import {
   type SourceLocation,
 } from './utils/ngp-type-checker.js';
 import {
+  createReplacementShim,
+  normalizeNgpFileReplacements,
+  resolveReplacementPath,
+  type NgpFileReplacement,
+} from './utils/ngp-file-replacements.js';
+import {
   canonicalPath,
   createNgpHostFs,
   fromWasmPath,
@@ -406,6 +412,136 @@ export function ngpCompilePlugin(
   const sourceFileOf = (file: string): string =>
     sourceModules.get(file)?.sourceFile ?? file;
 
+  // Virtual re-export shims for `fileReplacements`: NGP's analyzer always
+  // canonicalizes paths via realpathSync, while `tsgo`/`tsrs` follow the
+  // configured/preserveSymlinks path as well.
+  const analyzerReplacementShims = new Map<string, string>();
+  const typeCheckerReplacementShims = new Map<string, string>();
+  const replacementsByWith = new Map<string, NgpFileReplacement[]>();
+  const preserveSymlinks = (): boolean =>
+    Boolean(
+      (sharedCtx?.resolvedConfig ?? resolvedConfig)?.resolve?.preserveSymlinks,
+    );
+
+  function resolveProgramFile(filePath: string): string {
+    if (filesByPath.has(filePath)) {
+      return filePath;
+    }
+    const resolved = resolveReplacementPath(filePath, false);
+    return filesByPath.has(resolved) ? resolved : filePath;
+  }
+
+  function indexReplacementByWith(key: string, pair: NgpFileReplacement): void {
+    const list = replacementsByWith.get(key) ?? [];
+    if (!list.includes(pair)) {
+      list.push(pair);
+      replacementsByWith.set(key, list);
+    }
+  }
+
+  function applyReplacementShim(
+    pair: NgpFileReplacement,
+    withCode: string,
+  ): { analyzerChanged: boolean; analyzerShim: string } {
+    const analyzerShim = createReplacementShim(
+      pair.analyzerReplacePath,
+      pair.analyzerWithPath,
+      withCode,
+    );
+    const analyzerChanged =
+      analyzerReplacementShims.get(pair.analyzerReplacePath) !== analyzerShim;
+    analyzerReplacementShims.set(pair.analyzerReplacePath, analyzerShim);
+
+    const typeCheckerShim =
+      pair.replacePath === pair.analyzerReplacePath &&
+      pair.withPath === pair.analyzerWithPath
+        ? analyzerShim
+        : createReplacementShim(pair.replacePath, pair.withPath, withCode);
+    typeCheckerReplacementShims.set(pair.replacePath, typeCheckerShim);
+    if (pair.analyzerReplacePath !== pair.replacePath) {
+      typeCheckerReplacementShims.set(pair.analyzerReplacePath, analyzerShim);
+    }
+    return { analyzerChanged, analyzerShim };
+  }
+
+  async function initFileReplacements(): Promise<void> {
+    analyzerReplacementShims.clear();
+    typeCheckerReplacementShims.clear();
+    replacementsByWith.clear();
+    const pairs = normalizeNgpFileReplacements(
+      options.fileReplacements,
+      options.workspaceRoot,
+      preserveSymlinks(),
+    );
+    if (pairs.length === 0) return;
+
+    await Promise.all(
+      pairs.map(async (pair) => {
+        indexReplacementByWith(pair.withPath, pair);
+        indexReplacementByWith(pair.analyzerWithPath, pair);
+
+        const withCode = await readSource(pair.analyzerWithPath);
+        if (withCode !== undefined) {
+          applyReplacementShim(pair, withCode);
+        }
+      }),
+    );
+  }
+
+  async function syncFileReplacementShims(
+    id: string,
+    event: 'create' | 'update' | 'delete',
+  ): Promise<void> {
+    if (!analyzer || replacementsByWith.size === 0) return;
+    const normalizedId = vite.normalizePath(id);
+    const canonicalId = resolveReplacementPath(id, false);
+    const matched = new Set<NgpFileReplacement>([
+      ...(replacementsByWith.get(normalizedId) ?? []),
+      ...(replacementsByWith.get(canonicalId) ?? []),
+    ]);
+    if (matched.size === 0) return;
+
+    const updates: { filePath: string; content: string }[] = [];
+    const deleted: { filePath: string; updateType: number }[] = [];
+
+    for (const pair of matched) {
+      const withCode =
+        event === 'delete'
+          ? undefined
+          : await readSource(pair.analyzerWithPath);
+      if (withCode === undefined) {
+        typeCheckerReplacementShims.delete(pair.replacePath);
+        typeCheckerReplacementShims.delete(pair.analyzerReplacePath);
+        if (analyzerReplacementShims.delete(pair.analyzerReplacePath)) {
+          deleted.push({
+            filePath: toAnalyzerPath(pair.analyzerReplacePath),
+            updateType: FILE_CHANGED,
+          });
+        }
+      } else {
+        const { analyzerChanged, analyzerShim } = applyReplacementShim(
+          pair,
+          withCode,
+        );
+        if (analyzerChanged) {
+          updates.push({
+            filePath: toAnalyzerPath(pair.analyzerReplacePath),
+            content: analyzerShim,
+          });
+        }
+      }
+    }
+
+    if (updates.length === 0 && deleted.length === 0) return;
+    if (updates.length > 0) {
+      await enqueueIndex(() => analyzer!.updateFileContent(updates));
+    }
+    if (deleted.length > 0) {
+      await enqueueIndex(() => analyzer!.invalidateFiles(deleted));
+    }
+    output.clear();
+  }
+
   function resolveTsConfigPath(): string {
     if (sharedCtx) {
       return sharedCtx.resolveTsConfigPath();
@@ -444,7 +580,7 @@ export function ngpCompilePlugin(
     getSourceMap: (id: string): string | undefined =>
       emittedMaps.get(vite.normalizePath(id)),
     hasEmitted: (id: string): boolean =>
-      filesByPath.has(vite.normalizePath(id)),
+      filesByPath.has(resolveProgramFile(vite.normalizePath(id))),
     output,
     ready: (): Promise<void> => pending,
     componentUpdates,
@@ -844,13 +980,13 @@ export function ngpCompilePlugin(
       resolveTsConfigPath(),
       options.typeChecker,
       {
-        inMemoryFiles: () =>
-          new Map(
-            [...sourceModules].map(([file, { lowered }]) => [
-              file,
-              lowered.code,
-            ]),
-          ),
+        inMemoryFiles: () => {
+          const files = new Map<string, string>(typeCheckerReplacementShims);
+          for (const [file, { lowered }] of sourceModules) {
+            files.set(file, lowered.code);
+          }
+          return files;
+        },
         mapLocation: toSourceLocation,
       },
     );
@@ -1149,6 +1285,7 @@ export function ngpCompilePlugin(
     // Runs on the dev server with or without HMR, and in `vite build --watch`
     async watchChange(id, { event }) {
       if (!watchMode || this.environment.name === 'client') {
+        await syncFileReplacementShims(id, event);
         const notified = typeChecker
           ?.notifyFileChanged(id, event)
           .catch((error) => {
@@ -1230,18 +1367,30 @@ export function ngpCompilePlugin(
             this.resolve(specifier, importer, { skipSelf: true }),
           );
         }
+        await initFileReplacements();
+        const useHostFs = hasSourceFormats || isWasm;
         analyzer = await api.createAnalyzer(toAnalyzerPath(tsconfig), {
           ...ngp.analyzerOptions,
           enableHmr: hmr,
-          hostFs:
-            hasSourceFormats || isWasm
-              ? createNgpHostFs(
-                  hasSourceFormats
-                    ? (path) => sourceModules.get(path)?.lowered.code
-                    : undefined,
-                )
-              : undefined,
+          hostFs: useHostFs
+            ? createNgpHostFs(
+                hasSourceFormats
+                  ? (path) => sourceModules.get(path)?.lowered.code
+                  : undefined,
+                replacementsByWith.size > 0
+                  ? (path) => analyzerReplacementShims.get(path)
+                  : undefined,
+              )
+            : undefined,
         });
+        if (!useHostFs && analyzerReplacementShims.size > 0) {
+          await analyzer.updateFileContent(
+            [...analyzerReplacementShims].map(([filePath, content]) => ({
+              filePath: toAnalyzerPath(filePath),
+              content,
+            })),
+          );
+        }
         pending = indexChunks();
       }
       await pending;
@@ -1313,13 +1462,15 @@ export function ngpCompilePlugin(
         }
         const backgroundCheck =
           !sourceFormat &&
-          !filesByPath.has(filePath) &&
+          !filesByPath.has(resolveProgramFile(filePath)) &&
           backgroundTypeChecking()
             ? beginBackgroundCheck(checkKey(filePath))
             : undefined;
         await pending;
         let lowered: NgpLoweredModule | undefined;
-        let compiledFile = filePath;
+        let compiledFile = sourceFormat
+          ? filePath
+          : resolveProgramFile(filePath);
         if (sourceFormat) {
           const sourceFile = canonicalPath(filePath);
           const format = moduleFormatOf(sourceFile);
@@ -1460,6 +1611,7 @@ export function ngpCompilePlugin(
         return [];
       }
       const normPath = vite.normalizePath(ctx.file);
+      const resolvedPath = resolveProgramFile(normPath);
       const sourceFile = canonicalPath(ctx.file);
       const programFile = programFileOf(sourceFile);
       const updates = await withSourceLock(async () => {
@@ -1476,14 +1628,25 @@ export function ngpCompilePlugin(
           !lowered?.error &&
           relowered.every((file) => file === programFile)
             ? await findComponentUpdates(
-                programFile ?? normPath,
+                programFile ?? resolvedPath,
                 lowered ? () => lowered.code : ctx.read,
               )
             : [];
-        if (!programFile) {
+        if (
+          !programFile &&
+          !(
+            analyzerReplacementShims.size > 0 &&
+            analyzerReplacementShims.has(
+              resolveReplacementPath(ctx.file, false),
+            )
+          )
+        ) {
           await enqueueIndex(() =>
             analyzer!.invalidateFiles([
-              { filePath: toAnalyzerPath(ctx.file), updateType: FILE_CHANGED },
+              {
+                filePath: toAnalyzerPath(resolvedPath),
+                updateType: FILE_CHANGED,
+              },
             ]),
           );
         }
@@ -1537,6 +1700,9 @@ export function ngpCompilePlugin(
         dependents.clear();
         sourceModules.clear();
         analyzed.clear();
+        analyzerReplacementShims.clear();
+        typeCheckerReplacementShims.clear();
+        replacementsByWith.clear();
         if (!watchMode) {
           releaseCssPreprocessorWorkers();
           // Vite can begin the next watch build while the backend closes.
