@@ -134,7 +134,7 @@
     "@storybook/addon-links": "catalog:",
     "@storybook/addon-vitest": "catalog:",
     "@storybook/angular": "catalog:",
-    "@storybook/builder-vite": "catalog:peerStorybook10",
+    "@storybook/builder-vite": "catalog:",
     "@swc-node/register": "catalog:",
     "@swc/core": "catalog:",
     "@swc/helpers": "catalog:",
