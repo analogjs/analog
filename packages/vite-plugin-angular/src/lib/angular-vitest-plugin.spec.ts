@@ -215,6 +215,99 @@ describe('angularVitestPlugin', () => {
     expect(keyAfter).not.toBe(keyBefore);
   });
 
+  it('applies AOT opt-out and JIT cache keys to linked TypeScript sources under node_modules while caching regular packages', () => {
+    const aotPlugin = angularVitestPlugin(
+      createAngularBuildContext({ jit: false }),
+    );
+    const { generator: aotGenerator } = registerKeyGenerator(aotPlugin);
+
+    // Linked library TypeScript sources (e.g. resolve.preserveSymlinks: true)
+    expect(
+      aotGenerator!({
+        id: '/workspace/node_modules/@myorg/my-lib/src/example.component.ts',
+        sourceCode: '',
+      }),
+    ).toBe(false);
+    expect(
+      aotGenerator!({
+        id: 'C:\\workspace\\node_modules\\@myorg\\my-lib\\src\\example.component.ts',
+        sourceCode: '',
+      }),
+    ).toBe(false);
+    expect(
+      aotGenerator!({
+        id: '/workspace/node_modules/@myorg/my-lib/src/example.component.mts?v=1',
+        sourceCode: '',
+      }),
+    ).toBe(false);
+    expect(
+      aotGenerator!({
+        id: '/workspace/node_modules/@myorg/my-lib/src/example.component.cts',
+        sourceCode: '',
+      }),
+    ).toBe(false);
+
+    // Regular node_modules JS, FESM, declaration, and non-TS assets stay cached
+    expect(
+      aotGenerator!({
+        id: '/workspace/node_modules/@angular/core/fesm2022/testing.mjs',
+        sourceCode: '',
+      }),
+    ).toBeUndefined();
+    expect(
+      aotGenerator!({
+        id: '/workspace/node_modules/rxjs/dist/esm/index.js',
+        sourceCode: '',
+      }),
+    ).toBeUndefined();
+    expect(
+      aotGenerator!({
+        id: '/workspace/node_modules/@types/node/index.d.ts',
+        sourceCode: '',
+      }),
+    ).toBeUndefined();
+    expect(
+      aotGenerator!({
+        id: '/workspace/node_modules/@myorg/my-lib/index.d.mts',
+        sourceCode: '',
+      }),
+    ).toBeUndefined();
+    expect(
+      aotGenerator!({
+        id: '/workspace/node_modules/my.ts-utils/index.js',
+        sourceCode: '',
+      }),
+    ).toBeUndefined();
+
+    const jitPlugin = angularVitestPlugin(
+      createAngularBuildContext({ jit: true }),
+    );
+    const { generator: jitGenerator } = registerKeyGenerator(jitPlugin);
+    const appKey = jitGenerator!({
+      id: '/workspace/src/app.component.ts',
+      sourceCode: '',
+    });
+    expect(typeof appKey).toBe('string');
+    expect(
+      jitGenerator!({
+        id: '/workspace/node_modules/@myorg/my-lib/src/example.component.ts',
+        sourceCode: '',
+      }),
+    ).toBe(appKey);
+    expect(
+      jitGenerator!({
+        id: '/workspace/node_modules/@angular/core/fesm2022/core.mjs',
+        sourceCode: '',
+      }),
+    ).toBeUndefined();
+    expect(
+      jitGenerator!({
+        id: '/workspace/node_modules/@types/node/index.d.ts',
+        sourceCode: '',
+      }),
+    ).toBeUndefined();
+  });
+
   it('falls back to experimental_defineCacheKeyGenerator on Vitest 4', () => {
     const ctx = createAngularBuildContext({ jit: false });
     const plugin = angularVitestPlugin(ctx);

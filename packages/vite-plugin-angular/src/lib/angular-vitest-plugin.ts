@@ -8,6 +8,7 @@ import {
   isAngularBuildContext,
   type AngularBuildContext,
 } from './angular-build-context.js';
+import { EXCLUDED_TS_EXT_REGEX } from './utils/plugin-config.js';
 import { getJsTransformConfigKey, isRolldown } from './utils/rolldown.js';
 
 type VitestCacheKeyGenerator = (context: {
@@ -142,10 +143,13 @@ export function angularVitestPlugin(ctx?: AngularBuildContext): Plugin {
 
       registerCacheKeyGenerator(({ id }) => {
         const normalizedId = vite.normalizePath(id.replace(/\\/g, '/'));
-        const isExternal =
-          normalizedId.startsWith('\0') ||
-          normalizedId.includes('/node_modules/');
-        if (isExternal) {
+        if (normalizedId.startsWith('\0')) {
+          return undefined;
+        }
+        const bareId = normalizedId.split('?', 1)[0];
+        const isTsSource =
+          /\.[cm]?ts$/.test(bareId) && !EXCLUDED_TS_EXT_REGEX.test(bareId);
+        if (bareId.includes('/node_modules/') && !isTsSource) {
           return undefined;
         }
 
