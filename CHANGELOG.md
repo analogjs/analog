@@ -1,3 +1,9 @@
+## [3.1.1-beta.4](https://github.com/analogjs/analog/compare/v3.1.1-beta.3...v3.1.1-beta.4) (2026-12-10)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** strip TypeScript for non-program files in nitro dev environment ([#2991](https://github.com/analogjs/analog/issues/2991)) ([edd251f](https://github.com/analogjs/analog/commit/edd251fc7bea5ea519cf329cd82c43ec6bb48237))
+
 ## [3.1.1-beta.3](https://github.com/analogjs/analog/compare/v3.1.1-beta.2...v3.1.1-beta.3) (2026-12-10)
 
 ### Bug Fixes
