@@ -2322,26 +2322,30 @@ describe('NGP preprocessor regressions', () => {
     import.meta.dirname,
     '../../../../node_modules',
   );
-  let root: string | undefined;
+  const roots: string[] = [];
 
   afterEach(() => {
-    if (root) {
-      rmSync(root, { recursive: true, force: true });
-      root = undefined;
+    for (const dir of roots.splice(0)) {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 
   function createProject(files: Record<string, string>): string {
-    root = normalizePath(
+    const projectRoot = normalizePath(
       realpathSync(mkdtempSync(resolve(tmpdir(), 'ngp-regressions-'))),
     );
-    symlinkSync(repoNodeModules, resolve(root, 'node_modules'), 'junction');
+    roots.push(projectRoot);
+    symlinkSync(
+      repoNodeModules,
+      resolve(projectRoot, 'node_modules'),
+      'junction',
+    );
     for (const [relPath, content] of Object.entries(files)) {
-      const fullPath = resolve(root, relPath);
+      const fullPath = resolve(projectRoot, relPath);
       mkdirSync(resolve(fullPath, '..'), { recursive: true });
       writeFileSync(fullPath, content);
     }
-    return root;
+    return projectRoot;
   }
 
   async function runBuildTransform(
@@ -2634,5 +2638,60 @@ export class ConsumerCmp {}
         'src/consumer.ts',
       ]),
     ).rejects.toThrow(/Unable to import symbol UnexportedCmp.*not exported/);
+  });
+
+  it('normalizes experimental-local compilationMode to match local mode', async () => {
+    const compileWithMode = async (
+      compilationMode: 'local' | 'experimental-local',
+    ): Promise<string> => {
+      const projectRoot = createProject({
+        'tsconfig.json': JSON.stringify({
+          compilerOptions: {
+            strict: true,
+            skipLibCheck: true,
+            target: 'ES2022',
+            module: 'ES2022',
+            moduleResolution: 'bundler',
+            types: [],
+          },
+          files: ['src/app.ts'],
+          angularCompilerOptions: {
+            compilationMode,
+          },
+        }),
+        'src/child.ts': `import { Component } from '@angular/core';
+
+@Component({
+  selector: 'app-child',
+  template: 'hi',
+})
+export class ChildCmp {}
+`,
+        'src/app.ts': `import { Component } from '@angular/core';
+import { ChildCmp } from './child';
+
+@Component({
+  selector: 'app-root',
+  imports: [ChildCmp],
+  template: '<app-child></app-child>',
+})
+export class AppCmp {}
+`,
+      });
+
+      const outputs = await runBuildTransform(
+        projectRoot,
+        { disableTypeChecking: true },
+        ['src/app.ts'],
+      );
+      return outputs.get('src/app.ts') ?? '';
+    };
+
+    const localCode = await compileWithMode('local');
+    const experimentalLocalCode = await compileWithMode('experimental-local');
+
+    expect(localCode).toContain('ɵɵgetComponentDepsFactory');
+    expect(experimentalLocalCode).toContain('ɵɵgetComponentDepsFactory');
+    expect(experimentalLocalCode).toBe(localCode);
   });
 });
