@@ -26,6 +26,23 @@ describe('build sitemap', () => {
     expect(writeFileSyncMock).not.toHaveBeenCalled();
   });
 
+  it('should preserve literal question marks in route queries', async () => {
+    await buildSitemap(
+      config,
+      { host: 'https://host.com' },
+      ['/catalog?q=why?genre&lang=en#fragment', '/catalog?'],
+      '/tmp/analog/public',
+      {},
+    );
+
+    const xml = writeFileSyncMock.mock.calls[0]?.[1] ?? '';
+    expect(xml).toContain(
+      '<loc>https://host.com/catalog?q=why?genre&amp;lang=en</loc>',
+    );
+    expect(xml).toContain('<loc>https://host.com/catalog</loc>');
+    expect(xml).not.toContain('#fragment');
+  });
+
   it('should preserve route sitemap metadata when the host has a trailing slash', async () => {
     existsSyncMock.mockReturnValue(true);
 

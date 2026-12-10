@@ -231,12 +231,14 @@ function normalizeSitemapRoute(route: string | undefined): string | undefined {
   }
 
   const pathWithQuery = trimmedRoute.split('#', 1)[0] ?? '';
-  const [pathname, search] = pathWithQuery.split('?', 2);
+  const [pathname, search] = splitPathAndSearch(pathWithQuery);
   const normalizedPathname = pathname
     ? `/${pathname.replace(/^\/+/, '').replace(/\/{2,}/g, '/')}`
     : '/';
 
-  return search ? `${normalizedPathname}?${search}` : normalizedPathname;
+  return search.length > 1
+    ? `${normalizedPathname}${search}`
+    : normalizedPathname;
 }
 
 function isInternalSitemapRoute(route: string, apiPrefix = 'api'): boolean {
