@@ -442,6 +442,58 @@ exports[`CardComponent > should create the app 1`] = `
 
 The snapshots generated should be reviewed and added to version control.
 
+### Custom Snapshot Serializers
+
+If you need to register the built-in serializers manually (for example, when `globals: false` is set in Vitest) or compose them with custom serializers, import the factories from `@analogjs/vitest-angular/snapshot-serializers`:
+
+```ts
+// src/test-setup.ts
+import { expect } from 'vitest';
+import {
+  createAngularFixtureSnapshotSerializer,
+  createHtmlCommentSnapshotSerializer,
+  createNoNgAttributesSnapshotSerializer,
+} from '@analogjs/vitest-angular/snapshot-serializers';
+
+expect.addSnapshotSerializer(createAngularFixtureSnapshotSerializer());
+expect.addSnapshotSerializer(createHtmlCommentSnapshotSerializer());
+expect.addSnapshotSerializer(createNoNgAttributesSnapshotSerializer());
+```
+
+Because Vitest chains snapshot serializers via `printer(...)`, you can also register a custom serializer alongside `@analogjs/vitest-angular/setup-snapshots` and `@analogjs/vitest-angular/setup-serializers` to strip library-specific attributes (such as generated IDs from third-party UI libraries):
+
+```ts
+// src/test-setup.ts
+import '@analogjs/vitest-angular/setup-snapshots';
+import '@analogjs/vitest-angular/setup-serializers';
+import { expect } from 'vitest';
+
+const customIdPattern = /^ngb-nav-\d+-panel$/;
+
+expect.addSnapshotSerializer({
+  test(val) {
+    return (
+      typeof Element !== 'undefined' &&
+      val instanceof Element &&
+      ['id', 'aria-controls', 'aria-labelledby'].some((attr) =>
+        customIdPattern.test(val.getAttribute(attr) ?? ''),
+      )
+    );
+  },
+  serialize(val, config, indentation, depth, refs, printer) {
+    const clone = val.cloneNode(true) as Element;
+    for (const attr of ['id', 'aria-controls', 'aria-labelledby']) {
+      if (customIdPattern.test(clone.getAttribute(attr) ?? '')) {
+        clone.removeAttribute(attr);
+      }
+    }
+    return printer(clone, config, indentation, depth, refs);
+  },
+});
+```
+
+Calling `printer(clone, ...)` continues through the remaining serializers, so Analog's built-in serializers continue cleaning Angular attributes and comments automatically.
+
 ## Using TypeScript Config Path Aliases
 
 If you are using `paths` in your `tsconfig.json`, support for those aliases can be added to the `vite.config.ts`.
