@@ -1,5 +1,5 @@
 import { dirname, resolve } from 'node:path';
-import { normalizePath, type Plugin } from 'vite';
+import { normalizePath, type Plugin, type UserConfig } from 'vite';
 import { crawlFrameworkPkgs } from 'vitefu';
 
 import { angularLinkerPlugin } from './nitro/angular-linker-plugin.js';
@@ -14,6 +14,37 @@ const ANGULAR_LINKED_SSR_DEPS = [
   '@angular/platform-server',
 ];
 
+const ANGULAR_COMPILER_PLUGIN_NAMES = new Set([
+  '@analogjs/vite-plugin-angular',
+  '@analogjs/vite-plugin-angular-fast-compile',
+  '@analogjs/vite-plugin-angular-compilation-api',
+  '@analogjs/vite-plugin-angular-ngp',
+]);
+
+async function hasAngularCompilerPlugin(
+  plugins: UserConfig['plugins'],
+): Promise<boolean> {
+  for (const entry of plugins ?? []) {
+    const resolved = await entry;
+    if (!resolved) {
+      continue;
+    }
+    if (Array.isArray(resolved)) {
+      if (await hasAngularCompilerPlugin(resolved)) {
+        return true;
+      }
+    } else if (
+      typeof resolved === 'object' &&
+      'name' in resolved &&
+      typeof resolved.name === 'string' &&
+      ANGULAR_COMPILER_PLUGIN_NAMES.has(resolved.name)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function depsPlugin(options?: Options): Plugin[] {
   const workspaceRoot =
     options?.workspaceRoot ?? process.env['NX_WORKSPACE_ROOT'] ?? process.cwd();
@@ -21,12 +52,14 @@ export function depsPlugin(options?: Options): Plugin[] {
   return [
     {
       name: 'analogjs-deps-plugin',
-      config(userConfig) {
+      async config(userConfig) {
         // Skip Vite's built-in ts/js transform so `@analogjs/vite-plugin-angular`
-        // (when the user includes it) owns Angular file compilation. Users who
-        // run an alternative compiler, or compile non-Angular server code with
-        // Vite, set the transform in their own Vite config. Theirs is kept
-        // as-is: merging would concatenate these excludes into it, and an
+        // (when the user includes it) owns Angular file compilation. Without an
+        // Angular compiler plugin, keep Vite's default transform enabled so
+        // server routes (e.g. Nitro v3) and TypeScript files still transpile.
+        // Users who run an alternative compiler, or compile non-Angular server
+        // code with Vite, set the transform in their own Vite config. Theirs is
+        // kept as-is: merging would concatenate these excludes into it, and an
         // exclude wins over any include they set.
         const jsTransformKey = getJsTransformConfigKey();
         // Vite 8 still converts a user's `esbuild` object to `oxc` (unless
@@ -34,27 +67,32 @@ export function depsPlugin(options?: Options): Plugin[] {
         const userTransform =
           userConfig?.[jsTransformKey] !== undefined ||
           (jsTransformKey === 'oxc' && !!userConfig?.esbuild);
+        const hasAngularCompiler =
+          !userTransform &&
+          (await hasAngularCompilerPlugin(userConfig?.plugins));
         // With `server`, Vite compiles the server entry's directory instead,
         // which the Angular compiler leaves alone.
-        const transform = options?.server
-          ? {
-              include: [
-                `${normalizePath(
-                  resolve(
-                    userConfig?.root ?? process.cwd(),
-                    dirname(options.server.entry),
-                  ),
-                )}/**/*.ts`,
-              ],
-            }
-          : { exclude: ['**/*.ts', '**/*.js'] };
+        const transform = hasAngularCompiler
+          ? options?.server
+            ? {
+                include: [
+                  `${normalizePath(
+                    resolve(
+                      userConfig?.root ?? process.cwd(),
+                      dirname(options.server.entry),
+                    ),
+                  )}/**/*.ts`,
+                ],
+              }
+            : { exclude: ['**/*.ts', '**/*.js'] }
+          : undefined;
         debugPlatform('deps transform config', {
           jsTransformKey,
-          transform: userTransform ? 'user' : transform,
+          transform: userTransform ? 'user' : (transform ?? 'default'),
         });
 
         return {
-          ...(userTransform ? {} : { [jsTransformKey]: transform }),
+          ...(transform ? { [jsTransformKey]: transform } : {}),
           ssr: {
             noExternal: [
               '@analogjs/**',
