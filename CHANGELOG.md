@@ -1,3 +1,9 @@
+## [3.1.1-beta.2](https://github.com/analogjs/analog/compare/v3.1.1-beta.1...v3.1.1-beta.2) (2026-12-10)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** honor preserveSymlinks in ngtsc and Vitest cache keys ([#2988](https://github.com/analogjs/analog/issues/2988)) ([269714a](https://github.com/analogjs/analog/commit/269714a887db35d47b8e55dc74c0e37745771c5d))
+
 ## [3.1.1-beta.1](https://github.com/analogjs/analog/compare/v3.1.0...v3.1.1-beta.1) (2026-12-10)
 
 ### Bug Fixes
