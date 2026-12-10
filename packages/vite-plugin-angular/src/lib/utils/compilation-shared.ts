@@ -272,7 +272,10 @@ export function getBrowserModeCliOverride(
  * Strips TypeScript syntax from a non-program file using Vite's built-in
  * transformer (`transformWithOxc` on Vite 8, `transformWithEsbuild` on Vite 6-7).
  */
-export async function stripNonProgramTypeScript(code: string, id: string) {
+export async function stripNonProgramTypeScript(
+  code: string,
+  id: string,
+): Promise<{ code: string; map: vite.Rollup.SourceMapInput }> {
   const filename = id.split('?')[0];
   const stripped = vite.transformWithOxc
     ? await vite.transformWithOxc(code, filename, {
