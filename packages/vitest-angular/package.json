@@ -21,6 +21,10 @@
       "types": "./dist/setup-serializers.d.ts",
       "default": "./dist/setup-serializers.js"
     },
+    "./snapshot-serializers": {
+      "types": "./dist/snapshot-serializers.d.ts",
+      "default": "./dist/snapshot-serializers.js"
+    },
     "./setup-testbed": {
       "types": "./dist/setup-testbed.d.ts",
       "default": "./dist/setup-testbed.js"

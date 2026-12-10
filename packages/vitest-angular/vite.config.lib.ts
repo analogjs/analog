@@ -88,6 +88,7 @@ export default defineConfig({
         'setup-zone': resolve(pkgDir, 'setup-zone.ts'),
         'setup-snapshots': resolve(pkgDir, 'setup-snapshots.ts'),
         'setup-serializers': resolve(pkgDir, 'setup-serializers.ts'),
+        'snapshot-serializers': resolve(pkgDir, 'snapshot-serializers.ts'),
         'setup-testbed': resolve(pkgDir, 'setup-testbed.ts'),
       },
       formats: ['es'],
