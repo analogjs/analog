@@ -208,8 +208,8 @@ catalogs:
       specifier: ^6.6.3
       version: 6.9.1
     '@tsrx/core':
-      specifier: ^0.6.2
-      version: 0.6.2
+      specifier: ^0.13.3
+      version: 0.13.3
     '@types/hast':
       specifier: ^3.0.4
       version: 3.0.4
@@ -1748,7 +1748,7 @@ importers:
     dependencies:
       '@analogjs/vite-plugin-angular':
         specifier: catalog:peerVitestAngular
-        version: 2.4.7(@angular-devkit/build-angular@22.3.0(ea716c683cc2b38f693f9ef851558332))(@angular/build@21.2.7(ba53257cf716bedaf9f511b8c6693c51))
+        version: 2.4.7(@angular-devkit/build-angular@22.3.0(ea716c683cc2b38f693f9ef851558332))(@angular/build@21.2.7(75c2261b11508d27bae3c5a03ffbc17d))
       '@storybook/angular':
         specifier: catalog:peerStorybook
         version: 10.6.9(e1d4fbf89061a8c62028e1bf9a10168e)
@@ -2003,7 +2003,7 @@ importers:
         version: 1.6.0
       '@tsrx/core':
         specifier: 'catalog:'
-        version: 0.6.2(@typescript-eslint/types@8.70.1)
+        version: 0.13.3(@typescript-eslint/types@8.70.1)
       typescript:
         specifier: '*'
         version: 6.0.3
@@ -8567,11 +8567,11 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@tsrx/core@0.6.2':
-    resolution: {integrity: sha512-ualJKq7ByT/r/HfFI/VMXfD/DQOJ/janiDlUfTJukj7cdYFut9W0dQcXxrFvW0GBUcfQaMqsjjYOePPqNo8W4g==}
+  '@tsrx/core@0.13.3':
+    resolution: {integrity: sha512-FWHgRiADKsSTy4NWuZjsknh33IwvzHhBc2+HJxUH6qdl5uTgWvgWvCwFxHE1oW0RbYNHjnsQqfLLNWC5YBBlGg==}
 
-  '@tsrx/runtime@0.2.5':
-    resolution: {integrity: sha512-ueNjgjxe+LhLehJm46c4WeOsaiVKFV36DXwGRK4XGQUUMMto4zyxNp4LB/nLAmLhOed9CcIq/WMzHXvny+WPHA==}
+  '@tsrx/runtime@0.2.6':
+    resolution: {integrity: sha512-89G4IbOW36PcXalOgHSroRksPNm0mZ3B0kt0rmkh3M3cexNPeQfE542urNS6OHVP18VfOUGh/HculdpfaGRc0w==}
 
   '@tybys/wasm-util@0.10.4':
     resolution: {integrity: sha512-W3c4gRigFS0T/Ma4qIYF3GDAc5AQdHb1yL5znJT1Zv1YaD9Kitx656wBjvr19qbiosmZT8lWDM5BEMynUqX65A==}
@@ -13722,6 +13722,7 @@ packages:
   ng-packagr@21.2.2:
     resolution: {integrity: sha512-VO0y7RU3Ik8E14QdrryVyVbTAyqO2MK9W9GrG4e/4N8+ti+DWiBSQmw0tIhnV67lEjQwCccPA3ZBoIn3B1vJ1Q==}
     engines: {node: ^20.19.0 || ^22.12.0 || >=24.0.0}
+    deprecated: This package is deprecated. Use the Angular CLI library builder (@angular/build:library) instead.
     hasBin: true
     peerDependencies:
       '@angular/compiler-cli': 22.3.0
@@ -13735,6 +13736,7 @@ packages:
   ng-packagr@22.2.1:
     resolution: {integrity: sha512-dp9/HZdELB8LVzAQxK2ruBNVU4O6wDwX0tdpGJoyYRm7I0umStgVhxFqq9KLKKD0cxTTJGBubK8aAnHCQSRT2A==}
     engines: {node: ^22.22.3 || ^24.15.0 || >=26.0.0}
+    deprecated: This package is deprecated. Use the Angular CLI library builder (@angular/build:library) instead.
     hasBin: true
     peerDependencies:
       '@angular/compiler-cli': 22.3.0
@@ -17537,13 +17539,13 @@ snapshots:
       '@angular-devkit/build-angular': 21.2.7(b2229c5120d6c8870498ecdb6cd4ad8f)
       '@angular/build': 21.2.7(d10c02ee4c777def0daefeb46a7a9066)
 
-  '@analogjs/vite-plugin-angular@2.4.7(@angular-devkit/build-angular@22.3.0(ea716c683cc2b38f693f9ef851558332))(@angular/build@21.2.7(ba53257cf716bedaf9f511b8c6693c51))':
+  '@analogjs/vite-plugin-angular@2.4.7(@angular-devkit/build-angular@22.3.0(ea716c683cc2b38f693f9ef851558332))(@angular/build@21.2.7(75c2261b11508d27bae3c5a03ffbc17d))':
     dependencies:
       tinyglobby: 0.2.16
       ts-morph: 21.0.1
     optionalDependencies:
       '@angular-devkit/build-angular': 22.3.0(ea716c683cc2b38f693f9ef851558332)
-      '@angular/build': 21.2.7(ba53257cf716bedaf9f511b8c6693c51)
+      '@angular/build': 21.2.7(75c2261b11508d27bae3c5a03ffbc17d)
 
   '@angular-devkit/architect@0.2102.7(chokidar@5.0.0)':
     dependencies:
@@ -18252,7 +18254,7 @@ snapshots:
       - yaml
     optional: true
 
-  '@angular/build@21.2.7(ba53257cf716bedaf9f511b8c6693c51)':
+  '@angular/build@21.2.7(75c2261b11508d27bae3c5a03ffbc17d)':
     dependencies:
       '@ampproject/remapping': 2.3.0
       '@angular-devkit/architect': 0.2102.7(chokidar@6.0.0)
@@ -18275,7 +18277,7 @@ snapshots:
       parse5-html-rewriting-stream: 8.0.0
       picomatch: 4.0.4
       piscina: 5.1.4
-      rolldown: 1.0.0-rc.4(@emnapi/core@1.9.2)(@emnapi/runtime@1.9.2)
+      rolldown: 1.0.0-rc.4(@emnapi/core@1.11.0)(@emnapi/runtime@1.11.0)
       sass: 1.97.3
       semver: 7.7.4
       source-map-support: 0.5.21
@@ -24920,9 +24922,9 @@ snapshots:
       '@napi-rs/wasm-runtime': 1.2.7(@emnapi/core@1.9.2)(@emnapi/runtime@1.9.2)
     optional: true
 
-  '@rolldown/binding-wasm32-wasi@1.0.0-rc.4(@emnapi/core@1.9.2)(@emnapi/runtime@1.9.2)':
+  '@rolldown/binding-wasm32-wasi@1.0.0-rc.4(@emnapi/core@1.11.0)(@emnapi/runtime@1.11.0)':
     dependencies:
-      '@napi-rs/wasm-runtime': 1.2.7(@emnapi/core@1.9.2)(@emnapi/runtime@1.9.2)
+      '@napi-rs/wasm-runtime': 1.2.7(@emnapi/core@1.11.0)(@emnapi/runtime@1.11.0)
     transitivePeerDependencies:
       - '@emnapi/core'
       - '@emnapi/runtime'
@@ -26154,12 +26156,12 @@ snapshots:
   '@tsrs/win32-x64@0.20.0-ts7.1.0-beta':
     optional: true
 
-  '@tsrx/core@0.6.2(@typescript-eslint/types@8.70.1)':
+  '@tsrx/core@0.13.3(@typescript-eslint/types@8.70.1)':
     dependencies:
       '@jridgewell/sourcemap-codec': 1.6.0
       '@noble/hashes': 2.4.0
       '@sveltejs/acorn-typescript': 1.0.13(acorn@8.19.0)
-      '@tsrx/runtime': 0.2.5
+      '@tsrx/runtime': 0.2.6
       '@types/estree': 1.0.8
       '@types/estree-jsx': 1.0.5
       acorn: 8.19.0
@@ -26170,7 +26172,7 @@ snapshots:
     transitivePeerDependencies:
       - '@typescript-eslint/types'
 
-  '@tsrx/runtime@0.2.5': {}
+  '@tsrx/runtime@0.2.6': {}
 
   '@tybys/wasm-util@0.10.4':
     dependencies:
@@ -34833,7 +34835,7 @@ snapshots:
       '@rolldown/binding-win32-arm64-msvc': 1.0.0-rc.15
       '@rolldown/binding-win32-x64-msvc': 1.0.0-rc.15
 
-  rolldown@1.0.0-rc.4(@emnapi/core@1.9.2)(@emnapi/runtime@1.9.2):
+  rolldown@1.0.0-rc.4(@emnapi/core@1.11.0)(@emnapi/runtime@1.11.0):
     dependencies:
       '@oxc-project/types': 0.113.0
       '@rolldown/pluginutils': 1.0.0-rc.4
@@ -34848,7 +34850,7 @@ snapshots:
       '@rolldown/binding-linux-x64-gnu': 1.0.0-rc.4
       '@rolldown/binding-linux-x64-musl': 1.0.0-rc.4
       '@rolldown/binding-openharmony-arm64': 1.0.0-rc.4
-      '@rolldown/binding-wasm32-wasi': 1.0.0-rc.4(@emnapi/core@1.9.2)(@emnapi/runtime@1.9.2)
+      '@rolldown/binding-wasm32-wasi': 1.0.0-rc.4(@emnapi/core@1.11.0)(@emnapi/runtime@1.11.0)
       '@rolldown/binding-win32-arm64-msvc': 1.0.0-rc.4
       '@rolldown/binding-win32-x64-msvc': 1.0.0-rc.4
     transitivePeerDependencies:
