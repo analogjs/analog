@@ -281,7 +281,6 @@ export async function stripNonProgramTypeScript(
     ? await vite.transformWithOxc(code, filename, {
         lang: 'ts',
         sourcemap: true,
-        decorator: { legacy: false, emitDecoratorMetadata: false },
       })
     : await vite.transformWithEsbuild(code, filename, {
         loader: 'ts',

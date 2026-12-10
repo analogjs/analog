@@ -254,4 +254,36 @@ describe('legacy Angular transform', () => {
       expect.stringContaining('contains Angular decorators'),
     );
   }, 15_000);
+
+  it('honors tsconfig experimentalDecorators for non-Angular decorators in the nitro environment', async () => {
+    const { plugin, workspaceRoot } = await setupLegacyTransformPlugin();
+    writeFileSync(
+      join(workspaceRoot, 'tsconfig.json'),
+      JSON.stringify({ compilerOptions: { experimentalDecorators: true } }),
+      'utf-8',
+    );
+    const transformHook = plugin.transform.handler;
+    const id = `${workspaceRoot}/src/server/entities/user.ts`;
+    const warn = vi.fn();
+    const source = [
+      `function mark(_t: unknown, _k: unknown, _i?: unknown) {}`,
+      `export class User { method(@mark value: string) { return value; } }`,
+    ].join('\n');
+
+    const result = await transformHook.call(
+      {
+        addWatchFile: vi.fn(),
+        error: vi.fn(),
+        warn,
+        environment: { name: 'nitro' },
+      },
+      source,
+      id,
+    );
+
+    expect(result).toBeDefined();
+    expect(result.code).not.toContain('@mark');
+    expect(parseSync('user.js', result.code).errors).toEqual([]);
+    expect(warn).not.toHaveBeenCalled();
+  }, 15_000);
 });
