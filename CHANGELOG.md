@@ -1,3 +1,9 @@
+## [3.1.1-beta.3](https://github.com/analogjs/analog/compare/v3.1.1-beta.2...v3.1.1-beta.3) (2026-12-10)
+
+### Bug Fixes
+
+- **platform:** only exclude Vite JS/TS transform when an Angular compiler plugin is present ([#2992](https://github.com/analogjs/analog/issues/2992)) ([4416ad0](https://github.com/analogjs/analog/commit/4416ad0060000fa49154b49730d40cffa97c6ab5))
+
 ## [3.1.1-beta.2](https://github.com/analogjs/analog/compare/v3.1.1-beta.1...v3.1.1-beta.2) (2026-12-10)
 
 ### Bug Fixes
