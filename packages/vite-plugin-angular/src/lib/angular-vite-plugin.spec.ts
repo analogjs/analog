@@ -4,7 +4,13 @@ import * as realFs from 'node:fs';
 import { createRequire, SourceMap } from 'node:module';
 import { tmpdir } from 'node:os';
 import path, { join } from 'node:path';
-import { normalizePath, preprocessCSS, resolveConfig, type Plugin } from 'vite';
+import {
+  mergeConfig,
+  normalizePath,
+  preprocessCSS,
+  resolveConfig,
+  type Plugin,
+} from 'vite';
 import { NgtscProgram } from '@angular/compiler-cli';
 
 vi.mock('vite', async (importOriginal) => {
@@ -193,6 +199,53 @@ describe('angularVitePlugin', () => {
         expect(vite8Config?.optimizeDeps?.esbuildOptions).toBeUndefined();
         expect(vite8Config).toHaveProperty('oxc', false);
         expect(vite8Config).not.toHaveProperty('esbuild');
+      } finally {
+        rmSync(tempRoot, { recursive: true, force: true });
+      }
+    });
+
+    it('omits oxc/esbuild when already configured so mergeConfig does not duplicate exclude arrays', async () => {
+      const tempRoot = mkdtempSync(join(tmpdir(), 'analog-js-transform-cfg-'));
+      const tsconfigPath = join(tempRoot, 'tsconfig.json');
+      writeFileSync(tsconfigPath, '{ "compilerOptions": {} }', 'utf-8');
+
+      try {
+        const plugin = angular({ tsconfig: tsconfigPath }).find(
+          (p) => p.name === '@analogjs/vite-plugin-angular',
+        ) as Plugin;
+        const configHook =
+          typeof plugin.config === 'function'
+            ? plugin.config
+            : (plugin.config as any)?.handler;
+
+        const existingOxcConfig = {
+          resolve: {},
+          oxc: { exclude: ['**/*.ts', '**/*.js'] },
+        };
+        const vite8Partial = await configHook?.call(
+          { meta: { viteVersion: '8.4.1', rolldownVersion: '1.3.4' } } as any,
+          existingOxcConfig,
+          { command: 'serve', mode: 'development' },
+        );
+        expect(vite8Partial).not.toHaveProperty('oxc');
+        const mergedVite8 = mergeConfig(existingOxcConfig, vite8Partial ?? {});
+        expect(mergedVite8.oxc.exclude).toEqual(['**/*.ts', '**/*.js']);
+
+        const existingEsbuildConfig = {
+          resolve: {},
+          esbuild: { exclude: ['**/*.ts', '**/*.js'] },
+        };
+        const vite7Partial = await configHook?.call(
+          { meta: { viteVersion: '7.3.6' } } as any,
+          existingEsbuildConfig,
+          { command: 'serve', mode: 'development' },
+        );
+        expect(vite7Partial).not.toHaveProperty('esbuild');
+        const mergedVite7 = mergeConfig(
+          existingEsbuildConfig,
+          vite7Partial ?? {},
+        );
+        expect(mergedVite7.esbuild.exclude).toEqual(['**/*.ts', '**/*.js']);
       } finally {
         rmSync(tempRoot, { recursive: true, force: true });
       }

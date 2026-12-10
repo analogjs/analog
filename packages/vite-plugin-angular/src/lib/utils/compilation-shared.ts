@@ -6,7 +6,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, isAbsolute, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
-import { normalizePath } from 'vite';
+import * as vite from 'vite';
 
 import {
   AnalogStylesheetRegistry,
@@ -102,7 +102,7 @@ export function mapTemplateUpdatesToFiles(
   templateUpdates?.forEach((code, encodedUpdateId) => {
     const [file, className = ''] =
       decodeURIComponent(encodedUpdateId).split('@');
-    const resolvedFile = normalizePath(resolve(process.cwd(), file));
+    const resolvedFile = vite.normalizePath(resolve(process.cwd(), file));
 
     let fileUpdates = updatesByFile.get(resolvedFile);
     if (!fileUpdates) {
@@ -144,7 +144,7 @@ export function refreshStylesheetRegistryForFile(
   stylesheetRegistry?: AnalogStylesheetRegistry,
   stylePreprocessor?: StylePreprocessor,
 ): void {
-  const normalizedFile = normalizePath(file.split('?')[0]);
+  const normalizedFile = vite.normalizePath(file.split('?')[0]);
   if (!stylesheetRegistry || !existsSync(normalizedFile)) {
     return;
   }
@@ -180,7 +180,7 @@ export function refreshStylesheetRegistryForFile(
       },
       [
         normalizedFile,
-        normalizePath(normalizedFile),
+        vite.normalizePath(normalizedFile),
         basename(normalizedFile),
         normalizedFile.replace(/^\//, ''),
       ],
@@ -266,4 +266,29 @@ export function getBrowserModeCliOverride(
   }
 
   return enabled;
+}
+
+/**
+ * Strips TypeScript syntax from a non-program file using Vite's built-in
+ * transformer (`transformWithOxc` on Vite 8, `transformWithEsbuild` on Vite 6-7).
+ */
+export async function stripNonProgramTypeScript(
+  code: string,
+  id: string,
+): Promise<{ code: string; map: vite.Rollup.SourceMapInput }> {
+  const filename = id.split('?')[0];
+  const stripped = vite.transformWithOxc
+    ? await vite.transformWithOxc(code, filename, {
+        lang: 'ts',
+        sourcemap: true,
+      })
+    : await vite.transformWithEsbuild(code, filename, {
+        loader: 'ts',
+        sourcemap: true,
+      });
+
+  return {
+    code: stripped.code,
+    map: stripped.map ?? null,
+  };
 }

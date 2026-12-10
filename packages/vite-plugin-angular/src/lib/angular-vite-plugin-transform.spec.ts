@@ -1,6 +1,7 @@
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { parseSync } from 'oxc-parser';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const originalNodeEnv = process.env['NODE_ENV'];
@@ -170,5 +171,119 @@ describe('legacy Angular transform', () => {
     // `undefined` is the safe opt-out signal here: Vite or another plugin can
     // keep handling the file instead of Analog inventing a transform result.
     expect(result).toBeUndefined();
+  }, 15_000);
+
+  it('strips TypeScript for non-program files in the nitro environment', async () => {
+    const { plugin, workspaceRoot } = await setupLegacyTransformPlugin();
+    const transformHook = plugin.transform.handler;
+    const id = `${workspaceRoot}/src/server/routes/api/v1/hello.ts`;
+    const warn = vi.fn();
+    const source = [
+      `import { defineEventHandler } from 'nitro/h3';`,
+      `import type { ImportantType } from './important';`,
+      `import importantFunction from './important';`,
+      `export default defineEventHandler((): ImportantType => importantFunction());`,
+    ].join('\n');
+
+    const result = await transformHook.call(
+      {
+        addWatchFile: vi.fn(),
+        error: vi.fn(),
+        warn,
+        environment: { name: 'nitro' },
+      },
+      source,
+      id,
+    );
+
+    expect(result).toBeDefined();
+    expect(result.code).not.toContain('import type');
+    expect(result.code).not.toContain('ImportantType');
+    expect(result.code).toContain('defineEventHandler');
+    expect(result.code).toContain('importantFunction');
+    expect(parseSync('hello.js', result.code).errors).toEqual([]);
+    expect(result.map).toBeDefined();
+    expect(warn).not.toHaveBeenCalled();
+  }, 15_000);
+
+  it.each(['client', 'ssr', undefined] as const)(
+    'returns undefined for non-program files when environment is %s',
+    async (envName) => {
+      const { plugin, workspaceRoot } = await setupLegacyTransformPlugin();
+      const transformHook = plugin.transform.handler;
+      const id = `${workspaceRoot}/src/server/routes/api/v1/hello.ts`;
+      const warn = vi.fn();
+      const source = `import type { Foo } from './types';\nexport const x: Foo = 1;`;
+
+      const result = await transformHook.call(
+        {
+          addWatchFile: vi.fn(),
+          error: vi.fn(),
+          warn,
+          ...(envName ? { environment: { name: envName } } : {}),
+        },
+        source,
+        id,
+      );
+
+      expect(result).toBeUndefined();
+      expect(warn).not.toHaveBeenCalled();
+    },
+    15_000,
+  );
+
+  it('warns and skips non-program Angular-decorated files even in the nitro environment', async () => {
+    const { plugin, workspaceRoot } = await setupLegacyTransformPlugin();
+    const transformHook = plugin.transform.handler;
+    const id = `${workspaceRoot}/src/server/stray.component.ts`;
+    const warn = vi.fn();
+
+    const result = await transformHook.call(
+      {
+        addWatchFile: vi.fn(),
+        error: vi.fn(),
+        warn,
+        environment: { name: 'nitro' },
+      },
+      `@Component({ template: '' }) export class StrayComponent {}`,
+      id,
+    );
+
+    expect(result).toBeUndefined();
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('contains Angular decorators'),
+    );
+  }, 15_000);
+
+  it('honors tsconfig experimentalDecorators for non-Angular decorators in the nitro environment', async () => {
+    const { plugin, workspaceRoot } = await setupLegacyTransformPlugin();
+    writeFileSync(
+      join(workspaceRoot, 'tsconfig.json'),
+      JSON.stringify({ compilerOptions: { experimentalDecorators: true } }),
+      'utf-8',
+    );
+    const transformHook = plugin.transform.handler;
+    const id = `${workspaceRoot}/src/server/entities/user.ts`;
+    const warn = vi.fn();
+    const source = [
+      `function mark(_t: unknown, _k: unknown, _i?: unknown) {}`,
+      `export class User { method(@mark value: string) { return value; } }`,
+    ].join('\n');
+
+    const result = await transformHook.call(
+      {
+        addWatchFile: vi.fn(),
+        error: vi.fn(),
+        warn,
+        environment: { name: 'nitro' },
+      },
+      source,
+      id,
+    );
+
+    expect(result).toBeDefined();
+    expect(result.code).not.toContain('@mark');
+    expect(parseSync('user.js', result.code).errors).toEqual([]);
+    expect(warn).not.toHaveBeenCalled();
   }, 15_000);
 });
