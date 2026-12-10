@@ -74,7 +74,7 @@ catalog:
   '@testing-library/angular': ^19.6.0
   '@testing-library/dom': ^10.4.0
   '@testing-library/jest-dom': ^6.6.3
-  '@tsrx/core': ^0.6.2
+  '@tsrx/core': ^0.13.3
   '@types/hast': ^3.0.4
   '@types/node': ^25.5.0
   '@types/prismjs': ^1.26.6
