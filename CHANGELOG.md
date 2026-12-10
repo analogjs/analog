@@ -1,3 +1,9 @@
+## [3.1.1-beta.1](https://github.com/analogjs/analog/compare/v3.1.0...v3.1.1-beta.1) (2026-12-10)
+
+### Bug Fixes
+
+- **vitest-angular:** restore snapshot-serializers subpath export ([#2987](https://github.com/analogjs/analog/issues/2987)) ([0d01e03](https://github.com/analogjs/analog/commit/0d01e030293838e3987952715bdd93d32439d231))
+
 # [3.1.0](https://github.com/analogjs/analog/compare/v3.0.1...v3.1.0) (2026-12-09)
 
 ### Bug Fixes
