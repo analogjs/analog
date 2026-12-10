@@ -60,6 +60,7 @@ import type {
 import {
   describeStylesheetContent,
   injectViteIgnoreForHmrMetadata,
+  stripNonProgramTypeScript,
 } from './utils/compilation-shared.js';
 import { releaseCssPreprocessorWorkers } from './utils/css-preprocessor-workers.js';
 import {
@@ -937,11 +938,7 @@ export function ngtscCompilePlugin(
       // Do a preliminary resolution for dep optimizer (before configResolved)
       const preliminaryTsConfigPath = ctx.resolveTsConfigPath();
 
-      const esbuild = config.esbuild ?? false;
-      const oxc = config.oxc ?? false;
       const jsTransformConfigKey = getJsTransformConfigKey(this?.meta);
-      const jsTransformConfigValue =
-        jsTransformConfigKey === 'oxc' ? oxc : esbuild;
 
       const depOptimizer = createDepOptimizerConfig({
         tsconfig: preliminaryTsConfigPath,
@@ -954,7 +951,9 @@ export function ngtscCompilePlugin(
       });
 
       return {
-        [jsTransformConfigKey]: jsTransformConfigValue,
+        ...(config[jsTransformConfigKey] === undefined
+          ? { [jsTransformConfigKey]: false as const }
+          : {}),
         ...depOptimizer,
       };
     },
@@ -1521,6 +1520,11 @@ export function ngtscCompilePlugin(
               `[@analogjs/vite-plugin-angular]: "${id}" contains Angular decorators but is not in the TypeScript program. ` +
                 `Ensure it is included in your tsconfig.`,
             );
+            return;
+          }
+
+          if (this.environment?.name === 'nitro') {
+            return stripNonProgramTypeScript(code, id);
           }
 
           return;
