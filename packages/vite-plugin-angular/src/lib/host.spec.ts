@@ -1,7 +1,20 @@
-import { describe, expect, it, vi } from 'vitest';
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type * as ts from 'typescript';
-import { augmentHostWithResources } from './host.js';
+import * as ts from 'typescript';
+import { normalizePath } from 'vite';
+import {
+  augmentHostWithModuleResolution,
+  augmentHostWithResources,
+} from './host.js';
 import { AnalogStylesheetRegistry } from './stylesheet-registry.js';
 
 describe('augmentHostWithResources', () => {
@@ -321,5 +334,184 @@ describe('augmentHostWithResources', () => {
       '/project/src/app/demo.component.ts',
       new Set(['/project/src/styles/_vars.scss']),
     );
+  });
+});
+
+describe('augmentHostWithModuleResolution', () => {
+  const tempDirs: string[] = [];
+
+  afterEach(() => {
+    while (tempDirs.length > 0) {
+      const dir = tempDirs.pop();
+      if (dir) {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  function setupLinkedWorkspaceFixture() {
+    const appRoot = mkdtempSync(join(tmpdir(), 'analog-host-modres-app-'));
+    const siblingLibRoot = mkdtempSync(
+      join(tmpdir(), 'analog-host-modres-lib-'),
+    );
+    tempDirs.push(appRoot, siblingLibRoot);
+
+    mkdirSync(join(appRoot, 'src'), { recursive: true });
+    mkdirSync(join(appRoot, 'node_modules', '@myorg'), { recursive: true });
+    mkdirSync(join(appRoot, 'node_modules', 'real-pkg'), { recursive: true });
+    mkdirSync(
+      join(
+        appRoot,
+        'node_modules',
+        '.pnpm',
+        'pnpm-pkg@1.0.0',
+        'node_modules',
+        'pnpm-pkg',
+      ),
+      { recursive: true },
+    );
+    mkdirSync(join(siblingLibRoot, 'src'), { recursive: true });
+
+    // Linked workspace library pointing outside node_modules
+    writeFileSync(
+      join(siblingLibRoot, 'package.json'),
+      JSON.stringify({ name: '@myorg/my-lib', main: './src/index.ts' }),
+      'utf-8',
+    );
+    writeFileSync(
+      join(siblingLibRoot, 'src', 'index.ts'),
+      'export const linked = true;\n',
+      'utf-8',
+    );
+    symlinkSync(
+      siblingLibRoot,
+      join(appRoot, 'node_modules', '@myorg', 'my-lib'),
+      'junction',
+    );
+
+    // Real package directly inside node_modules
+    writeFileSync(
+      join(appRoot, 'node_modules', 'real-pkg', 'package.json'),
+      JSON.stringify({ name: 'real-pkg', main: './index.ts' }),
+      'utf-8',
+    );
+    writeFileSync(
+      join(appRoot, 'node_modules', 'real-pkg', 'index.ts'),
+      'export const realPkg = true;\n',
+      'utf-8',
+    );
+
+    // Symlinked package whose realpath is still inside node_modules (pnpm layout)
+    const pnpmStorePkg = join(
+      appRoot,
+      'node_modules',
+      '.pnpm',
+      'pnpm-pkg@1.0.0',
+      'node_modules',
+      'pnpm-pkg',
+    );
+    writeFileSync(
+      join(pnpmStorePkg, 'package.json'),
+      JSON.stringify({ name: 'pnpm-pkg', main: './index.ts' }),
+      'utf-8',
+    );
+    writeFileSync(
+      join(pnpmStorePkg, 'index.ts'),
+      'export const pnpmPkg = true;\n',
+      'utf-8',
+    );
+    symlinkSync(
+      pnpmStorePkg,
+      join(appRoot, 'node_modules', 'pnpm-pkg'),
+      'junction',
+    );
+
+    const containingFile = normalizePath(join(appRoot, 'src', 'app.ts'));
+    writeFileSync(
+      containingFile,
+      `import '@myorg/my-lib';\nimport 'real-pkg';\nimport 'pnpm-pkg';\n`,
+      'utf-8',
+    );
+
+    return { appRoot, siblingLibRoot, containingFile };
+  }
+
+  function resolveSpecifiers(
+    containingFile: string,
+    specifiers: string[],
+    compilerOptions: ts.CompilerOptions,
+  ) {
+    const host = ts.createCompilerHost(compilerOptions);
+    augmentHostWithModuleResolution(host, compilerOptions);
+    const sourceFile = ts.createSourceFile(
+      containingFile,
+      specifiers.map((s) => `import '${s}';`).join('\n'),
+      ts.ScriptTarget.ES2022,
+      true,
+    );
+    const literals = sourceFile.statements.map(
+      (stmt) =>
+        (stmt as ts.ImportDeclaration).moduleSpecifier as ts.StringLiteralLike,
+    );
+    return host.resolveModuleNameLiterals!(
+      literals,
+      containingFile,
+      undefined,
+      compilerOptions,
+      sourceFile,
+      undefined,
+    );
+  }
+
+  it('flips isExternalLibraryImport to false for linked workspace TS sources when preserveSymlinks is true while keeping real node_modules external', () => {
+    const { containingFile } = setupLinkedWorkspaceFixture();
+    const compilerOptions: ts.CompilerOptions = {
+      module: ts.ModuleKind.ESNext,
+      moduleResolution: ts.ModuleResolutionKind.Bundler,
+      preserveSymlinks: true,
+    };
+
+    const [linkedRes, realRes, pnpmRes] = resolveSpecifiers(
+      containingFile,
+      ['@myorg/my-lib', 'real-pkg', 'pnpm-pkg'],
+      compilerOptions,
+    );
+
+    expect(normalizePath(linkedRes.resolvedModule!.resolvedFileName)).toContain(
+      '/node_modules/@myorg/my-lib/src/index.ts',
+    );
+    expect(linkedRes.resolvedModule!.isExternalLibraryImport).toBe(false);
+
+    expect(normalizePath(realRes.resolvedModule!.resolvedFileName)).toContain(
+      '/node_modules/real-pkg/index.ts',
+    );
+    expect(realRes.resolvedModule!.isExternalLibraryImport).toBe(true);
+
+    expect(normalizePath(pnpmRes.resolvedModule!.resolvedFileName)).toContain(
+      '/node_modules/pnpm-pkg/index.ts',
+    );
+    expect(pnpmRes.resolvedModule!.isExternalLibraryImport).toBe(true);
+  });
+
+  it('resolves linked workspace TS sources to realpath and marks them non-external when preserveSymlinks is false', () => {
+    const { containingFile } = setupLinkedWorkspaceFixture();
+    const compilerOptions: ts.CompilerOptions = {
+      module: ts.ModuleKind.ESNext,
+      moduleResolution: ts.ModuleResolutionKind.Bundler,
+      preserveSymlinks: false,
+    };
+
+    const [linkedRes, realRes] = resolveSpecifiers(
+      containingFile,
+      ['@myorg/my-lib', 'real-pkg'],
+      compilerOptions,
+    );
+
+    expect(
+      normalizePath(linkedRes.resolvedModule!.resolvedFileName),
+    ).not.toContain('/node_modules/');
+    expect(linkedRes.resolvedModule!.isExternalLibraryImport).toBe(false);
+
+    expect(realRes.resolvedModule!.isExternalLibraryImport).toBe(true);
   });
 });

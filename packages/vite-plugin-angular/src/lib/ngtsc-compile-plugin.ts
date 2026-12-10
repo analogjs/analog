@@ -188,13 +188,18 @@ export function ngtscCompilePlugin(
   let outputFile: ((file: string) => void) | undefined;
   const outputFiles = new Map<string, EmitFileResult>();
 
-  // Vite resolves module ids through symlinks, while the TypeScript program
-  // names files by the tsconfig path as given. Both sides go through
-  // `toRealPath` so `/var/...` and `/private/var/...` (macOS) or a symlinked
-  // workspace name the same file.
+  // Vite resolves module ids through symlinks unless `resolve.preserveSymlinks`
+  // is enabled, while the TypeScript program names files by the tsconfig path
+  // as given. Match Vite's symlink policy so `/var/...` and `/private/var/...`
+  // (macOS) or a symlinked workspace name the same file when symlinks are
+  // resolved, while linked workspace libraries keep their symlinked paths
+  // under `node_modules/` when `preserveSymlinks` is enabled.
   const realPaths = new Map<string, string>();
-  const toRealPath = (file: string): string => {
+  const resolveProgramPath = (file: string): string => {
     const normalizedFile = normalizePath(file);
+    if (ctx.resolvedConfig?.resolve?.preserveSymlinks) {
+      return normalizedFile;
+    }
     const cachedPath = realPaths.get(normalizedFile);
     if (cachedPath !== undefined) {
       return cachedPath;
@@ -202,7 +207,7 @@ export function ngtscCompilePlugin(
 
     let realPath: string;
     try {
-      realPath = normalizePath(realpathSync(normalizedFile));
+      realPath = normalizePath(realpathSync.native(normalizedFile));
     } catch {
       // Not on disk (yet): leave it as is and don't cache it.
       return normalizedFile;
@@ -215,14 +220,14 @@ export function ngtscCompilePlugin(
     const normalizedFile = normalizePath(file);
 
     if (!normalizedFile.startsWith('/@fs/')) {
-      return toRealPath(normalizedFile);
+      return resolveProgramPath(normalizedFile);
     }
 
     const fsPath = normalizedFile
       .slice('/@fs'.length)
       .replace(/^\/([A-Za-z]:\/)/, '$1');
 
-    return toRealPath(fsPath);
+    return resolveProgramPath(fsPath);
   };
 
   const describeEmitMarkers = (content: string) => ({
@@ -310,6 +315,7 @@ export function ngtscCompilePlugin(
     cachedHostKey = undefined;
     outputFile = undefined;
     outputFiles.clear();
+    realPaths.clear();
     fileTransformMap.clear();
     pendingChangedFiles.clear();
     pendingWatcherChangedFiles.clear();
@@ -401,12 +407,12 @@ export function ngtscCompilePlugin(
     if (previousProgram && actualChangedFiles.length > 0) {
       const prevTsProgram = previousProgram.compiler.getCurrentProgram();
       for (const file of actualChangedFiles) {
-        const realFile = toRealPath(file);
+        const programFile = resolveProgramPath(file);
         const staleSource =
-          prevTsProgram.getSourceFile(realFile) ??
+          prevTsProgram.getSourceFile(programFile) ??
           prevTsProgram.getSourceFile(normalizePath(file));
         if (staleSource) {
-          staleSourceFiles.set(realFile, staleSource);
+          staleSourceFiles.set(programFile, staleSource);
         }
       }
     }
@@ -414,13 +420,13 @@ export function ngtscCompilePlugin(
     const modifiedFiles = new Set<string>();
     for (const file of [...(ids ?? []), ...actualChangedFiles]) {
       const normalized = normalizePath(file);
-      const realFile = toRealPath(file);
+      const programFile = resolveProgramPath(file);
       modifiedFiles.add(normalized);
-      modifiedFiles.add(realFile);
+      modifiedFiles.add(programFile);
       fileTransformMap.delete(file);
       fileTransformMap.delete(normalized);
-      fileTransformMap.delete(realFile);
-      componentStyleDeps.delete(realFile);
+      fileTransformMap.delete(programFile);
+      componentStyleDeps.delete(programFile);
     }
     invalidateSourceFiles(modifiedFiles);
 
@@ -433,6 +439,13 @@ export function ngtscCompilePlugin(
     // Clone options before mutation (preserve cache purity)
     const tsCompilerOptions = { ...cached.options };
     let rootNames = [...cached.rootNames];
+
+    if (
+      config.resolve?.preserveSymlinks ??
+      ctx.resolvedConfig?.resolve?.preserveSymlinks
+    ) {
+      tsCompilerOptions['preserveSymlinks'] = true;
+    }
 
     if (ctx.shouldExternalizeStyles()) {
       tsCompilerOptions['externalRuntimeStyles'] = true;
@@ -482,7 +495,7 @@ export function ngtscCompilePlugin(
         union(
           union(rootNames, ctx.tsconfigResolver.ensureIncludeCache()),
           replacements,
-        ).map(toRealPath),
+        ).map(resolveProgramPath),
       ),
     ];
     const hostKey = JSON.stringify(tsCompilerOptions);
@@ -494,14 +507,15 @@ export function ngtscCompilePlugin(
       host = ts.createIncrementalCompilerHost(tsCompilerOptions, {
         ...ts.sys,
         readFile(path: string, encoding?: string) {
-          if (fileTransformMap.has(path)) {
-            return fileTransformMap.get(path);
+          const normalized = normalizePath(path);
+          if (fileTransformMap.has(normalized)) {
+            return fileTransformMap.get(normalized);
           }
 
           const file = ts.sys.readFile.call(null, path, encoding);
 
           if (file) {
-            fileTransformMap.set(path, file);
+            fileTransformMap.set(normalized, file);
           }
 
           return file;
@@ -537,7 +551,7 @@ export function ngtscCompilePlugin(
         logger: ctx.resolvedConfig?.logger,
         isBuild: ctx.resolvedConfig?.command === 'build',
         onStyleDependencies: (containingFile, deps) => {
-          const owner = toRealPath(containingFile);
+          const owner = resolveProgramPath(containingFile);
           let tracked = componentStyleDeps.get(owner);
           if (!tracked) {
             tracked = new Set<string>();
@@ -629,9 +643,11 @@ export function ngtscCompilePlugin(
       previousProgram &&
       actualChangedFiles.length > 0
     ) {
-      const changedRealFiles = new Set(actualChangedFiles.map(toRealPath));
+      const changedProgramFiles = new Set(
+        actualChangedFiles.map(resolveProgramPath),
+      );
       const candidates = collectHmrCandidates(
-        changedRealFiles,
+        changedProgramFiles,
         angularProgram,
         staleSourceFiles,
       );
@@ -794,7 +810,7 @@ export function ngtscCompilePlugin(
     };
 
     const writeOutputFile = (id: string): void => {
-      const sourceFile = builder.getSourceFile(toRealPath(id));
+      const sourceFile = builder.getSourceFile(resolveProgramPath(id));
       if (!sourceFile) {
         return;
       }
@@ -821,7 +837,7 @@ export function ngtscCompilePlugin(
             !filename.includes('.ngtypecheck.')
           ) {
             // output to library root instead /src
-            const root = toRealPath(config.root);
+            const root = resolveProgramPath(config.root);
             const declarationPath = resolve(
               root,
               config.build.outDir,
@@ -895,7 +911,7 @@ export function ngtscCompilePlugin(
       return [];
     }
     const candidates = new Set([
-      toRealPath(resourceFile),
+      resolveProgramPath(resourceFile),
       normalizePath(resourceFile.split('?')[0]),
     ]);
     const isHtml = /\.(html|htm)$/i.test(resourceFile);
@@ -944,6 +960,7 @@ export function ngtscCompilePlugin(
     },
     configResolved(config) {
       ctx.setResolvedConfig(config);
+      realPaths.clear();
 
       if (!jit) {
         styleTransform = (code: string, filename: string) =>
@@ -953,6 +970,9 @@ export function ngtscCompilePlugin(
     configureServer(server) {
       viteServer = server;
       hotUpdates.configureServer(server);
+      server.httpServer?.once('close', () => {
+        realPaths.clear();
+      });
 
       // Add/unlink changes the TypeScript program shape, not just file
       // contents, so we need to invalidate both include discovery and the
@@ -964,31 +984,38 @@ export function ngtscCompilePlugin(
       );
       server.watcher.on('add', (file) => {
         if (EXCLUDED_TS_EXT_REGEX.test(file)) {
-          invalidateSourceFiles(new Set([normalizePath(file)]));
+          invalidateSourceFiles(
+            new Set([normalizePath(file), resolveProgramPath(file)]),
+          );
         }
         return invalidateCompilationOnFsChange();
       });
       server.watcher.on('unlink', (file) => {
         const id = normalizePath(file);
-        outputFiles.delete(id);
-        tsSourceFileCache.delete(id);
-        componentStyleDeps.delete(toRealPath(file));
-        sourceFileCache.invalidate(new Set([id]));
-        ctx.hmr.removeComponentPath(id);
-        ctx.hmr.deletePendingUpdate(id);
-        ctx.styles.registry?.removeSource(id);
-        evictDeletedFileMetadata(file, {
-          classNamesMap: ctx.hmr.classNames,
-          fileTransformMap,
-        });
+        const programPath = resolveProgramPath(file);
+        realPaths.delete(id);
+        const keys = new Set([id, programPath]);
+        for (const key of keys) {
+          outputFiles.delete(key);
+          tsSourceFileCache.delete(key);
+          componentStyleDeps.delete(key);
+          ctx.hmr.removeComponentPath(key);
+          ctx.hmr.deletePendingUpdate(key);
+          ctx.styles.registry?.removeSource(key);
+          evictDeletedFileMetadata(key, {
+            classNamesMap: ctx.hmr.classNames,
+            fileTransformMap,
+          });
+        }
+        sourceFileCache.invalidate(keys);
         return invalidateCompilationOnFsChange();
       });
       server.watcher.on('change', (file) => {
         const normalized = normalizePath(file);
-        const realFile = toRealPath(file);
+        const programFile = resolveProgramPath(file);
         fileTransformMap.delete(file);
         fileTransformMap.delete(normalized);
-        fileTransformMap.delete(realFile);
+        fileTransformMap.delete(programFile);
         if (file.includes('tsconfig')) {
           invalidateTsconfigCaches();
         }
@@ -1048,7 +1075,9 @@ export function ngtscCompilePlugin(
 
       if (TS_EXT_REGEX.test(hmrCtx.file)) {
         const [fileId] = hmrCtx.file.split('?');
-        const hadComponentClasses = !!ctx.hmr.classNames.get(fileId)?.size;
+        const programFileId = normalizeEmitterLookupId(fileId);
+        const hadComponentClasses =
+          !!ctx.hmr.classNames.get(programFileId)?.size;
         debugHmr('TS file changed', { file: hmrCtx.file, fileId });
 
         await scheduleHotUpdate(hmrCtx.file, [fileId]);
@@ -1064,7 +1093,7 @@ export function ngtscCompilePlugin(
 
         if (ctx.shouldEnableLiveReload()) {
           result = fileEmitter(fileId);
-          const fileClassNames = ctx.hmr.classNames.get(fileId);
+          const fileClassNames = ctx.hmr.classNames.get(programFileId);
           debugHmr('TS file emitted', {
             fileId,
             hmrEligible: !!result?.hmrEligible,
@@ -1122,7 +1151,7 @@ export function ngtscCompilePlugin(
 
         if (
           ctx.shouldEnableLiveReload() &&
-          (hadComponentClasses || !!ctx.hmr.classNames.get(fileId)?.size)
+          (hadComponentClasses || !!ctx.hmr.classNames.get(programFileId)?.size)
         ) {
           hmrCtx.modules.forEach((mod) =>
             hmrCtx.server.moduleGraph.invalidateModule(mod),
@@ -1136,7 +1165,9 @@ export function ngtscCompilePlugin(
 
       if (/\.(html|htm|css|less|sass|scss)$/.test(hmrCtx.file)) {
         debugHmr('resource file changed', { file: hmrCtx.file });
-        fileTransformMap.delete(hmrCtx.file.split('?')[0]);
+        const resourceFile = hmrCtx.file.split('?')[0];
+        fileTransformMap.delete(normalizePath(resourceFile));
+        fileTransformMap.delete(resolveProgramPath(resourceFile));
         // Angular component resources frequently enter HMR with incomplete
         // watcher context. In practice `ctx.modules` may only contain the
         // source file, only the `?direct` module, or nothing at all after a
@@ -1390,7 +1421,8 @@ export function ngtscCompilePlugin(
           id = id.replace(/\?(.*)/, '');
         }
 
-        fileTransformMap.set(id, code);
+        const programId = normalizeEmitterLookupId(id);
+        fileTransformMap.set(programId, code);
 
         /**
          * Re-analyze on each transform
@@ -1600,7 +1632,7 @@ export function ngtscCompilePlugin(
         return {
           code: data,
           map: typescriptResult.map
-            ? normalizeSourceMapSources(typescriptResult.map, id)
+            ? normalizeSourceMapSources(typescriptResult.map, programId)
             : null,
         };
       },

@@ -528,6 +528,174 @@ export class HelloComponent {}
       }
     }, 30_000);
 
+    it('compiles linked library components under node_modules when resolve.preserveSymlinks is true', async () => {
+      vi.stubEnv('NODE_ENV', 'development');
+      vi.stubEnv('VITEST', '');
+
+      const appRoot = makeTempDir('analog-preserve-symlinks-app-');
+      const siblingLibRoot = makeTempDir('analog-preserve-symlinks-lib-');
+
+      // Give the app access to Angular packages while keeping the sibling
+      // library directory completely free of its own node_modules.
+      mkdirSync(join(appRoot, 'node_modules', '@myorg'), { recursive: true });
+      mkdirSync(join(appRoot, 'src'), { recursive: true });
+      symlinkSync(
+        resolve(import.meta.dirname, '../../../../node_modules/@angular'),
+        join(appRoot, 'node_modules', '@angular'),
+        'junction',
+      );
+      symlinkSync(
+        resolve(import.meta.dirname, '../../../../node_modules/rxjs'),
+        join(appRoot, 'node_modules', 'rxjs'),
+        'junction',
+      );
+      symlinkSync(
+        resolve(import.meta.dirname, '../../../../node_modules/tslib'),
+        join(appRoot, 'node_modules', 'tslib'),
+        'junction',
+      );
+      symlinkSync(
+        siblingLibRoot,
+        join(appRoot, 'node_modules', '@myorg', 'my-lib'),
+        'junction',
+      );
+
+      mkdirSync(join(siblingLibRoot, 'src'), { recursive: true });
+      writeFileSync(
+        join(siblingLibRoot, 'package.json'),
+        JSON.stringify({ name: '@myorg/my-lib', main: './src/index.ts' }),
+        'utf-8',
+      );
+      writeFileSync(
+        join(siblingLibRoot, 'src', 'example.component.html'),
+        '<span *ngIf="visible">Linked Library Component</span>',
+        'utf-8',
+      );
+      writeFileSync(
+        join(siblingLibRoot, 'src', 'example.component.css'),
+        'span { color: green; }',
+        'utf-8',
+      );
+      writeFileSync(
+        join(siblingLibRoot, 'src', 'example.component.ts'),
+        `import { CommonModule } from '@angular/common';
+import { Component } from '@angular/core';
+@Component({
+  selector: 'lib-example',
+  imports: [CommonModule],
+  templateUrl: './example.component.html',
+  styleUrl: './example.component.css',
+})
+export class ExampleComponent {
+  visible = true;
+}
+`,
+        'utf-8',
+      );
+      writeFileSync(
+        join(siblingLibRoot, 'src', 'index.ts'),
+        `export { ExampleComponent } from './example.component';\n`,
+        'utf-8',
+      );
+      writeFileSync(
+        join(appRoot, 'src', 'app.component.ts'),
+        `import { Component } from '@angular/core';
+import { ExampleComponent } from '@myorg/my-lib';
+@Component({
+  selector: 'app-root',
+  imports: [ExampleComponent],
+  template: '<lib-example />',
+})
+export class AppComponent {}
+`,
+        'utf-8',
+      );
+
+      const tsconfig = join(appRoot, 'tsconfig.json');
+      writeFileSync(
+        tsconfig,
+        JSON.stringify({
+          compilerOptions: {
+            target: 'es2022',
+            module: 'esnext',
+            moduleResolution: 'bundler',
+            // Even if an extended tsconfig explicitly sets preserveSymlinks: false,
+            // Vite's resolve.preserveSymlinks: true must keep TS module resolution
+            // aligned with the symlinked rootNames to avoid duplicate SourceFiles.
+            preserveSymlinks: false,
+            sourceMap: true,
+            skipLibCheck: true,
+            types: [],
+          },
+          include: ['src/**/*.ts', 'node_modules/@myorg/my-lib/src/**/*.ts'],
+        }),
+        'utf-8',
+      );
+
+      const ctx = createAngularBuildContext({
+        tsconfig,
+        workspaceRoot: appRoot,
+        jit: false,
+        liveReload: true,
+      });
+      const ngtscPlugin = ngtscCompilePlugin(ctx);
+      // Mirror the user setup from analogjs/analog#2985 allowing linked library
+      // sources under @myorg/ through the transform filter.
+      const transformFilter = (ngtscPlugin.transform as any).filter.id;
+      transformFilter.exclude = transformFilter.exclude.map(
+        (pattern: unknown) =>
+          String(pattern) === '/node_modules/'
+            ? /\/node_modules\/(?!@myorg\/)/
+            : pattern,
+      );
+
+      const server = await createServer({
+        configFile: false,
+        root: appRoot,
+        logLevel: 'silent',
+        resolve: { preserveSymlinks: true },
+        server: { middlewareMode: true, ws: false, watch: null },
+        optimizeDeps: { noDiscovery: true },
+        plugins: [
+          virtualModulesPlugin(ctx),
+          componentStylesPlugin(ctx),
+          ngtscPlugin,
+          encapsulationPlugin(),
+        ],
+      });
+
+      try {
+        const transformed = await server.transformRequest(
+          '/node_modules/@myorg/my-lib/src/example.component.ts',
+        );
+        expect(transformed?.code).toContain('ɵcmp');
+        expect(transformed?.code).toContain('ɵfac');
+        expect(transformed?.code).toContain('Linked Library Component');
+        expect(transformed?.code).not.toContain('__decorate');
+
+        const appTransformed = await server.transformRequest(
+          '/src/app.component.ts',
+        );
+        expect(appTransformed?.code).toContain('ɵcmp');
+        expect(appTransformed?.code).toContain('ExampleComponent');
+
+        const linkedId = normalizePath(
+          join(
+            appRoot,
+            'node_modules',
+            '@myorg',
+            'my-lib',
+            'src',
+            'example.component.ts',
+          ),
+        );
+        expect(ctx.compiler?.hasEmitted?.(linkedId)).toBe(true);
+        expect(ctx.compiler?.getSourceMap?.(linkedId)).toBeTypeOf('string');
+      } finally {
+        await server.close();
+      }
+    }, 30_000);
+
     it('preserves emitted library .d.ts declarations across watch-mode rebuilds when emptyOutDir runs after buildEnd', async () => {
       vi.stubEnv('NODE_ENV', 'production');
       vi.stubEnv('VITEST', '');
