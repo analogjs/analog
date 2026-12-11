@@ -10,7 +10,6 @@ export type { PluginOptions } from './angular-build-context.js';
 export {
   createFsWatcherCacheInvalidator,
   evictDeletedFileMetadata,
-  getFileMetadata,
   type FileMetadataResult,
 } from './ngtsc-compile-plugin.js';
 export {

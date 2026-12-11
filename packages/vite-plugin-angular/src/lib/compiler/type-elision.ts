@@ -372,7 +372,7 @@ export function elideTypeOnlyImports(code: string): string {
 export function elideTypeOnlyImportsMagicString(
   ms: MagicString,
   originalProgram?: ReturnType<typeof parseSync>['program'],
-  typeOnlyNames = detectTypeOnlyImportNames(ms.toString()),
+  typeOnlyNames: Set<string> = detectTypeOnlyImportNames(ms.toString()),
 ): void {
   if (typeOnlyNames.size === 0) return;
 
