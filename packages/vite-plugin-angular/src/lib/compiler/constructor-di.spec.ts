@@ -294,4 +294,259 @@ describe('Constructor DI', () => {
     expectCompiles(result);
     expect(result).toContain('ɵɵinvalidFactory');
   });
+
+  it('omits class and enclosing generic type params (even when shadowing top-level values)', () => {
+    const result = compile(
+      `
+      import { Directive } from '@angular/core';
+
+      class T {}
+      class U {}
+
+      @Directive()
+      export abstract class GenericBase<T> {
+        protected constructor(initialValue: T) {}
+      }
+
+      export function makeNested<U>() {
+        class LocalSvc {}
+        @Directive()
+        class NestedDir {
+          constructor(a: U, b: LocalSvc) {}
+        }
+        return NestedDir;
+      }
+    `,
+      'generic.ts',
+    );
+
+    expectCompiles(result);
+    expect(result).toContain('ɵɵinvalidFactory');
+    expect(result).not.toMatch(/ɵɵdirectiveInject\(\s*T\s*\)/);
+    expect(result).not.toMatch(/ɵɵdirectiveInject\(\s*U\s*\)/);
+    expect(result).not.toContain('{type: T}');
+    expect(result).not.toContain('{type: U}');
+    expect(result).toContain('type: LocalSvc');
+  });
+
+  it('omits local interface, type alias, const enum, and built-in utility types in both ɵfac and setClassMetadata', () => {
+    const result = compile(
+      `
+      import { Component, Optional } from '@angular/core';
+
+      interface LocalIface { id: string }
+      type LocalAlias = { flag: boolean };
+      const enum ConstEnum { A = 1 }
+
+      @Component({ selector: 'a', template: '' })
+      export class WithInterface {
+        constructor(a: LocalIface) {}
+      }
+
+      @Component({ selector: 'b', template: '' })
+      export class WithAlias {
+        constructor(a: LocalAlias) {}
+      }
+
+      @Component({ selector: 'c', template: '' })
+      export class WithConstEnum {
+        constructor(a: ConstEnum) {}
+      }
+
+      @Component({ selector: 'd', template: '' })
+      export class WithUtilityTypes {
+        constructor(
+          @Optional() a: Pick<LocalIface, 'id'>,
+          b: Partial<LocalIface>,
+          c: Readonly<LocalIface>,
+          d: Omit<LocalIface, 'id'>,
+          e: Record<string, number>,
+        ) {}
+      }
+    `,
+      'non-runtime.ts',
+    );
+
+    expectCompiles(result);
+    for (const forbidden of [
+      'LocalIface',
+      'LocalAlias',
+      'ConstEnum',
+      'Pick',
+      'Partial',
+      'Readonly',
+      'Omit',
+      'Record',
+    ]) {
+      expect(result).not.toMatch(
+        new RegExp(`ɵɵdirectiveInject\\(\\s*${forbidden}`),
+      );
+      expect(result).not.toContain(`type: ${forbidden}`);
+    }
+    expect(result).toContain('ɵɵinvalidFactory');
+    expect(result).toContain(
+      '{type: undefined, decorators: [{type: Optional}]}',
+    );
+  });
+
+  it('distinguishes type-only vs runtime namespaces and rejects bare namespace imports', () => {
+    const result = compile(
+      `
+      import { Component } from '@angular/core';
+      import type * as TypeNs from './type-ns';
+      import type { TypeObj } from './type-obj';
+      import * as ValNs from './val-ns';
+
+      namespace TypeOnlyNs {
+        export interface Bar { x: number }
+      }
+
+      declare namespace AmbientNs {
+        export class DeclSvc {}
+      }
+
+      namespace ValueNs {
+        export class Baz {}
+      }
+
+      @Component({ selector: 'x1', template: '' })
+      export class TypeNsComp {
+        constructor(a: TypeNs.Foo) {}
+      }
+
+      @Component({ selector: 'x2', template: '' })
+      export class TypeObjComp {
+        constructor(a: TypeObj.Sub) {}
+      }
+
+      @Component({ selector: 'x3', template: '' })
+      export class TypeOnlyNsComp {
+        constructor(a: TypeOnlyNs.Bar) {}
+      }
+
+      @Component({ selector: 'x4', template: '' })
+      export class AmbientNsComp {
+        constructor(a: AmbientNs.DeclSvc) {}
+      }
+
+      @Component({ selector: 'x5', template: '' })
+      export class BareValNsComp {
+        constructor(a: ValNs) {}
+      }
+
+      @Component({ selector: 'x6', template: '' })
+      export class ValidNsComp {
+        constructor(a: ValNs.Svc, b: ValueNs.Baz) {}
+      }
+    `,
+      'namespaces.ts',
+    );
+
+    expectCompiles(result);
+    for (const forbidden of [
+      'TypeNs.Foo',
+      'TypeObj.Sub',
+      'TypeOnlyNs.Bar',
+      'AmbientNs.DeclSvc',
+    ]) {
+      expect(result).not.toContain(`type: ${forbidden}`);
+      expect(result).not.toContain(`ɵɵdirectiveInject(${forbidden})`);
+    }
+    expect(result).not.toMatch(/type:\s*ValNs\s*[,}]/);
+    expect(result).not.toMatch(/ɵɵdirectiveInject\(\s*ValNs\s*\)/);
+
+    expect(result).toMatch(/ɵɵdirectiveInject\(\s*ValNs\.Svc\s*\)/);
+    expect(result).toMatch(/ɵɵdirectiveInject\(\s*ValueNs\.Baz\s*\)/);
+    expect(result).toContain('type: ValNs.Svc');
+    expect(result).toContain('type: ValueNs.Baz');
+  });
+
+  it('handles nullable unions, ambiguous unions, non-runtime union arms, companions, and real enums', () => {
+    const result = compile(
+      `
+      import { Component, Attribute, Inject, Optional } from '@angular/core';
+
+      class SvcA {}
+      class SvcB {}
+      interface Iface {}
+      type AttrAlias = 'button' | 'link';
+      const TOK = 'TOK';
+      const Companion = class {};
+      type Companion = { id: number };
+      enum RealEnum { First = 1 }
+
+      @Component({ selector: 'u1', template: '' })
+      export class ValidCases {
+        constructor(
+          a: (SvcA | null),
+          b: Companion,
+          c: RealEnum,
+          @Attribute('role') role: AttrAlias,
+          @Inject(TOK) picked: Pick<Iface, never>,
+        ) {}
+      }
+
+      @Component({ selector: 'u2', template: '' })
+      export class MultiUnion {
+        constructor(a: SvcA | SvcB) {}
+      }
+
+      @Component({ selector: 'u3', template: '' })
+      export class PrimitiveUnion {
+        constructor(a: string | SvcA) {}
+      }
+
+      @Component({ selector: 'u4', template: '' })
+      export class GenericUnion<T> {
+        constructor(@Optional() a: T | null) {}
+      }
+
+      @Component({ selector: 'u5', template: '' })
+      export class InterfaceUnion {
+        constructor(a: Iface | undefined) {}
+      }
+    `,
+      'unions-companions.ts',
+    );
+
+    expectCompiles(result);
+    // Valid cases preserved in ɵfac and setClassMetadata
+    expect(result).toMatch(/ɵɵdirectiveInject\(\s*SvcA\s*\)/);
+    expect(result).toMatch(/ɵɵdirectiveInject\(\s*Companion\s*\)/);
+    expect(result).toMatch(/ɵɵdirectiveInject\(\s*RealEnum\s*\)/);
+    expect(result).toMatch(/ɵɵinjectAttribute\(\s*["']role["']\s*\)/);
+    expect(result).toContain('type: SvcA');
+    expect(result).toContain('type: Companion');
+    expect(result).toContain('type: RealEnum');
+    expect(result).toContain(
+      "{type: undefined, decorators: [{type: Attribute, args: ['role']}]}",
+    );
+    expect(result).toContain(
+      '{type: undefined, decorators: [{type: Inject, args: [TOK]}]}',
+    );
+
+    // Invalid union cases emit ɵɵinvalidFactory and type: undefined
+    for (const cls of [
+      'MultiUnion',
+      'PrimitiveUnion',
+      'GenericUnion',
+      'InterfaceUnion',
+    ]) {
+      expect(result).toMatch(
+        new RegExp(
+          `function ${cls}_Factory\\(__ngFactoryType__\\) \\{ i0\\.ɵɵinvalidFactory\\(\\); \\}`,
+        ),
+      );
+      expect(result).toMatch(
+        new RegExp(
+          `ɵsetClassMetadata\\(${cls},[\\s\\S]*?\\(\\) => \\[\\{type: undefined`,
+        ),
+      );
+    }
+    expect(result).not.toContain('type: SvcB');
+    expect(result).not.toContain('type: T');
+    expect(result).not.toContain('type: Iface');
+    expect(result).not.toContain('type: AttrAlias');
+    expect(result).not.toContain('type: Pick');
+  });
 });

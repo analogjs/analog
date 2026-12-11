@@ -61,6 +61,11 @@ import {
 } from './metadata.js';
 import { buildDeferDependencyMap, buildImportMap } from './defer.js';
 import { buildCtorParameters, buildPropDecorators } from './jit-metadata.js';
+import {
+  collectBindingNames,
+  collectClassRuntimeScopes,
+  EMPTY_RUNTIME_SCOPE,
+} from './runtime-scope.js';
 import { debugCompile, debugEmit } from './debug.js';
 import {
   getPropertyKey,
@@ -268,33 +273,6 @@ function getDefinedNames(decl: any): string[] {
   return [];
 }
 
-/** Recursively collect all bound identifiers from a binding pattern. */
-function collectBindingNames(pattern: any, out: string[]): void {
-  if (!pattern) return;
-  switch (pattern.type) {
-    case 'Identifier':
-      out.push(pattern.name);
-      break;
-    case 'ObjectPattern':
-      for (const prop of pattern.properties) {
-        collectBindingNames(
-          prop.type === 'RestElement' ? prop.argument : prop.value,
-          out,
-        );
-      }
-      break;
-    case 'ArrayPattern':
-      for (const el of pattern.elements) collectBindingNames(el, out);
-      break;
-    case 'RestElement':
-      collectBindingNames(pattern.argument, out);
-      break;
-    case 'AssignmentPattern':
-      collectBindingNames(pattern.left, out);
-      break;
-  }
-}
-
 function sameImportSpecifier(a: string, b: string): boolean {
   if (a === b) return true;
   if (!a.startsWith('.') || !b.startsWith('.')) return false;
@@ -354,6 +332,7 @@ export function compile(
   const parseLoc = new ParseLocation(parseFile, 0, 0, 0);
   const typeSourceSpan = new ParseSourceSpan(parseLoc, parseLoc);
   const typeOnlyImports = detectTypeOnlyImportNames(sourceCode, oxcProgram);
+  const classScopes = collectClassRuntimeScopes(oxcProgram);
   const importSpecifierByName = new Map<string, string>();
   const occupiedNames = new Set<string>(['i0']);
   const valueImports = new Map<
@@ -1327,7 +1306,13 @@ export function compile(
     }
 
     // Generate factory
-    const deps = extractConstructorDeps(node, sourceCode, typeOnlyImports);
+    const classScope = classScopes.get(node) ?? EMPTY_RUNTIME_SCOPE;
+    const deps = extractConstructorDeps(
+      node,
+      sourceCode,
+      typeOnlyImports,
+      classScope,
+    );
     if (deps === null) {
       const baseVar = `ɵ${className}_BaseFactory`;
       ivyCode.unshift(
@@ -1363,6 +1348,7 @@ export function compile(
       node,
       sourceCode,
       typeOnlyImports,
+      classScope,
     );
     const propDecorators = buildPropDecorators(node, sourceCode, 'i0.');
     const scopedMetadata: o.Statement[] = [];

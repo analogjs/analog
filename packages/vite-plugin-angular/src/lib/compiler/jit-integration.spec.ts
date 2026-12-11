@@ -641,3 +641,182 @@ describe('JIT transform OXC class traversal', () => {
     expect(result).toContain('_jitCompileDirective');
   });
 });
+
+describe('JIT ctorParameters runtime-value resolution (#2996)', () => {
+  it('executes ValueAccessorBase<T> with import type without ReferenceError', async () => {
+    const exports = await runJit(
+      `
+      import { Directive } from '@angular/core';
+      import type { ChangeDetectorRef } from '@angular/core';
+
+      @Directive()
+      export abstract class ValueAccessorBase<T> {
+        protected constructor(
+          initialValue: T,
+          private readonly changeDetectorRef: ChangeDetectorRef,
+        ) {}
+      }
+    `,
+      { legacy: false },
+    );
+
+    expect(exports.ValueAccessorBase.ctorParameters()).toEqual([
+      { type: undefined },
+      { type: undefined },
+    ]);
+  });
+
+  it('omits non-runtime types and preserves runtime values and parameter decorators at runtime', async () => {
+    const exports = await runJit(
+      `
+      import {
+        Attribute,
+        Component,
+        Directive,
+        Host,
+        Inject,
+        Injectable,
+        InjectionToken,
+        Optional,
+        Self,
+        SkipSelf,
+      } from '@angular/core';
+      import { type ChangeDetectorRef } from '@angular/core';
+      import type * as TypeNs from '@angular/core';
+      import * as CoreNs from '@angular/core';
+
+      // Top-level value shadowed by class type parameter <T>
+      export class T {}
+      export class SvcA {}
+      export class SvcB {}
+      export const TOK = new InjectionToken<string>('tok');
+      export const Companion = new InjectionToken<string>('companion');
+      export type Companion = { value: string };
+      export enum RealEnum {
+        One = 1,
+      }
+      const enum ConstEnum {
+        Hidden = 2,
+      }
+      interface LocalIface {
+        id: string;
+      }
+      type LocalAlias = 'a' | 'b';
+      namespace TypeOnlyNs {
+        export interface Bar {
+          ok: boolean;
+        }
+      }
+      export namespace ValueNs {
+        export class Baz {}
+      }
+
+      @Directive()
+      export class MatrixDirective<T> {
+        constructor(
+          @Optional() genericParam: T,
+          inlineTypeImport: ChangeDetectorRef,
+          localIface: LocalIface,
+          localAlias: LocalAlias,
+          constEnum: ConstEnum,
+          picked: Pick<LocalIface, 'id'>,
+          partial: Partial<LocalIface>,
+          readonlyVal: Readonly<LocalIface>,
+          omitted: Omit<LocalIface, 'id'>,
+          recordVal: Record<string, number>,
+          typeNs: TypeNs.ChangeDetectorRef,
+          typeOnlyNs: TypeOnlyNs.Bar,
+          bareValNs: CoreNs,
+          multiUnion: SvcA | SvcB,
+          primitiveUnion: string | SvcA,
+          genericUnion: T | null,
+          ifaceUnion: LocalIface | undefined,
+          @Attribute('role') role: LocalAlias,
+          @Inject(TOK) @Self() @SkipSelf() @Host() injected: Pick<LocalIface, 'id'>,
+          nullableSvc: (SvcA | null),
+          valNsSvc: CoreNs.ChangeDetectorRef,
+          valueNsBaz: ValueNs.Baz,
+          companion: Companion,
+          realEnum: RealEnum,
+        ) {}
+      }
+
+      export function makeNested<U>() {
+        class EnclosingSvc {}
+        @Component({ selector: 'nested-x', template: '' })
+        class NestedComponent {
+          constructor(enclosingTypeParam: U, enclosingSvc: EnclosingSvc) {}
+        }
+        return { NestedComponent, EnclosingSvc };
+      }
+
+      @Injectable()
+      export class GenericService<V> {
+        constructor(val: V, svc: SvcA) {}
+      }
+    `,
+      { legacy: false },
+    );
+
+    const core = await import('@angular/core');
+    const {
+      MatrixDirective,
+      SvcA,
+      TOK,
+      Companion,
+      RealEnum,
+      ValueNs,
+      makeNested,
+      GenericService,
+    } = exports;
+
+    expect(MatrixDirective.ctorParameters()).toEqual([
+      { type: undefined, decorators: [{ type: core.Optional }] },
+      { type: undefined },
+      { type: undefined },
+      { type: undefined },
+      { type: undefined },
+      { type: undefined },
+      { type: undefined },
+      { type: undefined },
+      { type: undefined },
+      { type: undefined },
+      { type: undefined },
+      { type: undefined },
+      { type: undefined },
+      { type: undefined },
+      { type: undefined },
+      { type: undefined },
+      { type: undefined },
+      {
+        type: undefined,
+        decorators: [{ type: core.Attribute, args: ['role'] }],
+      },
+      {
+        type: undefined,
+        decorators: [
+          { type: core.Inject, args: [TOK] },
+          { type: core.Self },
+          { type: core.SkipSelf },
+          { type: core.Host },
+        ],
+      },
+      { type: SvcA },
+      { type: core.ChangeDetectorRef },
+      { type: ValueNs.Baz },
+      { type: Companion },
+      { type: RealEnum },
+    ]);
+
+    const { NestedComponent, EnclosingSvc } = makeNested();
+    expect(NestedComponent.ctorParameters()).toEqual([
+      { type: undefined },
+      { type: EnclosingSvc },
+    ]);
+
+    expect(GenericService.ctorParameters()).toEqual([
+      { type: undefined },
+      { type: SvcA },
+    ]);
+  });
+});

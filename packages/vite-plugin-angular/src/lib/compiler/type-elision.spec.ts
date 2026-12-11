@@ -754,4 +754,27 @@ describe('Hoisted nested-template helpers survive type-only import elision', () 
       /function\s+SimpleCondComponent_Conditional_0_Template/,
     );
   });
+
+  it('preserves namespace and qualified imports referenced as constructor DI tokens', () => {
+    const code = `
+      import { Component } from '@angular/core';
+      import * as ValNs from './val-ns';
+      import { SvcNs } from './svc-ns';
+      import * as UnusedNs from './unused-ns';
+
+      @Component({ selector: 'app-ns', template: '' })
+      export class NsComponent {
+        prop!: UnusedNs.OnlyType;
+        constructor(
+          private a: ValNs.Sub.MyService,
+          private b: (SvcNs.OtherService | null),
+        ) {}
+      }
+    `;
+
+    const typeOnly = detectTypeOnlyImportNames(code);
+    expect(typeOnly).not.toContain('ValNs');
+    expect(typeOnly).not.toContain('SvcNs');
+    expect(typeOnly).toContain('UnusedNs');
+  });
 });
