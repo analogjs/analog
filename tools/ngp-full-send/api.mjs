@@ -193,7 +193,7 @@ class RustCompiler {
             ? [processErrors.get(file.filePath)]
             : []),
         ],
-        classes: classesOf(file),
+        classes: classesOf(file, this.analyzer.hostFs),
       };
     });
     return { files };
@@ -203,7 +203,26 @@ class RustCompiler {
     return undefined;
   }
 
-  async processFile(path) {
+  /**
+   * ng-transform reads `styleUrls` itself. Overlay each one with the CSS the plugin
+   * preprocessed from `stylesFromUrls`, and recompile the components that use it.
+   */
+  async applyStylesheets(file) {
+    const updates = (file?.classes ?? []).flatMap(({ component }) =>
+      (component?.stylesFromUrls ?? []).flatMap((content, index) => {
+        const filePath = component.styleUrls[index].resolvedPath;
+        return this.analyzer.overrides.get(filePath) === content
+          ? []
+          : [{ filePath, content }];
+      }),
+    );
+    if (updates.length === 0) return;
+    await this.analyzer.updateFileContent(updates);
+    this.compile();
+  }
+
+  async processFile(path, _content, resources) {
+    await this.applyStylesheets(resources);
     if (this.hmrUpdateTarget) {
       return {
         magicString: compiledOutput(this.compiled.get(path)),
@@ -222,27 +241,38 @@ class RustCompiler {
   }
 }
 
-// Every component (`templateTargets`) is listed, so the plugin can hot-update it
-function classesOf(file) {
+// Every component (`templateTargets`) is listed, so the plugin can hot-update it.
+// `stylesFromUrls` is the stylesheets' source, which the plugin preprocesses.
+function classesOf(file, hostFs) {
   const components = new Set(
     (file.templateTargets ?? []).map((target) => target.className),
   );
-  return (file.classes ?? []).map((cls) => ({
-    className: cls.className,
-    component:
-      components.has(cls.className) ||
-      cls.templateUrlResolvedPath ||
-      cls.styleUrls.length
-        ? {
-            templateUrl: cls.templateUrlResolvedPath && {
-              resolvedPath: cls.templateUrlResolvedPath,
-            },
-            styleUrls: cls.styleUrls.map(({ resolvedPath }) => ({
-              resolvedPath,
-            })),
-          }
-        : undefined,
-  }));
+  return (file.classes ?? []).map((cls) => {
+    const stylesFromUrls = cls.styleUrls.map(({ resolvedPath }) => {
+      const source = hostFs.read(resolvedPath);
+      return source && new TextDecoder().decode(source);
+    });
+    return {
+      className: cls.className,
+      component:
+        components.has(cls.className) ||
+        cls.templateUrlResolvedPath ||
+        cls.styleUrls.length
+          ? {
+              templateUrl: cls.templateUrlResolvedPath && {
+                resolvedPath: cls.templateUrlResolvedPath,
+              },
+              styleUrls: cls.styleUrls.map(({ resolvedPath }) => ({
+                resolvedPath,
+              })),
+              // A missing stylesheet is reported by ng-transform (NG2008)
+              stylesFromUrls: stylesFromUrls.includes(null)
+                ? undefined
+                : stylesFromUrls,
+            }
+          : undefined,
+    };
+  });
 }
 
 // The plugin reads compiled code through a MagicString's `toString` and `generateMap`

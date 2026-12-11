@@ -65,13 +65,19 @@ code (types stripped) and each component's HMR update module. The other 49:
 
 ## Gaps for Vite integration
 
-- **Resource preprocessing.** The hybrid compiles the styles the plugin hands
-  it, after Vite's `preprocessCSS` (Sass/Less, `inlineStylesExtension`,
-  Lightning CSS). `ng-transform` reads styles itself; a `.scss` `styleUrl` only
-  falls back to a sibling `.css`, and inline `styles` go through as written. In
-  analog-app this ships `rgb(37 99 235 / 0.12)` where the hybrid ships
-  `rgba(37, 99, 235, 0.12)`. Real Sass would not compile. The session needs a
-  way to receive preprocessed resources, like the hybrid's `processFile`.
+- **Inline style preprocessing.** The hybrid compiles the styles the plugin
+  hands it, after Vite's `preprocessCSS` (Sass/Less, `inlineStylesExtension`,
+  Lightning CSS). `ng-transform` reads styles itself and ships them as written,
+  without a diagnostic for Sass.
+  - `styleUrls` are handled: the adapter returns each stylesheet's source as
+    `stylesFromUrls`, the plugin preprocesses it as for the hybrid, and the
+    adapter overlays the stylesheet's path with the CSS (`update_file_content`)
+    and recompiles. With real Sass in analog-app's `shipping.scss` this emits
+    the hybrid's CSS, and an edit on the dev server shows the new CSS (the
+    adapter without this keeps the invalid Sass).
+  - Inline `styles` cannot be replaced: analog-app ships
+    `rgb(37 99 235 / 0.12)` where the hybrid ships `rgba(37, 99, 235, 0.12)`.
+    See [inline-styles-request.md](./inline-styles-request.md).
 - **Whole-program compile.** `WasmCompilerSession.compile()` compiles the
   program up front (the adapter yields it as one chunk), and in watch mode every
   update goes through `compile()` again. The hybrid's chunked `prepareChunk` /
