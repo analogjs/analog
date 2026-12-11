@@ -26,6 +26,23 @@ describe('build sitemap', () => {
     expect(writeFileSyncMock).not.toHaveBeenCalled();
   });
 
+  it('should preserve literal question marks in route queries', async () => {
+    await buildSitemap(
+      config,
+      { host: 'https://host.com' },
+      ['/catalog?q=why?genre&lang=en#fragment', '/catalog?'],
+      '/tmp/analog/public',
+      {},
+    );
+
+    const xml = writeFileSyncMock.mock.calls[0]?.[1] ?? '';
+    expect(xml).toContain(
+      '<loc>https://host.com/catalog?q=why?genre&amp;lang=en</loc>',
+    );
+    expect(xml).toContain('<loc>https://host.com/catalog</loc>');
+    expect(xml).not.toContain('#fragment');
+  });
+
   it('should preserve route sitemap metadata when the host has a trailing slash', async () => {
     existsSyncMock.mockReturnValue(true);
 
@@ -172,6 +189,24 @@ describe('build sitemap', () => {
     const xml = writeFileSyncMock.mock.calls[0]?.[1] ?? '';
     expect(xml).toContain('<loc>https://host.com/shop</loc>');
     expect(xml).not.toContain('/functions/_analog/pages/shop');
+  });
+
+  it('should filter the internal pages route even with a query', async () => {
+    await buildSitemap(
+      config,
+      {
+        host: 'https://host.com',
+        include: ['/functions/_analog/pages??abc', '/functions/guide?q=why?'],
+      },
+      [],
+      '/tmp/analog/public',
+      {},
+      { apiPrefix: 'functions' },
+    );
+
+    const xml = writeFileSyncMock.mock.calls[0]?.[1] ?? '';
+    expect(xml).toContain('<loc>https://host.com/functions/guide?q=why?</loc>');
+    expect(xml).not.toContain('/functions/_analog/pages');
   });
 
   it('should create the output directory when it does not exist', async () => {
