@@ -243,9 +243,10 @@ function normalizeSitemapRoute(route: string | undefined): string | undefined {
 
 function isInternalSitemapRoute(route: string, apiPrefix = 'api'): boolean {
   const normalizedApiPrefix = normalizeSitemapRoute(`/${apiPrefix}`) ?? '/api';
+  const [pathname] = splitPathAndSearch(route);
   return (
-    route === `${normalizedApiPrefix}/_analog/pages` ||
-    route.startsWith(`${normalizedApiPrefix}/_analog/pages/`)
+    pathname === `${normalizedApiPrefix}/_analog/pages` ||
+    pathname.startsWith(`${normalizedApiPrefix}/_analog/pages/`)
   );
 }
 
