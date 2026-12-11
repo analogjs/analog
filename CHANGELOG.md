@@ -1,3 +1,9 @@
+## [3.1.1-beta.5](https://github.com/analogjs/analog/compare/v3.1.1-beta.4...v3.1.1-beta.5) (2026-12-11)
+
+### Bug Fixes
+
+- **platform:** preserve literal question marks in sitemap queries ([#2989](https://github.com/analogjs/analog/issues/2989)) ([7472d28](https://github.com/analogjs/analog/commit/7472d28a0fdce52016667091fc8a8431cddb4bfc))
+
 ## [3.1.1-beta.4](https://github.com/analogjs/analog/compare/v3.1.1-beta.3...v3.1.1-beta.4) (2026-12-10)
 
 ### Bug Fixes
