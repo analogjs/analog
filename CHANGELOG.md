@@ -1,3 +1,9 @@
+## [3.1.1-beta.6](https://github.com/analogjs/analog/compare/v3.1.1-beta.5...v3.1.1-beta.6) (2026-12-11)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** omit non-runtime types from fastCompile constructor DI metadata ([#2997](https://github.com/analogjs/analog/issues/2997)) ([e4a9cf4](https://github.com/analogjs/analog/commit/e4a9cf48d863d0cb0cdcaf62594420e7700b6d23))
+
 ## [3.1.1-beta.5](https://github.com/analogjs/analog/compare/v3.1.1-beta.4...v3.1.1-beta.5) (2026-12-11)
 
 ### Bug Fixes
