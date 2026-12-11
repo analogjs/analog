@@ -2316,3 +2316,382 @@ export const value: string = clientOnly;
     expect(outputs.get('src/main.ts')).toContain('clientOnly');
   });
 });
+
+describe('NGP preprocessor regressions', () => {
+  const repoNodeModules = resolve(
+    import.meta.dirname,
+    '../../../../node_modules',
+  );
+  const roots: string[] = [];
+
+  afterEach(() => {
+    for (const dir of roots.splice(0)) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  function createProject(files: Record<string, string>): string {
+    const projectRoot = normalizePath(
+      realpathSync(mkdtempSync(resolve(tmpdir(), 'ngp-regressions-'))),
+    );
+    roots.push(projectRoot);
+    symlinkSync(
+      repoNodeModules,
+      resolve(projectRoot, 'node_modules'),
+      'junction',
+    );
+    for (const [relPath, content] of Object.entries(files)) {
+      const fullPath = resolve(projectRoot, relPath);
+      mkdirSync(resolve(fullPath, '..'), { recursive: true });
+      writeFileSync(fullPath, content);
+    }
+    return projectRoot;
+  }
+
+  async function runBuildTransform(
+    projectRoot: string,
+    pluginOptions: PluginOptions,
+    files: string[],
+  ): Promise<Map<string, string>> {
+    const config = await resolveConfig(
+      {
+        configFile: false,
+        root: projectRoot,
+        plugins: angular({
+          compilation: 'ngp',
+          jit: false,
+          workspaceRoot: projectRoot,
+          tsconfig: resolve(projectRoot, 'tsconfig.json'),
+          ...pluginOptions,
+        }),
+      },
+      'build',
+    );
+    const plugin = config.plugins.find(
+      ({ name }) => name === '@analogjs/vite-plugin-angular-ngp',
+    );
+    if (!plugin) {
+      throw new Error('Missing @analogjs/vite-plugin-angular-ngp plugin');
+    }
+    const context = { addWatchFile: vi.fn() };
+    type HookFn = (...args: string[]) => Promise<{ code?: string } | void>;
+    const extract = (hook: unknown): HookFn => {
+      const fn =
+        typeof hook === 'function'
+          ? hook
+          : (hook as { handler: (...args: unknown[]) => unknown }).handler;
+      return fn.bind(context) as HookFn;
+    };
+    const buildStart = extract(plugin.buildStart);
+    const transform = extract(plugin.transform);
+    const buildEnd = extract(plugin.buildEnd);
+    const closeBundle = extract(plugin.closeBundle);
+
+    const outputs = new Map<string, string>();
+    try {
+      await buildStart();
+      for (const relPath of files) {
+        const absPath = resolve(projectRoot, relPath);
+        const result = await transform(readFileSync(absPath, 'utf-8'), absPath);
+        outputs.set(relPath, result?.code ?? '');
+      }
+      await buildEnd();
+      return outputs;
+    } finally {
+      await closeBundle();
+    }
+  }
+
+  it('emits ɵɵControlFeature for directives and components with ɵngControlCreate', async () => {
+    const projectRoot = createProject({
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: {
+          strict: true,
+          skipLibCheck: true,
+          target: 'ES2022',
+          module: 'ES2022',
+          moduleResolution: 'bundler',
+          types: [],
+        },
+        files: ['src/controls.ts'],
+      }),
+      'src/controls.ts': `import { Component, Directive, Input } from '@angular/core';
+
+interface ControlDirectiveHost<T extends string | null = null> {
+  readonly __passThrough?: T;
+}
+
+@Directive({ selector: '[formField]' })
+export class FormFieldDir {
+  @Input() formField: unknown;
+  ɵngControlCreate(_host: ControlDirectiveHost<'formField'>): void {}
+}
+
+@Directive({ selector: '[formControl]' })
+export class FormControlDir {
+  ɵngControlCreate(_host: ControlDirectiveHost): void {}
+}
+
+@Component({ selector: 'ctrl-cmp', template: '' })
+export class ControlCmp {
+  ɵngControlCreate(_host: ControlDirectiveHost<'value'>): void {}
+}
+
+@Directive({ selector: '[staticOnly]' })
+export class StaticOnlyDir {
+  static ɵngControlCreate(_host: ControlDirectiveHost<'formField'>): void {}
+}
+
+@Directive({ selector: '[plain]' })
+export class PlainDir {}
+`,
+    });
+
+    const outputs = await runBuildTransform(
+      projectRoot,
+      { disableTypeChecking: true },
+      ['src/controls.ts'],
+    );
+    const code = outputs.get('src/controls.ts') ?? '';
+
+    expect(code).toMatch(/ɵɵControlFeature\(["']formField["']\)/);
+    expect(code).toContain('ɵɵControlFeature(null)');
+    expect(code).toMatch(/ɵɵControlFeature\(["']value["']\)/);
+
+    const staticStart = code.indexOf('class StaticOnlyDir');
+    expect(staticStart).toBeGreaterThan(-1);
+    expect(code.slice(staticStart)).not.toContain('ɵɵControlFeature');
+  });
+
+  it('resolves aliased named and default hostDirectives from .d.ts declarations', async () => {
+    const projectRoot = createProject({
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: {
+          strict: true,
+          skipLibCheck: true,
+          target: 'ES2022',
+          module: 'ES2022',
+          moduleResolution: 'bundler',
+          types: [],
+        },
+        files: ['src/consumer.ts'],
+        angularCompilerOptions: {
+          strictTemplates: true,
+        },
+      }),
+      'src/leaf.d.ts': `import * as i0 from '@angular/core';
+
+export declare class LeafHostDir {
+  leafIn: number;
+  leafOut: i0.EventEmitter<string>;
+  static ɵfac: i0.ɵɵFactoryDeclaration<LeafHostDir, never>;
+  static ɵdir: i0.ɵɵDirectiveDeclaration<
+    LeafHostDir,
+    never,
+    never,
+    { leafIn: { alias: 'leafIn'; required: false } },
+    { leafOut: 'leafOut' },
+    never,
+    never,
+    true,
+    never
+  >;
+}
+`,
+      'src/default_host.d.ts': `import * as i0 from '@angular/core';
+
+declare class DefaultHostDir {
+  defaultIn: boolean;
+  defaultOut: i0.EventEmitter<number>;
+  static ɵfac: i0.ɵɵFactoryDeclaration<DefaultHostDir, never>;
+  static ɵdir: i0.ɵɵDirectiveDeclaration<
+    DefaultHostDir,
+    never,
+    never,
+    { defaultIn: { alias: 'defaultIn'; required: false } },
+    { defaultOut: 'defaultOut' },
+    never,
+    never,
+    true,
+    never
+  >;
+}
+
+export default DefaultHostDir;
+`,
+      'src/producer.d.ts': `import * as i0 from '@angular/core';
+import { LeafHostDir as RenamedLeafHost } from './leaf';
+import DefaultHostDir from './default_host';
+
+export declare class ProducerDir {
+  static ɵfac: i0.ɵɵFactoryDeclaration<ProducerDir, never>;
+  static ɵdir: i0.ɵɵDirectiveDeclaration<
+    ProducerDir,
+    '[producer]',
+    never,
+    {},
+    {},
+    never,
+    never,
+    true,
+    [
+      {
+        directive: typeof RenamedLeafHost;
+        inputs: { leafIn: 'leafIn' };
+        outputs: { leafOut: 'leafOut' };
+      },
+      {
+        directive: typeof DefaultHostDir;
+        inputs: { defaultIn: 'defaultIn' };
+        outputs: { defaultOut: 'defaultOut' };
+      },
+    ]
+  >;
+}
+`,
+      'src/consumer.ts': `import { Component } from '@angular/core';
+import { ProducerDir } from './producer';
+
+@Component({
+  selector: 'consumer-cmp',
+  imports: [ProducerDir],
+  template:
+    '<div producer [leafIn]="42" (leafOut)="onLeaf($event)" [defaultIn]="true" (defaultOut)="onDefault($event)"></div>',
+})
+export class ConsumerCmp {
+  onLeaf(_val: string): void {}
+  onDefault(_val: number): void {}
+}
+`,
+    });
+
+    const outputs = await runBuildTransform(
+      projectRoot,
+      { typeChecker: 'tsrs' },
+      ['src/consumer.ts'],
+    );
+    const code = outputs.get('src/consumer.ts') ?? '';
+
+    expect(code).toContain('ɵcmp');
+    expect(code).not.toContain('@Component(');
+  });
+
+  it('reports NG3004 diagnostic instead of crashing when an NgModule exports an unexported .d.ts class', async () => {
+    const projectRoot = createProject({
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: {
+          strict: true,
+          skipLibCheck: true,
+          target: 'ES2022',
+          module: 'ES2022',
+          moduleResolution: 'bundler',
+          types: [],
+        },
+        files: ['src/consumer.ts'],
+        angularCompilerOptions: {
+          strictTemplates: true,
+        },
+      }),
+      'src/producer.d.ts': `import * as i0 from '@angular/core';
+
+declare class UnexportedCmp {
+  static ɵfac: i0.ɵɵFactoryDeclaration<UnexportedCmp, never>;
+  static ɵcmp: i0.ɵɵComponentDeclaration<
+    UnexportedCmp,
+    'unexp-cmp',
+    never,
+    {},
+    {},
+    never,
+    never,
+    false,
+    never
+  >;
+}
+
+export declare class ProducerModule {
+  static ɵfac: i0.ɵɵFactoryDeclaration<ProducerModule, never>;
+  static ɵmod: i0.ɵɵNgModuleDeclaration<
+    ProducerModule,
+    [typeof UnexportedCmp],
+    never,
+    [typeof UnexportedCmp]
+  >;
+  static ɵinj: i0.ɵɵInjectorDeclaration<ProducerModule>;
+}
+export {};
+`,
+      'src/consumer.ts': `import { Component } from '@angular/core';
+import { ProducerModule } from './producer';
+
+@Component({
+  selector: 'consumer-cmp',
+  imports: [ProducerModule],
+  template: '<unexp-cmp></unexp-cmp>',
+})
+export class ConsumerCmp {}
+`,
+    });
+
+    await expect(
+      runBuildTransform(projectRoot, { disableTypeChecking: true }, [
+        'src/consumer.ts',
+      ]),
+    ).rejects.toThrow(/Unable to import symbol UnexportedCmp.*not exported/);
+  });
+
+  it('normalizes experimental-local compilationMode to match local mode', async () => {
+    const compileWithMode = async (
+      compilationMode: 'local' | 'experimental-local',
+    ): Promise<string> => {
+      const projectRoot = createProject({
+        'tsconfig.json': JSON.stringify({
+          compilerOptions: {
+            strict: true,
+            skipLibCheck: true,
+            target: 'ES2022',
+            module: 'ES2022',
+            moduleResolution: 'bundler',
+            types: [],
+          },
+          files: ['src/app.ts'],
+          angularCompilerOptions: {
+            compilationMode,
+          },
+        }),
+        'src/child.ts': `import { Component } from '@angular/core';
+
+@Component({
+  selector: 'app-child',
+  template: 'hi',
+})
+export class ChildCmp {}
+`,
+        'src/app.ts': `import { Component } from '@angular/core';
+import { ChildCmp } from './child';
+
+@Component({
+  selector: 'app-root',
+  imports: [ChildCmp],
+  template: '<app-child></app-child>',
+})
+export class AppCmp {}
+`,
+      });
+
+      const outputs = await runBuildTransform(
+        projectRoot,
+        { disableTypeChecking: true },
+        ['src/app.ts'],
+      );
+      return outputs.get('src/app.ts') ?? '';
+    };
+
+    const localCode = await compileWithMode('local');
+    const experimentalLocalCode = await compileWithMode('experimental-local');
+
+    expect(localCode).toContain('ɵɵgetComponentDepsFactory');
+    expect(experimentalLocalCode).toContain('ɵɵgetComponentDepsFactory');
+    expect(experimentalLocalCode).toBe(localCode);
+  });
+});

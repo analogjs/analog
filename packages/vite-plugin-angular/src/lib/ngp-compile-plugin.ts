@@ -128,6 +128,9 @@ interface NgpAnalyzer {
 interface NgpCompiler {
   // Parsed templates by file, cleared by NGP's own update methods
   fileCache: Map<string, unknown>;
+  optimize?: boolean;
+  analyze?(): AsyncIterable<NgpChunk>;
+  analyzeDelta?(): AsyncIterable<NgpChunk>;
   analyzeOptimized(): AsyncIterable<NgpChunk>;
   analyzeOptimizedDelta(): AsyncIterable<NgpChunk>;
   prepareChunk(chunk: NgpChunk): Promise<unknown>;
@@ -178,6 +181,10 @@ interface NgpApi {
     },
   ) => NgpCompiler;
   buildTypeCheckingConfig(options: Record<string, unknown>): unknown;
+  resolveCompilationMode?: (
+    options: Record<string, unknown>,
+    extras?: { optimize?: boolean },
+  ) => string;
 }
 
 function isFastCompileOptions(
@@ -910,16 +917,25 @@ export function ngpCompilePlugin(
       const angularOptions = compilerCli.readConfiguration(
         resolveTsConfigPath(),
       ).options as Record<string, unknown>;
+      const compilationMode = api.resolveCompilationMode?.(angularOptions, {
+        optimize: true,
+      });
       compiler = new api.HybridCompiler(analyzer!, {
         ...angularOptions,
-        optimize: true,
+        ...(compilationMode ? { compilationMode } : {}),
+        optimize: compilationMode !== 'local',
         enableHmr: hmr,
         tcbConfig: api.buildTypeCheckingConfig(angularOptions),
       });
     }
+    const useOptimized = compiler!.optimize !== false;
     const chunks = update
-      ? compiler!.analyzeOptimizedDelta()
-      : compiler!.analyzeOptimized();
+      ? useOptimized || !compiler!.analyzeDelta
+        ? compiler!.analyzeOptimizedDelta()
+        : compiler!.analyzeDelta()
+      : useOptimized || !compiler!.analyze
+        ? compiler!.analyzeOptimized()
+        : compiler!.analyze();
     for await (const chunk of chunks) {
       for (const file of chunk.files) {
         const normPath = fromAnalyzerPath(file.filePath);

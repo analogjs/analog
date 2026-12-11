@@ -95,12 +95,14 @@ class WasmAnalyzer {
         }
     }
     /**
-     * Releases the stream or metadata request `id` when its consumer stops reading before it ends.
+     * Releases the stream, metadata request, or resource request `id` when its consumer stops
+     * reading before it ends.
      *
-     * Dropping the receiver closes the channel. The engine's sends to a closed channel
-     * are ignored, so the analysis is no longer observed but is not cancelled. The NAPI
-     * `AnalysisIterator` behaves the same way when it is dropped. Closing a stream that
-     * already ended, or an unknown id, does nothing.
+     * On synchronous hosts, dropping the receiver closes the channel while allowing the engine to
+     * finish populating caches (matching N-API `AnalysisIterator`). On asynchronous hosts, closing
+     * the active stream (or the last in-flight metadata/resource request) cancels parked queries
+     * and pending host batches so subsequent requests never block on an abandoned batch. Closing
+     * a stream that already ended, or an unknown id, does nothing.
      * @param {number} id
      */
     close_stream(id) {
@@ -153,6 +155,9 @@ class WasmAnalyzer {
         const ptr0 = passStringToWasm0(file_path, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len0 = WASM_VECTOR_LEN;
         const ret = wasm.wasmanalyzer_get_metadata_for_file(this.__wbg_ptr, ptr0, len0);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
         let v2;
         if (ret[0] !== 0) {
             v2 = getStringFromWasm0(ret[0], ret[1]).slice();
@@ -161,11 +166,14 @@ class WasmAnalyzer {
         return v2;
     }
     /**
-     * @param {string} template_path
+     * Components that use the template or stylesheet named by `template_ref`, as a JSON
+     * `TemplateUsage[]`. `template_ref` is a JSON-encoded `ModuleRef`; any string that does not
+     * parse as one is treated as a plain path (`ModuleRef::Path`).
+     * @param {string} template_ref
      * @returns {string | undefined}
      */
-    get_ts_file_for_template(template_path) {
-        const ptr0 = passStringToWasm0(template_path, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    get_ts_file_for_template(template_ref) {
+        const ptr0 = passStringToWasm0(template_ref, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len0 = WASM_VECTOR_LEN;
         const ret = wasm.wasmanalyzer_get_ts_file_for_template(this.__wbg_ptr, ptr0, len0);
         let v2;
@@ -200,21 +208,58 @@ class WasmAnalyzer {
         }
     }
     /**
-     * Constructs an analyzer with an optional JavaScript filesystem bridge (`WasmHostFs`).
-     * Without `host_fs`, only `virtualFiles` are visible.
+     * @param {string} file_path
+     * @returns {string}
+     */
+    lookup_host_file_content(file_path) {
+        let deferred3_0;
+        let deferred3_1;
+        try {
+            const ptr0 = passStringToWasm0(file_path, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            const len0 = WASM_VECTOR_LEN;
+            const ret = wasm.wasmanalyzer_lookup_host_file_content(this.__wbg_ptr, ptr0, len0);
+            var ptr2 = ret[0];
+            var len2 = ret[1];
+            if (ret[3]) {
+                ptr2 = 0; len2 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred3_0 = ptr2;
+            deferred3_1 = len2;
+            return getStringFromWasm0(ptr2, len2);
+        } finally {
+            wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
+        }
+    }
+    /**
+     * Constructs an analyzer backed either by `BatchingHost` (`use_batching_host == Some(true)`)
+     * or by `DefaultFsHost` over an optional JavaScript filesystem bridge (`WasmHostFs`).
      * @param {string} options_json
      * @param {any | null} [host_fs]
+     * @param {boolean | null} [use_batching_host]
      */
-    constructor(options_json, host_fs) {
+    constructor(options_json, host_fs, use_batching_host) {
         const ptr0 = passStringToWasm0(options_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.wasmanalyzer_new(ptr0, len0, isLikeNone(host_fs) ? 0 : addToExternrefTable0(host_fs));
+        const ret = wasm.wasmanalyzer_new(ptr0, len0, isLikeNone(host_fs) ? 0 : addToExternrefTable0(host_fs), isLikeNone(use_batching_host) ? 0xFFFFFF : use_batching_host ? 1 : 0);
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }
         this.__wbg_ptr = ret[0];
         WasmAnalyzerFinalization.register(this, this.__wbg_ptr, this);
         return this;
+    }
+    /**
+     * @param {number} batch_id
+     * @param {string} results_json
+     */
+    provide_host_results(batch_id, results_json) {
+        const ptr0 = passStringToWasm0(results_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.wasmanalyzer_provide_host_results(this.__wbg_ptr, batch_id, ptr0, len0);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
     }
     /**
      * @returns {string | undefined}
@@ -239,6 +284,9 @@ class WasmAnalyzer {
         const ptr1 = passStringToWasm0(url, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len1 = WASM_VECTOR_LEN;
         const ret = wasm.wasmanalyzer_read_resource(this.__wbg_ptr, ptr0, len0, ptr1, len1);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
         let v3;
         if (ret[0] !== 0) {
             v3 = getStringFromWasm0(ret[0], ret[1]).slice();
@@ -254,6 +302,22 @@ class WasmAnalyzer {
         const ptr0 = passStringToWasm0(module_ref_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len0 = WASM_VECTOR_LEN;
         const ret = wasm.wasmanalyzer_request_metadata(this.__wbg_ptr, ptr0, len0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return ret[0] >>> 0;
+    }
+    /**
+     * @param {string} containing_file
+     * @param {string} url
+     * @returns {number}
+     */
+    request_resource(containing_file, url) {
+        const ptr0 = passStringToWasm0(containing_file, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passStringToWasm0(url, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len1 = WASM_VECTOR_LEN;
+        const ret = wasm.wasmanalyzer_request_resource(this.__wbg_ptr, ptr0, len0, ptr1, len1);
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }
