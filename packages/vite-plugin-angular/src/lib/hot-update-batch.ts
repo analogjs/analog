@@ -19,9 +19,16 @@ type Notification = {
   send: (payload: HMRPayload) => void;
 };
 
+export interface HotUpdateBatcher {
+  schedule(file: string, ids: string[]): Promise<void>;
+  wait(): Promise<void>;
+  configureServer(server: ViteDevServer): void;
+  close(): void;
+}
+
 export function createHotUpdateBatcher(
   compile: (ids: string[]) => Promise<void>,
-) {
+): HotUpdateBatcher {
   let scheduledBatch: Batch | undefined;
   let compileTimer: ReturnType<typeof setTimeout> | undefined;
   const pendingCompilations = new Set<Promise<void>>();

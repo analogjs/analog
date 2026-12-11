@@ -33,7 +33,77 @@ function formatDeclarationError(error: unknown): string {
   return String(error);
 }
 
-export function oxcDtsPlugin(pkgDir: string): Plugin {
+export interface OxcDtsPluginOptions {
+  stripInternal?: boolean;
+}
+
+function readStripInternalFromTsconfig(pkgDir: string): boolean {
+  const candidates = [
+    resolve(pkgDir, 'tsconfig.lib.json'),
+    resolve(pkgDir, 'tsconfig.json'),
+  ];
+  const visited = new Set<string>();
+
+  const inspect = (configPath: string): boolean | undefined => {
+    const resolvedPath = resolve(configPath);
+    if (visited.has(resolvedPath) || !existsSync(resolvedPath)) {
+      return undefined;
+    }
+    visited.add(resolvedPath);
+
+    try {
+      const parsed = JSON.parse(readFileSync(resolvedPath, 'utf-8')) as {
+        extends?: string | string[];
+        compilerOptions?: { stripInternal?: boolean };
+      };
+
+      if (typeof parsed.compilerOptions?.stripInternal === 'boolean') {
+        return parsed.compilerOptions.stripInternal;
+      }
+
+      const parents = Array.isArray(parsed.extends)
+        ? parsed.extends
+        : parsed.extends
+          ? [parsed.extends]
+          : [];
+
+      for (const parent of parents) {
+        if (!parent.startsWith('.')) {
+          continue;
+        }
+        const parentPath = resolve(
+          dirname(resolvedPath),
+          parent.endsWith('.json') ? parent : `${parent}.json`,
+        );
+        const inherited = inspect(parentPath);
+        if (typeof inherited === 'boolean') {
+          return inherited;
+        }
+      }
+    } catch {
+      return undefined;
+    }
+
+    return undefined;
+  };
+
+  for (const candidate of candidates) {
+    const value = inspect(candidate);
+    if (typeof value === 'boolean') {
+      return value;
+    }
+  }
+
+  return false;
+}
+
+export function oxcDtsPlugin(
+  pkgDir: string,
+  dtsOptions?: OxcDtsPluginOptions,
+): Plugin {
+  const stripInternal =
+    dtsOptions?.stripInternal ?? readStripInternalFromTsconfig(pkgDir);
+
   return {
     name: 'oxc-dts',
     async writeBundle(options, bundle) {
@@ -63,6 +133,7 @@ export function oxcDtsPlugin(pkgDir: string): Plugin {
           const source = readFileSync(sourceFile, 'utf-8');
           const result = isolatedDeclarationSync(sourceFile, source, {
             sourcemap: false,
+            stripInternal,
           });
 
           if (result.code) {
@@ -96,6 +167,7 @@ export function oxcDtsPlugin(pkgDir: string): Plugin {
           const source = readFileSync(tsFile, 'utf-8');
           const result = isolatedDeclarationSync(tsFile, source, {
             sourcemap: false,
+            stripInternal,
           });
 
           if (result.code) {

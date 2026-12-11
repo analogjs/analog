@@ -81,7 +81,7 @@ export class TsconfigResolver {
   readAngularTsconfigConfiguration(
     resolvedTsConfigPath: string,
     config: ResolvedConfig,
-  ) {
+  ): { options: any; rootNames: string[] } {
     const isProd = isProdMode(config.mode);
     const emitSourceMaps = !isProd || !!config.build?.sourcemap;
     return compilerCli.readConfiguration(resolvedTsConfigPath, {
@@ -133,7 +133,7 @@ export class TsconfigResolver {
   collectExpandedTsconfigRoots(
     resolvedTsConfigPath: string,
     config: ResolvedConfig,
-    visited = new Set<string>(),
+    visited: Set<string> = new Set<string>(),
   ): string[] {
     const normalizedTsConfigPath = normalizePath(resolvedTsConfigPath);
     if (visited.has(normalizedTsConfigPath)) {
