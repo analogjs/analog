@@ -819,4 +819,68 @@ describe('JIT ctorParameters runtime-value resolution (#2996)', () => {
       { type: SvcA },
     ]);
   });
+
+  it('handles erased nested namespace members, inner class shadowing enclosing generics, and hoisted var at runtime', async () => {
+    const exports = await runJit(
+      `
+      import { Directive } from '@angular/core';
+
+      export class BaseSvc {}
+
+      export namespace MixedNs {
+        export const present = 1;
+        export interface OnlyIface { id: string }
+        export namespace Types {
+          export interface Svc {}
+        }
+        export class RuntimeSvc {}
+      }
+
+      @Directive()
+      export class MixedNsDir {
+        constructor(
+          erasedNested: (MixedNs.Types.Svc),
+          erasedIface: MixedNs.OnlyIface,
+          valid: MixedNs.RuntimeSvc,
+        ) {}
+      }
+
+      export function makeShadowed<Dep>() {
+        {
+          class Dep {}
+          @Directive()
+          class InnerDir {
+            constructor(d: Dep) {}
+          }
+          return { InnerDir, Dep };
+        }
+      }
+
+      export function makeHoistedVar() {
+        {
+          var Token = BaseSvc;
+        }
+        type Token = BaseSvc;
+        @Directive()
+        class HoistedDir {
+          constructor(s: Token) {}
+        }
+        return HoistedDir;
+      }
+    `,
+      { legacy: false },
+    );
+
+    expect(exports.MixedNsDir.ctorParameters()).toEqual([
+      { type: undefined },
+      { type: undefined },
+      { type: exports.MixedNs.RuntimeSvc },
+    ]);
+
+    const { InnerDir, Dep } = exports.makeShadowed();
+    expect(InnerDir.ctorParameters()).toEqual([{ type: Dep }]);
+
+    const HoistedDir = exports.makeHoistedVar();
+    expect(HoistedDir.ctorParameters()).toEqual([{ type: exports.BaseSvc }]);
+  });
 });

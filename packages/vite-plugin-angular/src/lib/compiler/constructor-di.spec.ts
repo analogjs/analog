@@ -549,4 +549,102 @@ describe('Constructor DI', () => {
     expect(result).not.toContain('type: AttrAlias');
     expect(result).not.toContain('type: Pick');
   });
+
+  it('rejects erased members inside instantiated local namespaces while preserving runtime members', () => {
+    const result = compile(
+      `
+      import { Directive } from '@angular/core';
+
+      namespace MixedNs {
+        export const present = 1;
+        export interface OnlyIface { id: string }
+        export namespace Types {
+          export interface Svc {}
+        }
+        export class RuntimeSvc {}
+      }
+
+      namespace Dotted.Inner {
+        export class Baz {}
+      }
+
+      @Directive()
+      export class ErasedNestedNs {
+        constructor(a: (MixedNs.Types.Svc)) {}
+      }
+
+      @Directive()
+      export class ErasedMember {
+        constructor(a: MixedNs.OnlyIface) {}
+      }
+
+      @Directive()
+      export class ValidMembers {
+        constructor(a: MixedNs.RuntimeSvc, b: Dotted.Inner.Baz) {}
+      }
+    `,
+      'mixed-ns.ts',
+    );
+
+    expectCompiles(result);
+    expect(result).toMatch(
+      /function ErasedNestedNs_Factory\(__ngFactoryType__\) \{ i0\.ɵɵinvalidFactory\(\); \}/,
+    );
+    expect(result).toMatch(
+      /function ErasedMember_Factory\(__ngFactoryType__\) \{ i0\.ɵɵinvalidFactory\(\); \}/,
+    );
+    expect(result).not.toContain('type: MixedNs.Types.Svc');
+    expect(result).not.toContain('type: MixedNs.OnlyIface');
+    expect(result).not.toContain('ɵɵdirectiveInject(MixedNs.Types.Svc)');
+    expect(result).not.toContain('ɵɵdirectiveInject(MixedNs.OnlyIface)');
+    expect(result).toContain(
+      'ɵsetClassMetadata(ErasedNestedNs, [{type: Directive}], () => [{type: undefined}], null)',
+    );
+    expect(result).toContain(
+      'ɵsetClassMetadata(ErasedMember, [{type: Directive}], () => [{type: undefined}], null)',
+    );
+    expect(result).toMatch(/ɵɵdirectiveInject\(\s*MixedNs\.RuntimeSvc\s*\)/);
+    expect(result).toMatch(/ɵɵdirectiveInject\(\s*Dotted\.Inner\.Baz\s*\)/);
+    expect(result).toContain('type: MixedNs.RuntimeSvc');
+    expect(result).toContain('type: Dotted.Inner.Baz');
+  });
+
+  it('lets nearer inner classes shadow enclosing generics and hoists var bindings to function scope', () => {
+    const result = compile(
+      `
+      import { Directive } from '@angular/core';
+
+      class Svc {}
+
+      export function makeShadowed<Dep>() {
+        {
+          class Dep {}
+          @Directive()
+          class InnerClass {
+            constructor(d: Dep) {}
+          }
+          return InnerClass;
+        }
+      }
+
+      export function makeHoistedVar() {
+        {
+          var Token = Svc;
+        }
+        type Token = Svc;
+        @Directive()
+        class HoistedDir {
+          constructor(s: Token) {}
+        }
+        return HoistedDir;
+      }
+    `,
+      'scope-edge.ts',
+    );
+
+    expectCompiles(result);
+    expect(result).not.toContain('ɵɵinvalidFactory');
+    expect(result).toMatch(/ɵɵdirectiveInject\(\s*Dep\s*\)/);
+    expect(result).toMatch(/ɵɵdirectiveInject\(\s*Token\s*\)/);
+  });
 });
