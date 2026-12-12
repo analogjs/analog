@@ -834,7 +834,7 @@ export function ngtscCompilePlugin(
             const root = resolveProgramPath(config.root);
             const relativePath = normalizePath(
               relative(root, filename),
-            ).replace(/(^|\/)src\//, '$1');
+            ).replace(/^src\//, '');
             const declarationPath = resolve(
               root,
               config.build.outDir,
