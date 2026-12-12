@@ -50,9 +50,7 @@ vi.mock('./utils/devkit.js', async (importOriginal) => {
 
 import {
   angular,
-  createFsWatcherCacheInvalidator,
   diagnoseComponentStylesheetPipeline,
-  evictDeletedFileMetadata,
   findTemplateOwnerModules,
   findComponentStylesheetWrapperModules,
   getModulesForChangedFile,
@@ -67,6 +65,10 @@ import {
   getBrowserModeCliOverride,
   type PluginOptions,
 } from './angular-vite-plugin';
+import {
+  createFsWatcherCacheInvalidator,
+  evictDeletedFileMetadata,
+} from './ngtsc-compile-plugin.js';
 import { releaseCssPreprocessorWorkers } from './utils/css-preprocessor-workers';
 import { normalizeIncludeGlob } from './utils/tsconfig-resolver';
 import { AnalogStylesheetRegistry } from './stylesheet-registry.js';
