@@ -785,6 +785,73 @@ export class AppComponent {}
       expect(readFileSync(dtsPath, 'utf-8')).toContain('"v2"');
     }, 30_000);
 
+    it('emits library .d.ts declarations to the outDir root when the project path contains a src directory', async () => {
+      vi.stubEnv('NODE_ENV', 'production');
+      vi.stubEnv('VITEST', '');
+
+      const root = join(makeTempDir('analog-ngtsc-lib-src-'), 'src', 'lib');
+      mkdirSync(join(root, 'src'), { recursive: true });
+      symlinkSync(
+        resolve(import.meta.dirname, '../../../../node_modules'),
+        join(root, 'node_modules'),
+        'junction',
+      );
+      const tsconfig = join(root, 'tsconfig.lib.prod.json');
+      const entryFile = join(root, 'src', 'hello.ts');
+
+      writeFileSync(entryFile, 'export const greeting = "hi";\n', 'utf-8');
+      writeFileSync(
+        tsconfig,
+        JSON.stringify({
+          compilerOptions: {
+            target: 'es2022',
+            module: 'esnext',
+            moduleResolution: 'bundler',
+            declaration: true,
+            rootDir: './src',
+            skipLibCheck: true,
+            types: [],
+          },
+          files: ['src/hello.ts'],
+        }),
+        'utf-8',
+      );
+
+      const ctx = createAngularBuildContext({
+        tsconfig,
+        workspaceRoot: root,
+        jit: false,
+      });
+      const compiler = ngtscCompilePlugin(ctx);
+
+      const inlineConfig = {
+        configFile: false as const,
+        root,
+        mode: 'production',
+        build: {
+          outDir: 'dist',
+          lib: { entry: 'src/hello.ts', formats: ['es' as const] },
+        },
+      };
+      await (compiler.config as any)(inlineConfig, {
+        command: 'build',
+        mode: 'production',
+      });
+      const resolved = await resolveConfig(inlineConfig, 'build', 'production');
+      await (compiler.configResolved as any)(resolved);
+
+      await (compiler.buildStart as any).call({ environment: undefined });
+      await (compiler.transform as any).handler.call(
+        { addWatchFile: vi.fn(), environment: undefined },
+        readFileSync(entryFile, 'utf-8'),
+        entryFile,
+      );
+      await (compiler.buildEnd as any)();
+      await (compiler.closeBundle as any)();
+
+      expect(existsSync(join(root, 'dist', 'hello.d.ts'))).toBe(true);
+    }, 30_000);
+
     /**
      * A build-mode ngtsc compilation of a component with a strict template error
      * and a file with a chained TypeScript error

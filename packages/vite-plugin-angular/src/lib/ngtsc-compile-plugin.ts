@@ -1,13 +1,6 @@
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import {
-  basename,
-  dirname,
-  isAbsolute,
-  join,
-  relative,
-  resolve,
-} from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { union } from 'es-toolkit';
 import * as compilerCli from '@angular/compiler-cli';
 import type { NgtscProgram } from '@angular/compiler-cli';
@@ -839,18 +832,17 @@ export function ngtscCompilePlugin(
           ) {
             // output to library root instead /src
             const root = resolveProgramPath(config.root);
+            const relativePath = normalizePath(
+              relative(root, filename),
+            ).replace(/(^|\/)src\//, '$1');
             const declarationPath = resolve(
               root,
               config.build.outDir,
-              relative(root, filename),
-            ).replace('/src/', '/');
-
-            const declarationFileDir = declarationPath
-              .replace(basename(filename), '')
-              .replace('/src/', '/');
+              relativePath,
+            );
 
             declarationFiles.push({
-              declarationFileDir,
+              declarationFileDir: dirname(declarationPath),
               declarationPath,
               data,
             });
