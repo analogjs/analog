@@ -1807,6 +1807,99 @@ export class App {}
     // Never an attribute standing alone after a line break, which reads as a descendant.
     expect(code).not.toMatch(/\\n\[_ngcontent-%COMP%\]/);
   });
+
+  it('preprocesses inline SCSS, external SCSS, and @use partial edits before ShadowCss', async () => {
+    mkdirSync(tmp, { recursive: true });
+    root = normalizePath(mkdtempSync(resolve(tmp, 'ngp-scss-')));
+    writeFileSync(
+      resolve(root, 'tsconfig.json'),
+      JSON.stringify({
+        compilerOptions: { strict: true, skipLibCheck: true, types: [] },
+        files: ['app.ts'],
+      }),
+    );
+    writeFileSync(
+      resolve(root, '_tokens.scss'),
+      '$accent: crimson;\n$ext-color: navy;\n',
+    );
+    writeFileSync(
+      resolve(root, 'app.scss'),
+      `@use './tokens';\n.ext { .inner { color: tokens.$ext-color; } }\n`,
+    );
+    writeFileSync(
+      resolve(root, 'app.ts'),
+      `import { Component } from '@angular/core';
+
+@Component({
+  selector: 'app-root',
+  template: '<div class="card"><span class="ext"><b class="inner">Hi</b></span></div>',
+  styleUrl: './app.scss',
+  styles: [\`
+    @use './tokens';
+    .card {
+      &:hover {
+        color: tokens.$accent;
+      }
+    }
+  \`],
+})
+export class App {}
+`,
+    );
+    server = await createServer({
+      configFile: false,
+      root,
+      logLevel: 'silent',
+      server: { middlewareMode: true, ws: false, watch: null },
+      optimizeDeps: { noDiscovery: true },
+      plugins: angular({
+        ...backend,
+        jit: false,
+        inlineStylesExtension: 'scss',
+        disableTypeChecking: true,
+        tsconfig: resolve(root, 'tsconfig.json'),
+      }),
+    });
+    const initial = (await server.transformRequest('/app.ts'))!;
+    expect(initial.code).toMatch(
+      /\.ext\[_ngcontent-%COMP%\]\s+\.inner\[_ngcontent-%COMP%\]/,
+    );
+    expect(initial.code).toContain('navy');
+    expect(initial.code).toContain('.card[_ngcontent-%COMP%]:hover');
+    expect(initial.code).toContain('crimson');
+    expect(initial.code).not.toContain('$accent');
+    expect(initial.code).not.toContain('@use');
+
+    // Edit the shared Sass partial and trigger a hot update to verify partial invalidation.
+    writeFileSync(
+      resolve(root, '_tokens.scss'),
+      '$accent: seagreen;\n$ext-color: teal;\n',
+    );
+    const compilerPlugin = server.config.plugins.find(
+      (p) =>
+        p.name === '@analogjs/vite-plugin-angular-ngp' ||
+        p.name === '@analogjs/vite-plugin-angular',
+    );
+    if (
+      compilerPlugin &&
+      typeof compilerPlugin.handleHotUpdate === 'function'
+    ) {
+      await compilerPlugin.handleHotUpdate({
+        file: resolve(root, '_tokens.scss'),
+        modules: [],
+        read: async () => readFileSync(resolve(root, '_tokens.scss'), 'utf-8'),
+        server,
+        timestamp: Date.now(),
+      } as never);
+    } else {
+      await server.reloadModule(
+        (await server.moduleGraph.getModuleByUrl('/app.ts'))!,
+      );
+    }
+    const updated = (await server.transformRequest('/app.ts'))!;
+    expect(updated.code).toContain('seagreen');
+    expect(updated.code).toContain('teal');
+  });
 });
 
 describe('NGP fileReplacements', () => {

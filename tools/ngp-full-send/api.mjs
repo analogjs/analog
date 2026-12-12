@@ -9,12 +9,16 @@
 // See tools/ngp-full-send/README.md.
 import * as fs from 'node:fs';
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { loadCompiler } from './dist/src/compiler_loader.js';
+import { resolveCompilationMode as resolveRustCompilationMode } from './dist/src/compiler_options.js';
 
 const require = createRequire(import.meta.url);
-const wasm = require(
-  process.env['ANALOG_NGRSC_WASM'] ??
-    new URL('./dist/ng_transform.cjs', import.meta.url).pathname,
+const defaultWasmBinding = fileURLToPath(
+  new URL('./dist/ng_transform_wasm.cjs', import.meta.url),
 );
+const wasmBindingPath = process.env['ANALOG_NGRSC_WASM'] ?? defaultWasmBinding;
+const wasm = require(wasmBindingPath);
 
 const UPDATE_TYPES = ['Created', 'Deleted', 'Changed'];
 const MISSING = new Set(['ENOENT', 'ENOTDIR', 'ENAMETOOLONG', 'EINVAL']);
@@ -284,6 +288,13 @@ function compiledOutput(file) {
   };
 }
 
+export async function createCompiler(options) {
+  return loadCompiler({
+    wasmBinding: wasmBindingPath,
+    ...options,
+  });
+}
+
 export async function createAnalyzer(tsconfig, options) {
   return new RustAnalyzer(tsconfig, options);
 }
@@ -295,6 +306,6 @@ export function buildTypeCheckingConfig() {
   return undefined;
 }
 
-export function resolveCompilationMode(options) {
-  return options.compilationMode ?? 'full';
+export function resolveCompilationMode(options, extras) {
+  return resolveRustCompilationMode(options, extras);
 }

@@ -168,7 +168,55 @@ interface SourceModule {
   lowered: NgpLoweredModule;
 }
 
+interface NgpStyleTransformRequest {
+  containingFile: string;
+  className: string;
+  index: number;
+  origin: 'component' | 'template' | 'external';
+  resourcePath?: string;
+  data: string;
+}
+
+interface NgpWasmCompiledFile {
+  filePath: string;
+  code: string;
+  sourceMapJson?: string;
+  tcbCode?: string;
+  templateTargets?: { className: string }[];
+  classes?: {
+    className: string;
+    templateUrlResolvedPath?: string;
+    styleUrls?: { resolvedPath: string; url: string }[];
+  }[];
+}
+
+interface NgpWasmCompileResponse {
+  optionDiagnostics?: NgpDiagnostic[];
+  diagnosticsMap?: Record<string, NgpDiagnostic[]>;
+  files?: NgpWasmCompiledFile[];
+  processErrors?: { filePath: string; message: string }[];
+}
+
+interface NgpWasmCompiler {
+  compile(): Promise<NgpWasmCompileResponse>;
+  emitHmrUpdateModule(
+    filePath: string,
+    className: string,
+  ): Promise<string | null>;
+  updateFileContent(
+    updates: readonly { filePath: string; content: string }[],
+  ): string[];
+  invalidateFiles(
+    updates: readonly { filePath: string; updateType: number }[],
+  ): string[];
+  getTsFileForTemplate?(
+    templateRef: string,
+  ): { tsFilePath: string; className: string }[] | null;
+  close(): void;
+}
+
 interface NgpApi {
+  createCompiler?(options: Record<string, unknown>): Promise<NgpWasmCompiler>;
   createAnalyzer(
     tsconfig: string,
     options: NgpAnalyzerOptions,
@@ -185,6 +233,14 @@ interface NgpApi {
     options: Record<string, unknown>,
     extras?: { optimize?: boolean },
   ) => string;
+}
+
+function jsonSafe(value: unknown): Record<string, unknown> {
+  return JSON.parse(
+    JSON.stringify(value, (_key, v) =>
+      typeof v === 'function' || typeof v === 'bigint' ? undefined : v,
+    ),
+  ) as Record<string, unknown>;
 }
 
 function isFastCompileOptions(
@@ -321,6 +377,9 @@ export function ngpCompilePlugin(
   const sources = new Map<string, string>();
   // Watched files mapped to the source files that depend on them
   const dependents = new Map<string, Set<string>>();
+  // Style dependency files discovered inside WasmCompiler's `transformStyle` callback,
+  // keyed by owning normalized file path so Vite watches them in `buildStart`/`transform`.
+  const wasmStyleDepsByOwner = new Map<string, Set<string>>();
   const allowedVirtualRawPaths =
     sharedCtx?.virtualRawPaths ?? new Set<string>();
   const hmrUpdateCode = new Map<string, string>();
@@ -824,6 +883,9 @@ export function ngpCompilePlugin(
   ): Promise<NgpFile> {
     const hostFilePath = fromAnalyzerPath(file.filePath);
     watch(hostFilePath);
+    for (const dep of wasmStyleDepsByOwner.get(hostFilePath) ?? []) {
+      watch(dep);
+    }
     const activeConfig = sharedCtx?.resolvedConfig ?? resolvedConfig;
     const activeStylePreprocessor =
       sharedCtx?.stylePreprocessor ?? stylePreprocessor;
@@ -834,8 +896,15 @@ export function ngpCompilePlugin(
         file.classes.map(async (metadata, classIndex) => {
           const component = metadata.component;
           if (!component) return metadata;
-          if (component.templateUrl)
-            watch(fromAnalyzerPath(component.templateUrl.resolvedPath));
+          if (component.templateUrl) {
+            const tplPath = fromAnalyzerPath(
+              component.templateUrl.resolvedPath,
+            );
+            watch(tplPath);
+            for (const dep of wasmStyleDepsByOwner.get(tplPath) ?? []) {
+              watch(dep);
+            }
+          }
           for (const style of component.styleUrls ?? [])
             watch(fromAnalyzerPath(style.resolvedPath));
           const preprocess = async (
@@ -914,19 +983,21 @@ export function ngpCompilePlugin(
       filesByPath.clear();
       chunkContexts.clear();
       output.clear();
-      const angularOptions = compilerCli.readConfiguration(
-        resolveTsConfigPath(),
-      ).options as Record<string, unknown>;
-      const compilationMode = api.resolveCompilationMode?.(angularOptions, {
-        optimize: true,
-      });
-      compiler = new api.HybridCompiler(analyzer!, {
-        ...angularOptions,
-        ...(compilationMode ? { compilationMode } : {}),
-        optimize: compilationMode !== 'local',
-        enableHmr: hmr,
-        tcbConfig: api.buildTypeCheckingConfig(angularOptions),
-      });
+      if (!compiler) {
+        const angularOptions = compilerCli.readConfiguration(
+          resolveTsConfigPath(),
+        ).options as Record<string, unknown>;
+        const compilationMode = api.resolveCompilationMode?.(angularOptions, {
+          optimize: true,
+        });
+        compiler = new api.HybridCompiler(analyzer!, {
+          ...angularOptions,
+          ...(compilationMode ? { compilationMode } : {}),
+          optimize: compilationMode !== 'local',
+          enableHmr: hmr,
+          tcbConfig: api.buildTypeCheckingConfig(angularOptions),
+        });
+      }
     }
     const useOptimized = compiler!.optimize !== false;
     const chunks = update
@@ -1374,7 +1445,9 @@ export function ngpCompilePlugin(
         const tsconfig = resolveTsConfigPath();
         const hasSourceFormats = sourceFormats.length > 0;
         const ngp = await loadNgp(tsconfig, hasSourceFormats);
-        const isWasm = ngp.analyzerOptions.backend === 'wasm';
+        const useWasmCompiler = typeof ngp.api.createCompiler === 'function';
+        const isWasm =
+          ngp.analyzerOptions.backend === 'wasm' || useWasmCompiler;
         toAnalyzerPath = isWasm ? toWasmPath : (path) => path;
         fromAnalyzerPath = isWasm ? fromWasmPath : vite.normalizePath;
         api = ngp.api;
@@ -1385,27 +1458,296 @@ export function ngpCompilePlugin(
         }
         await initFileReplacements();
         const useHostFs = hasSourceFormats || isWasm;
-        analyzer = await api.createAnalyzer(toAnalyzerPath(tsconfig), {
-          ...ngp.analyzerOptions,
-          enableHmr: hmr,
-          hostFs: useHostFs
-            ? createNgpHostFs(
-                hasSourceFormats
-                  ? (path) => sourceModules.get(path)?.lowered.code
-                  : undefined,
-                replacementsByWith.size > 0
-                  ? (path) => analyzerReplacementShims.get(path)
-                  : undefined,
-              )
-            : undefined,
-        });
-        if (!useHostFs && analyzerReplacementShims.size > 0) {
-          await analyzer.updateFileContent(
-            [...analyzerReplacementShims].map(([filePath, content]) => ({
-              filePath: toAnalyzerPath(filePath),
-              content,
-            })),
-          );
+        const hostFs = useHostFs
+          ? createNgpHostFs(
+              hasSourceFormats
+                ? (path) => sourceModules.get(path)?.lowered.code
+                : undefined,
+              replacementsByWith.size > 0
+                ? (path) => analyzerReplacementShims.get(path)
+                : undefined,
+            )
+          : undefined;
+        if (useWasmCompiler) {
+          const angularOptions = compilerCli.readConfiguration(tsconfig)
+            .options as Record<string, unknown>;
+          const compilationMode = api.resolveCompilationMode?.(angularOptions, {
+            optimize: true,
+          });
+          const optimize = compilationMode !== 'local';
+          const wasmOverrides = new Map<string, string>();
+          const wasmCompiled = new Map<string, NgpWasmCompiledFile>();
+          const decoder = new TextDecoder();
+          const wasmCompiler = await api.createCompiler!({
+            tsconfigPath: toAnalyzerPath(tsconfig),
+            hostFs,
+            optimize,
+            ...(compilationMode ? { compilationMode } : {}),
+            rootDir:
+              typeof angularOptions['rootDir'] === 'string'
+                ? toAnalyzerPath(angularOptions['rootDir'])
+                : undefined,
+            rootDirs: Array.isArray(angularOptions['rootDirs'])
+              ? angularOptions['rootDirs'].map((dir) =>
+                  toAnalyzerPath(String(dir)),
+                )
+              : undefined,
+            sourceMaps: true,
+            includeClassMetadata: true,
+            enableHmr: hmr,
+            externalRuntimeStyles: Boolean(
+              angularOptions['externalRuntimeStyles'],
+            ),
+            preserveWhitespaces: angularOptions['preserveWhitespaces'],
+            supportJitMode: angularOptions['supportJitMode'],
+            supportTestBed: angularOptions['supportTestBed'],
+            legacyOptionalChaining: Boolean(
+              angularOptions['legacyOptionalChaining'],
+            ),
+            enableI18nLegacyMessageIdFormat:
+              angularOptions['enableI18nLegacyMessageIdFormat'],
+            i18nUseExternalIds: angularOptions['i18nUseExternalIds'],
+            i18nNormalizeLineEndingsInICUs:
+              angularOptions['i18nNormalizeLineEndingsInICUs'],
+            rawOptions: jsonSafe(angularOptions),
+            host: {
+              async transformStyle(
+                requests: readonly NgpStyleTransformRequest[],
+              ) {
+                const activeConfig =
+                  sharedCtx?.resolvedConfig ?? resolvedConfig;
+                const activeStylePreprocessor =
+                  sharedCtx?.stylePreprocessor ?? stylePreprocessor;
+                return Promise.all(
+                  requests.map(async (req) => {
+                    const hostContainingFile = fromAnalyzerPath(
+                      req.containingFile,
+                    );
+                    const inline = req.origin !== 'external';
+                    const stylePath = req.resourcePath
+                      ? fromAnalyzerPath(req.resourcePath)
+                      : `${hostContainingFile}.inline-${req.className}-${req.index}.${options.inlineStylesExtension}`;
+                    const recordDep = (depPath: string) => {
+                      const depKey = sourceFileOf(checkKey(depPath));
+                      let ownerSet =
+                        wasmStyleDepsByOwner.get(hostContainingFile);
+                      if (!ownerSet) {
+                        ownerSet = new Set();
+                        wasmStyleDepsByOwner.set(hostContainingFile, ownerSet);
+                      }
+                      ownerSet.add(depKey);
+                      let depOwners = dependents.get(depKey);
+                      if (!depOwners) {
+                        depOwners = new Set();
+                        dependents.set(depKey, depOwners);
+                      }
+                      depOwners.add(hostContainingFile);
+                    };
+                    if (!inline) {
+                      recordDep(stylePath);
+                    }
+                    try {
+                      const preprocessed = preprocessStylesheet(
+                        req.data,
+                        stylePath,
+                        activeStylePreprocessor,
+                        {
+                          filename: stylePath,
+                          containingFile: hostContainingFile,
+                          resourceFile: inline ? undefined : stylePath,
+                          className: req.className,
+                          order: req.index,
+                          inline,
+                        },
+                      );
+                      const result = await vite.preprocessCSS(
+                        preprocessed,
+                        stylePath,
+                        activeConfig,
+                      );
+                      result.deps?.forEach(recordDep);
+                      return { code: normalizeSelectorWhitespace(result.code) };
+                    } catch (err) {
+                      return {
+                        error: err instanceof Error ? err.message : String(err),
+                      };
+                    }
+                  }),
+                );
+              },
+            },
+          });
+
+          const toMagicString = (file: NgpWasmCompiledFile) =>
+            ({
+              toString: () => file.code,
+              generateMap: () =>
+                file.sourceMapJson ? JSON.parse(file.sourceMapJson) : undefined,
+            }) as unknown as MagicString;
+
+          const compileWasmChunk = async (): Promise<NgpChunk> => {
+            const response = await wasmCompiler.compile();
+            const optionErrors = (response.optionDiagnostics ?? []).filter(
+              (diagnostic) => diagnostic.category === 1,
+            );
+            if (optionErrors.length) {
+              throw new Error(
+                optionErrors.map((d) => d.messageText).join('\n'),
+              );
+            }
+            const processErrors = new Map(
+              (response.processErrors ?? []).map(({ filePath, message }) => [
+                filePath,
+                { category: 1, code: 0, messageText: message },
+              ]),
+            );
+            const nextPaths = new Set<string>();
+            const files: NgpFile[] = (response.files ?? []).map((file) => {
+              nextPaths.add(file.filePath);
+              wasmCompiled.set(file.filePath, file);
+              const templateTargets = new Set(
+                (file.templateTargets ?? []).map((t) => t.className),
+              );
+              return {
+                filePath: file.filePath,
+                diagnostics: [
+                  ...(response.diagnosticsMap?.[file.filePath] ?? []),
+                  ...(processErrors.has(file.filePath)
+                    ? [processErrors.get(file.filePath)!]
+                    : []),
+                ],
+                classes: (file.classes ?? []).map((cls) => ({
+                  className: cls.className,
+                  component:
+                    templateTargets.has(cls.className) ||
+                    cls.templateUrlResolvedPath ||
+                    (cls.styleUrls?.length ?? 0) > 0
+                      ? {
+                          templateUrl: cls.templateUrlResolvedPath
+                            ? { resolvedPath: cls.templateUrlResolvedPath }
+                            : undefined,
+                          styleUrls: (cls.styleUrls ?? []).map(
+                            ({ resolvedPath }) => ({ resolvedPath }),
+                          ),
+                        }
+                      : undefined,
+                })),
+              };
+            });
+            const removedFiles: string[] = [];
+            for (const prevPath of [...wasmCompiled.keys()]) {
+              if (!nextPaths.has(prevPath)) {
+                wasmCompiled.delete(prevPath);
+                removedFiles.push(prevPath);
+              }
+            }
+            return { files, removedFiles };
+          };
+
+          analyzer = {
+            async getFileContent(path) {
+              const override = wasmOverrides.get(path);
+              if (override !== undefined) return override;
+              const bytes = hostFs!.read(path);
+              return bytes ? decoder.decode(bytes) : '';
+            },
+            async updateFileContent(updates) {
+              for (const { filePath, content } of updates) {
+                wasmOverrides.set(filePath, content);
+              }
+              return wasmCompiler.updateFileContent(updates);
+            },
+            async invalidateFiles(updates) {
+              const expanded: { filePath: string; updateType: number }[] = [];
+              const seen = new Set<string>();
+              const push = (filePath: string, updateType: number) => {
+                const key = `${updateType}:${filePath}`;
+                if (!seen.has(key)) {
+                  seen.add(key);
+                  expanded.push({ filePath, updateType });
+                }
+              };
+              for (const u of updates) {
+                wasmOverrides.delete(u.filePath);
+                push(u.filePath, u.updateType);
+                // If a CSS partial or external resource changed, also invalidate owning
+                // components so `transformStyle` re-runs fresh.
+                const depKey = sourceFileOf(
+                  checkKey(fromAnalyzerPath(u.filePath)),
+                );
+                for (const owner of dependents.get(depKey) ?? []) {
+                  push(toAnalyzerPath(owner), FILE_CHANGED);
+                }
+              }
+              return wasmCompiler.invalidateFiles(expanded);
+            },
+            close() {
+              wasmCompiler.close();
+            },
+          };
+
+          const wasmCompilerFacade: NgpCompiler & {
+            hmrUpdateTarget?: string;
+          } = {
+            fileCache: new Map(),
+            optimize,
+            async *analyzeOptimized() {
+              yield await compileWasmChunk();
+            },
+            async *analyzeOptimizedDelta() {
+              yield await compileWasmChunk();
+            },
+            async *analyze() {
+              yield await compileWasmChunk();
+            },
+            async *analyzeDelta() {
+              yield await compileWasmChunk();
+            },
+            async prepareChunk() {
+              return undefined;
+            },
+            async processFile(path) {
+              const file = wasmCompiled.get(path);
+              if (this.hmrUpdateTarget) {
+                const hmrUpdateModule = await wasmCompiler.emitHmrUpdateModule(
+                  path,
+                  this.hmrUpdateTarget,
+                );
+                return {
+                  magicString: file
+                    ? toMagicString(file)
+                    : ({
+                        toString: () => '',
+                        generateMap: () => undefined,
+                      } as unknown as MagicString),
+                  hmrUpdateModule,
+                };
+              }
+              if (!file) {
+                throw new Error(`WasmCompiler did not compile ${path}`);
+              }
+              return {
+                magicString: toMagicString(file),
+                diagnostics: [],
+                tcb: file.tcbCode ? { code: file.tcbCode } : null,
+              };
+            },
+          };
+          compiler = wasmCompilerFacade;
+        } else {
+          analyzer = await api.createAnalyzer(toAnalyzerPath(tsconfig), {
+            ...ngp.analyzerOptions,
+            enableHmr: hmr,
+            hostFs,
+          });
+          if (!useHostFs && analyzerReplacementShims.size > 0) {
+            await analyzer.updateFileContent(
+              [...analyzerReplacementShims].map(([filePath, content]) => ({
+                filePath: toAnalyzerPath(filePath),
+                content,
+              })),
+            );
+          }
         }
         pending = indexChunks();
       }
@@ -1657,6 +1999,9 @@ export function ngpCompilePlugin(
             )
           )
         ) {
+          for (const owner of dependents.get(checkKey(ctx.file)) ?? []) {
+            output.delete(owner);
+          }
           await enqueueIndex(() =>
             analyzer!.invalidateFiles([
               {
@@ -1714,6 +2059,7 @@ export function ngpCompilePlugin(
         emittedMaps.clear();
         sources.clear();
         dependents.clear();
+        wasmStyleDepsByOwner.clear();
         sourceModules.clear();
         analyzed.clear();
         analyzerReplacementShims.clear();
