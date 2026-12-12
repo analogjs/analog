@@ -1,3 +1,9 @@
+## [3.1.1-beta.7](https://github.com/analogjs/analog/compare/v3.1.1-beta.6...v3.1.1-beta.7) (2026-12-12)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** normalize declaration output paths in ngtsc compile plugin ([#3001](https://github.com/analogjs/analog/issues/3001)) ([2d03b90](https://github.com/analogjs/analog/commit/2d03b908ce4c58e341dced39c535652ff5a4c93f))
+
 ## [3.1.1-beta.6](https://github.com/analogjs/analog/compare/v3.1.1-beta.5...v3.1.1-beta.6) (2026-12-11)
 
 ### Bug Fixes
