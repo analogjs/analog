@@ -1,25 +1,13 @@
 # Full Rust NGP backend (validation)
 
 Validates [alxhub/angular `full-send`](https://github.com/alxhub/angular/tree/full-send)
-(`21dedd0ea6`), which replaces the TypeScript half of the hybrid NGP compiler
+(`3274ccc3a6`), which replaces the TypeScript half of the hybrid NGP compiler
 with Rust (`ng-transform`, `ngrsc`), against this repository.
 
-`api.mjs` implements the NGP API surface that `ngp-compile-plugin.ts` uses
-(`createAnalyzer`, `HybridCompiler`, ...) on top of `createCompiler` from
-`@angular/compiler-cli/preprocessor` in BatchingHost mode, and loads through the
-existing `ANALOG_NGP_COMPILER` override. Analog is the compiler's host:
-
-- `resolve`: TypeScript module resolution with the tsconfig's options. Packages
-  resolve to their declarations (`external`); path-mapped workspace sources are
-  compiled with the app.
-- `load` / `resolveResource`: files on disk or the plugin's overlays. Stylesheets
-  (`styleUrls`) go through the plugin's Vite CSS pipeline.
-- `transformStyle`: inline `styles` (as `inlineStylesExtension`) and template
-  `<style>` blocks (as CSS) go through the same pipeline.
-- Entry points: the tsconfig's root files, as TypeScript reads them.
-
-The one plugin change passes that pipeline to the compiler API as the
-`preprocessStyle` analyzer option; the hybrid ignores it.
+No plugin code changes. `api.mjs` implements the NGP API surface that
+`ngp-compile-plugin.ts` uses (`createAnalyzer`, `HybridCompiler`, ...) on top of
+`ng-transform`'s `WasmCompilerSession`, and loads through the existing
+`ANALOG_NGP_COMPILER` override.
 
 ## Run
 
@@ -41,53 +29,60 @@ node tools/ngp-full-send/compare.mjs apps/analog-app/tsconfig.app.json --diff
 
 **analog-app, production build through Vite**
 
-- Builds. Output is the hybrid's, byte for byte, apart from build timestamps
-  and the order of Nitro's asset manifest (public output 779,150 bytes for
-  both).
-- Inline Sass in a component (a variable, nesting and `lighten()`) compiles to
-  the hybrid's CSS. The inline-style difference of the `WasmCompilerSession`
-  adapter (`rgb(37 99 235 / 0.12)` vs `rgba(37, 99, 235, 0.12)`) is gone.
-- A template typo fails the build at `cart.page.ts:28:31 TS2339`.
-- Dev server: editing that inline Sass shows the new CSS.
+- Builds; template type errors are reported through the Rust type-check
+  blocks and mapped to the source (`cart.page.ts:28:31 TS2339` for a template
+  typo).
 - `analog-app-e2e` (Playwright): 34 passed, 2 skipped, the same as the hybrid.
+- Public output (client assets and prerendered pages): 780,938 bytes vs
+  779,058 bytes for the hybrid. In the server chunks, the only code difference
+  is inline component styles (below).
 
 **Per-file output, `compare.mjs`, 11 apps and 12 libraries/packages**
 
-536 files compiled by both backends; 499 identical, comparing compiled code
-(types stripped) and each component's HMR update module. The other 37:
+Of 728 compiled files, 679 are identical to the hybrid, comparing compiled
+code (types stripped) and each component's HMR update module. The other 49:
 
-- An extra `// @ts-ignore` before `static ɵfac` on some classes (36, no
-  runtime effect).
-- docs-analog's home page: `$localize` messages carry legacy ids
-  (`:@@home.hero.title␟<sha1>␟<id>:`). The tsconfig sets
-  `enableI18nLegacyMessageIdFormat: false`; in host mode `ng-transform` takes
-  the i18n flags only from `transformOptions`, which `createCompiler` has no
-  options for (also `i18nUseExternalIds`, `i18nNormalizeLineEndingsInICUs`,
-  `legacyOptionalChaining`).
+- An extra `// @ts-ignore` before `static ɵfac` on some classes (47
+  occurrences, no runtime effect).
+- `packages/astro-angular/src/client.spec.ts`: NG8110 ("Unsupported call to the
+  output function") for `saved = output<string>()` in a class expression passed
+  to `Component({...})(class ...)`. The hybrid reports nothing; this looks like
+  a false positive.
+- `packages/router` specs: components with NG1010 (`imports` not statically
+  resolvable, reported by both) get no HMR update module from Rust; the hybrid
+  still emits one.
 
-192 files are compiled by the hybrid only: `*.spec.ts` and `test-setup.ts`
-that the tsconfigs `exclude`. The analyzer's own tsconfig reading (hybrid and
-`tsconfigPath` mode) compiles them; `tsc --listFilesOnly` does not list them.
+**`ngrsc` CLI (native)**
 
-**Earlier, at `3274ccc3a6` (`WasmCompilerSession` and `ngrsc`)**
-
-- `astro-angular`'s `client.spec.ts`: NG8110 for `output()` in a class
-  expression passed to `Component({...})(class ...)`; the hybrid reports nothing.
-- `packages/router` specs: components with NG1010 get no HMR update module from
-  Rust; the hybrid emits one.
-- `ngrsc`: 0.02–0.19 s per project. A `.tsx` file in the program aborts the
-  run (`emit.rs` strips only `.ts` to derive output paths), and `--in-place`
-  writes next to sources reached through symlinked `node_modules`.
+- 0.02–0.19 s per project across the repository, 0.1 s for analog-app.
+- `tsc` over the emitted code and `.ngtypecheck.ts` files of analog-app: no
+  errors; a template typo is caught.
+- A `.tsx` file in the program aborts the run: `emit.rs` derives output paths
+  by stripping `.ts` only ("Refusing to overwrite Instructions.tsx with its
+  type-check block"). astro-app emits 1 file. `.mts`/`.cts` take the same path.
+- `--in-place` writes `.ng.ts` files next to sources reached through symlinked
+  `node_modules` (pnpm workspace links), outside `--root`.
 
 ## Gaps for Vite integration
 
-- **Whole-program compile.** `compile()` compiles the program up front (the
-  adapter yields it as one chunk), and in watch mode every update goes through
-  `compile()` again. The hybrid's chunked `prepareChunk` / `processFile` split
-  lets the plugin compile files lazily as Vite requests them.
-- **Sass dependencies of `styleUrls`.** A `load` request names only the
-  stylesheet, not the component, so partials those stylesheets import are not
-  tied to the component for hot updates. Partials of inline styles are.
+- **Inline style preprocessing.** The hybrid compiles the styles the plugin
+  hands it, after Vite's `preprocessCSS` (Sass/Less, `inlineStylesExtension`,
+  Lightning CSS). `ng-transform` reads styles itself and ships them as written,
+  without a diagnostic for Sass.
+  - `styleUrls` are handled: the adapter returns each stylesheet's source as
+    `stylesFromUrls`, the plugin preprocesses it as for the hybrid, and the
+    adapter overlays the stylesheet's path with the CSS (`update_file_content`)
+    and recompiles. With real Sass in analog-app's `shipping.scss` this emits
+    the hybrid's CSS, and an edit on the dev server shows the new CSS (the
+    adapter without this keeps the invalid Sass).
+  - Inline `styles` cannot be replaced: analog-app ships
+    `rgb(37 99 235 / 0.12)` where the hybrid ships `rgba(37, 99, 235, 0.12)`.
+    See [inline-styles-request.md](./inline-styles-request.md).
+- **Whole-program compile.** `WasmCompilerSession.compile()` compiles the
+  program up front (the adapter yields it as one chunk), and in watch mode every
+  update goes through `compile()` again. The hybrid's chunked `prepareChunk` /
+  `processFile` split lets the plugin compile files lazily as Vite requests
+  them.
 - **Source maps** come back as JSON per file; the adapter passes them through
   where the plugin expects a `MagicString`.
 

@@ -1,12 +1,11 @@
-// Builds ng-transform's WebAssembly compiler and the `createCompiler` loader from
-// a checkout of https://github.com/alxhub/angular/tree/full-send into ./dist.
+// Builds ng-transform's WebAssembly session from a checkout of
+// https://github.com/alxhub/angular/tree/full-send into ./dist.
 //
 //   NGRSC_SOURCE=/absolute/path/to/angular node tools/ngp-full-send/prepare.mjs
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { build } from 'rolldown';
 
 const source = process.env['NGRSC_SOURCE'];
 if (!source) throw new Error('Set NGRSC_SOURCE to a full-send checkout.');
@@ -50,19 +49,6 @@ copyFileSync(
   join(bindgen, 'ng_transform_bg.wasm'),
   join(output, 'ng_transform_bg.wasm'),
 );
-// `createCompiler` from `@angular/compiler-cli/preprocessor`, without Bazel
-await build({
-  input: join(
-    source,
-    'packages/compiler-cli/preprocessor/src/compiler_loader.ts',
-  ),
-  platform: 'node',
-  output: {
-    file: join(output, 'compiler.mjs'),
-    format: 'esm',
-    codeSplitting: false,
-  },
-});
 const revision = execFileSync('git', ['rev-parse', 'HEAD'], {
   cwd: source,
   encoding: 'utf-8',

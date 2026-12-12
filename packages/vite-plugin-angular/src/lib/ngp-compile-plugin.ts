@@ -152,18 +152,6 @@ interface NgpAnalyzerOptions {
   wasmBinding?: string;
   enableHmr?: boolean;
   hostFs?: NgpHostFs;
-  /** Runs Vite's CSS pipeline for backends that transform styles themselves. */
-  preprocessStyle?: (
-    content: string,
-    context: NgpStyleContext & { path?: string },
-  ) => Promise<string>;
-}
-
-interface NgpStyleContext {
-  containingFile: string;
-  className?: string;
-  order: number;
-  inline: boolean;
 }
 
 /** NGP's `FileUpdateType`. */
@@ -830,40 +818,15 @@ export function ngpCompilePlugin(
     hasEmitted: compilerApi.hasEmitted,
   });
 
-  async function preprocessStyle(
-    content: string,
-    path: string,
-    { containingFile, className, order, inline }: NgpStyleContext,
-    watch: (path: string) => void,
-  ): Promise<string> {
-    const preprocessed = preprocessStylesheet(
-      content,
-      path,
-      sharedCtx?.stylePreprocessor ?? stylePreprocessor,
-      {
-        filename: path,
-        containingFile,
-        resourceFile: inline ? undefined : path,
-        className,
-        order,
-        inline,
-      },
-    );
-    const result = await vite.preprocessCSS(
-      preprocessed,
-      path,
-      sharedCtx?.resolvedConfig ?? resolvedConfig,
-    );
-    result.deps?.forEach(watch);
-    return normalizeSelectorWhitespace(result.code);
-  }
-
   async function prepareResources(
     file: NgpFile,
     watch: (path: string) => void,
   ): Promise<NgpFile> {
     const hostFilePath = fromAnalyzerPath(file.filePath);
     watch(hostFilePath);
+    const activeConfig = sharedCtx?.resolvedConfig ?? resolvedConfig;
+    const activeStylePreprocessor =
+      sharedCtx?.stylePreprocessor ?? stylePreprocessor;
 
     return {
       ...file,
@@ -875,23 +838,33 @@ export function ngpCompilePlugin(
             watch(fromAnalyzerPath(component.templateUrl.resolvedPath));
           for (const style of component.styleUrls ?? [])
             watch(fromAnalyzerPath(style.resolvedPath));
-          const preprocess = (
+          const preprocess = async (
             content: string,
             path: string,
             order: number,
             inline: boolean,
-          ) =>
-            preprocessStyle(
+          ) => {
+            const preprocessed = preprocessStylesheet(
               content,
               path,
+              activeStylePreprocessor,
               {
+                filename: path,
                 containingFile: hostFilePath,
+                resourceFile: inline ? undefined : path,
                 className: metadata.className,
                 order,
                 inline,
               },
-              watch,
             );
+            const result = await vite.preprocessCSS(
+              preprocessed,
+              path,
+              activeConfig,
+            );
+            result.deps?.forEach(watch);
+            return normalizeSelectorWhitespace(result.code);
+          };
           return {
             ...metadata,
             component: {
@@ -1415,21 +1388,6 @@ export function ngpCompilePlugin(
         analyzer = await api.createAnalyzer(toAnalyzerPath(tsconfig), {
           ...ngp.analyzerOptions,
           enableHmr: hmr,
-          preprocessStyle: (content, { path, ...context }) =>
-            preprocessStyle(
-              content,
-              path ??
-                `${context.containingFile}.inline-${context.className}-${context.order}.${options.inlineStylesExtension}`,
-              context,
-              (dependency) => {
-                const key = sourceFileOf(checkKey(dependency));
-                const host = fromAnalyzerPath(context.containingFile);
-                dependents.set(
-                  key,
-                  (dependents.get(key) ?? new Set()).add(host),
-                );
-              },
-            ),
           hostFs: useHostFs
             ? createNgpHostFs(
                 hasSourceFormats

@@ -1,10 +1,7 @@
 // Validation-only adapter: exposes the NGP API surface that
 // `packages/vite-plugin-angular/src/lib/ngp-compile-plugin.ts` uses, backed by
-// the full Rust compiler from https://github.com/alxhub/angular/tree/full-send
-// (`createCompiler` in BatchingHost mode) instead of `HybridCompiler`.
-//
-// Analog is the compiler's host: it resolves and loads modules and resources, and
-// runs each stylesheet, external or inline, through the plugin's Vite CSS pipeline.
+// the full Rust compiler (`ng-transform`'s `WasmCompilerSession`) from
+// https://github.com/alxhub/angular/tree/full-send instead of `HybridCompiler`.
 //
 //   ANALOG_NGP=true ANALOG_NGP_COMPILER=tools/ngp-full-send/api.mjs \
 //     pnpm nx build analog-app
@@ -12,28 +9,105 @@
 // See tools/ngp-full-send/README.md.
 import * as fs from 'node:fs';
 import { createRequire } from 'node:module';
-import * as path from 'node:path';
-import { loadCompiler } from './dist/compiler.mjs';
 
 const require = createRequire(import.meta.url);
-const ts = require('typescript');
-const wasmBinding =
+const wasm = require(
   process.env['ANALOG_NGRSC_WASM'] ??
-  new URL('./dist/ng_transform.cjs', import.meta.url).pathname;
+    new URL('./dist/ng_transform.cjs', import.meta.url).pathname,
+);
 
-const FORMATS = {
-  '.ts': 'ts',
-  '.mts': 'ts',
-  '.cts': 'ts',
-  '.tsx': 'tsx',
-  '.js': 'js',
-  '.mjs': 'js',
-  '.cjs': 'js',
-  '.jsx': 'jsx',
+const UPDATE_TYPES = ['Created', 'Deleted', 'Changed'];
+const MISSING = new Set(['ENOENT', 'ENOTDIR', 'ENAMETOOLONG', 'EINVAL']);
+
+function orNull(read) {
+  try {
+    return read();
+  } catch (error) {
+    if (MISSING.has(error?.code)) return null;
+    throw error;
+  }
+}
+
+function toStat(stats) {
+  return {
+    isFile: stats.isFile(),
+    isDir: stats.isDirectory(),
+    isSymlink: stats.isSymbolicLink(),
+  };
+}
+
+// Disk access for the WebAssembly backend when the plugin passes no `hostFs`
+const nodeHostFs = {
+  read: (path) => orNull(() => new Uint8Array(fs.readFileSync(path))),
+  metadata: (path) => orNull(() => toStat(fs.statSync(path))),
+  symlinkMetadata: (path) => orNull(() => toStat(fs.lstatSync(path))),
+  readLink: (path) => orNull(() => fs.readlinkSync(path, 'utf-8')),
+  canonicalize: (path) => orNull(() => fs.realpathSync(path)),
+  readDir: (path) =>
+    orNull(() =>
+      fs
+        .readdirSync(path, { withFileTypes: true })
+        .map((entry) => ({ ...toStat(entry), name: entry.name })),
+    ),
 };
 
-function formatOf(file) {
-  return /\.d\.[mc]?ts$/.test(file) ? 'dts' : FORMATS[path.extname(file)];
+class RustAnalyzer {
+  overrides = new Map();
+  queued = [];
+  session;
+
+  constructor(tsconfig, options) {
+    this.tsconfig = tsconfig;
+    this.options = options;
+    this.hostFs = options.hostFs ?? nodeHostFs;
+  }
+
+  attach(session) {
+    this.session = session;
+    if (this.queued.length) {
+      session.update_file_content(JSON.stringify(this.queued));
+      this.queued = [];
+    }
+  }
+
+  async getFileContent(path) {
+    return (
+      this.overrides.get(path) ??
+      new TextDecoder().decode(this.hostFs.read(path) ?? new Uint8Array())
+    );
+  }
+
+  async updateFileContent(updates) {
+    for (const { filePath, content } of updates) {
+      this.overrides.set(filePath, content);
+    }
+    if (!this.session) {
+      this.queued.push(...updates);
+      return updates.map((update) => update.filePath);
+    }
+    return JSON.parse(
+      this.session.update_file_content(JSON.stringify(updates)),
+    );
+  }
+
+  async invalidateFiles(updates) {
+    for (const { filePath } of updates) this.overrides.delete(filePath);
+    return JSON.parse(
+      this.session.invalidate_files(
+        JSON.stringify(
+          updates.map(({ filePath, updateType }) => ({
+            filePath,
+            updateType: UPDATE_TYPES[updateType],
+          })),
+        ),
+      ),
+    );
+  }
+
+  close() {
+    this.session?.free();
+    this.session = undefined;
+  }
 }
 
 function jsonSafe(value) {
@@ -44,192 +118,59 @@ function jsonSafe(value) {
   );
 }
 
-function settle(requests, answer) {
-  return Promise.all(
-    requests.map(async (request) => {
-      try {
-        return await answer(request);
-      } catch (error) {
-        return { error: String(error?.message ?? error) };
-      }
-    }),
-  );
-}
-
-class RustAnalyzer {
-  overrides = new Map();
-  queued = [];
-  compiler;
-
-  constructor(tsconfig, options) {
-    this.tsconfig = tsconfig;
-    this.options = options;
-    this.config = ts.getParsedCommandLineOfConfigFile(
-      tsconfig,
-      {},
-      { ...ts.sys, onUnRecoverableConfigFileDiagnostic() {} },
-    );
-    this.resolutionCache = ts.createModuleResolutionCache(
-      path.dirname(tsconfig),
-      (file) => file,
-      this.config.options,
-    );
-  }
-
-  read(file) {
-    const override = this.overrides.get(file);
-    if (override !== undefined) return override;
-    const bytes = this.options.hostFs?.read(file);
-    if (bytes) return new TextDecoder().decode(bytes);
-    return fs.existsSync(file) ? fs.readFileSync(file, 'utf-8') : null;
-  }
-
-  host() {
-    const preprocessStyle = this.options.preprocessStyle;
-    return {
-      resolve: (requests) =>
-        settle(requests, ({ importer, specifier }) => {
-          const { resolvedModule } = ts.resolveModuleName(
-            specifier,
-            importer,
-            this.config.options,
-            ts.sys,
-            this.resolutionCache,
-          );
-          if (!resolvedModule) return null;
-          const id = resolvedModule.resolvedFileName;
-          return {
-            id,
-            idKind: 'path',
-            format: formatOf(id),
-            // Path-mapped workspace sources are compiled like the app's own
-            external: formatOf(id) === 'dts' || id.includes('/node_modules/'),
-          };
-        }),
-      resolveResource: (requests) =>
-        settle(requests, ({ containingFile, url }) => {
-          const id = path.resolve(path.dirname(containingFile), url);
-          return fs.existsSync(id) ? { id, idKind: 'path' } : null;
-        }),
-      load: (requests) =>
-        settle(requests, async ({ id, kind }) => {
-          const code = this.read(id);
-          if (code === null) return null;
-          if (kind === 'module') return { code, format: formatOf(id) };
-          if (kind === 'style' && preprocessStyle) {
-            return {
-              code: await preprocessStyle(code, {
-                path: id,
-                containingFile: id,
-                order: 0,
-                inline: false,
-              }),
-            };
-          }
-          return { code };
-        }),
-      transformStyle:
-        preprocessStyle &&
-        ((requests) =>
-          settle(
-            requests,
-            async ({ containingFile, className, index, origin, data }) => ({
-              code: await preprocessStyle(data, {
-                // Template `<style>` blocks are CSS whatever `inlineStylesExtension` is
-                path:
-                  origin === 'template'
-                    ? `${containingFile}.template-${className}-${index}.css`
-                    : undefined,
-                containingFile,
-                className,
-                order: index,
-                inline: true,
-              }),
-            }),
-          )),
-    };
-  }
-
-  attach(compiler) {
-    this.compiler = compiler;
-    if (this.queued.length) {
-      compiler.updateFileContent(this.queued);
-      this.queued = [];
-    }
-  }
-
-  async getFileContent(file) {
-    return this.read(file) ?? '';
-  }
-
-  async updateFileContent(updates) {
-    for (const { filePath, content } of updates) {
-      this.overrides.set(filePath, content);
-    }
-    if (!this.compiler) {
-      this.queued.push(...updates);
-      return updates.map((update) => update.filePath);
-    }
-    return this.compiler.updateFileContent(updates);
-  }
-
-  async invalidateFiles(updates) {
-    for (const { filePath } of updates) this.overrides.delete(filePath);
-    return this.compiler?.invalidateFiles(updates) ?? [];
-  }
-
-  close() {
-    this.compiler?.close();
-    this.compiler = undefined;
-  }
-}
-
 class RustCompiler {
   fileCache = new Map();
   compiled = new Map();
 
   constructor(analyzer, options) {
+    const { tcbConfig: _tcbConfig, ...rawOptions } = options;
     this.analyzer = analyzer;
-    this.options = options;
     this.optimize = options.optimize;
-  }
-
-  async open() {
-    if (this.analyzer.compiler) return this.analyzer.compiler;
-    const { tcbConfig: _tcbConfig, ...rawOptions } = this.options;
-    const options = this.options;
-    const compiler = await loadCompiler({
-      host: this.analyzer.host(),
-      wasmBinding,
-      entryPoints: this.analyzer.config.fileNames,
+    const request = {
+      tsconfigPath: analyzer.tsconfig,
+      analyzerOptions: {
+        tsconfigPath: analyzer.tsconfig,
+        optimize: options.optimize,
+        enableHmr: options.enableHmr,
+      },
       optimize: options.optimize,
       compilationMode: options.compilationMode,
       // HMR ids are relative to these, as in the hybrid compiler
       rootDir: options.rootDir,
       rootDirs: options.rootDirs,
-      sourceMaps: true,
+      wantsSourceMaps: true,
       includeClassMetadata: true,
-      enableHmr: options.enableHmr,
-      externalRuntimeStyles: Boolean(options.externalRuntimeStyles),
-      preserveWhitespaces: options.preserveWhitespaces,
-      supportJitMode: options.supportJitMode,
-      supportTestBed: options.supportTestBed,
       rawOptions: jsonSafe(rawOptions),
-    });
-    this.analyzer.attach(compiler);
-    return compiler;
+      transformOptions: {
+        enableHmr: options.enableHmr,
+        externalRuntimeStyles: Boolean(options.externalRuntimeStyles),
+        preserveWhitespaces: options.preserveWhitespaces,
+        supportJitMode: options.supportJitMode,
+        supportTestBed: options.supportTestBed,
+        legacyOptionalChaining: Boolean(options.legacyOptionalChaining),
+        enableI18nLegacyMessageIdFormat:
+          options.enableI18nLegacyMessageIdFormat,
+        i18nUseExternalIds: options.i18nUseExternalIds,
+        i18nNormalizeLineEndingsInICUs: options.i18nNormalizeLineEndingsInICUs,
+      },
+    };
+    this.session = new wasm.WasmCompilerSession(
+      JSON.stringify(request),
+      analyzer.hostFs,
+    );
+    analyzer.attach(this.session);
   }
 
   async *analyzeOptimized() {
-    yield await this.compile();
+    yield this.compile();
   }
 
   analyzeOptimizedDelta() {
     return this.analyzeOptimized();
   }
 
-  async compile() {
-    const response = await (await this.open()).compile();
+  compile() {
+    const response = JSON.parse(this.session.compile());
     const optionErrors = (response.optionDiagnostics ?? []).filter(
       (diagnostic) => diagnostic.category === 1,
     );
@@ -252,7 +193,7 @@ class RustCompiler {
             ? [processErrors.get(file.filePath)]
             : []),
         ],
-        classes: classesOf(file),
+        classes: classesOf(file, this.analyzer.hostFs),
       };
     });
     return { files };
@@ -262,19 +203,36 @@ class RustCompiler {
     return undefined;
   }
 
-  async processFile(filePath) {
+  /**
+   * ng-transform reads `styleUrls` itself. Overlay each one with the CSS the plugin
+   * preprocessed from `stylesFromUrls`, and recompile the components that use it.
+   */
+  async applyStylesheets(file) {
+    const updates = (file?.classes ?? []).flatMap(({ component }) =>
+      (component?.stylesFromUrls ?? []).flatMap((content, index) => {
+        const filePath = component.styleUrls[index].resolvedPath;
+        return this.analyzer.overrides.get(filePath) === content
+          ? []
+          : [{ filePath, content }];
+      }),
+    );
+    if (updates.length === 0) return;
+    await this.analyzer.updateFileContent(updates);
+    this.compile();
+  }
+
+  async processFile(path, _content, resources) {
+    await this.applyStylesheets(resources);
     if (this.hmrUpdateTarget) {
       return {
-        magicString: compiledOutput(this.compiled.get(filePath)),
+        magicString: compiledOutput(this.compiled.get(path)),
         hmrUpdateModule:
-          (await this.analyzer.compiler.emitHmrUpdateModule(
-            filePath,
-            this.hmrUpdateTarget,
-          )) ?? null,
+          this.session.emit_hmr_update_module(path, this.hmrUpdateTarget) ??
+          null,
       };
     }
-    const file = this.compiled.get(filePath);
-    if (!file) throw new Error(`ng-transform did not compile ${filePath}`);
+    const file = this.compiled.get(path);
+    if (!file) throw new Error(`ngrsc did not compile ${path}`);
     return {
       magicString: compiledOutput(file),
       diagnostics: [],
@@ -283,28 +241,38 @@ class RustCompiler {
   }
 }
 
-// Every component (`templateTargets`) is listed, so the plugin can hot-update it and
-// watch its resources. Styles are left out: the host already preprocessed them.
-function classesOf(file) {
+// Every component (`templateTargets`) is listed, so the plugin can hot-update it.
+// `stylesFromUrls` is the stylesheets' source, which the plugin preprocesses.
+function classesOf(file, hostFs) {
   const components = new Set(
     (file.templateTargets ?? []).map((target) => target.className),
   );
-  return (file.classes ?? []).map((cls) => ({
-    className: cls.className,
-    component:
-      components.has(cls.className) ||
-      cls.templateUrlResolvedPath ||
-      cls.styleUrls?.length
-        ? {
-            templateUrl: cls.templateUrlResolvedPath && {
-              resolvedPath: cls.templateUrlResolvedPath,
-            },
-            styleUrls: (cls.styleUrls ?? []).map(({ resolvedPath }) => ({
-              resolvedPath,
-            })),
-          }
-        : undefined,
-  }));
+  return (file.classes ?? []).map((cls) => {
+    const stylesFromUrls = cls.styleUrls.map(({ resolvedPath }) => {
+      const source = hostFs.read(resolvedPath);
+      return source && new TextDecoder().decode(source);
+    });
+    return {
+      className: cls.className,
+      component:
+        components.has(cls.className) ||
+        cls.templateUrlResolvedPath ||
+        cls.styleUrls.length
+          ? {
+              templateUrl: cls.templateUrlResolvedPath && {
+                resolvedPath: cls.templateUrlResolvedPath,
+              },
+              styleUrls: cls.styleUrls.map(({ resolvedPath }) => ({
+                resolvedPath,
+              })),
+              // A missing stylesheet is reported by ng-transform (NG2008)
+              stylesFromUrls: stylesFromUrls.includes(null)
+                ? undefined
+                : stylesFromUrls,
+            }
+          : undefined,
+    };
+  });
 }
 
 // The plugin reads compiled code through a MagicString's `toString` and `generateMap`
