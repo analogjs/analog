@@ -202,7 +202,9 @@ export function refreshStylesheetRegistryForFile(
  * Checks for vitest run from the command line
  * @returns boolean
  */
-export function isTestWatchMode(args = process.argv): boolean {
+export function isTestWatchMode(
+  args: readonly string[] = process.argv,
+): boolean {
   // vitest --run
   const hasRun = args.find((arg) => arg.includes('--run'));
   if (hasRun) {
@@ -237,7 +239,7 @@ export function isTestWatchMode(args = process.argv): boolean {
 }
 
 export function getBrowserModeCliOverride(
-  args = process.argv.slice(2),
+  args: readonly string[] = process.argv.slice(2),
 ): boolean | undefined {
   let enabled: boolean | undefined;
 
