@@ -1,3 +1,9 @@
+## [3.1.1-beta.8](https://github.com/analogjs/analog/compare/v3.1.1-beta.7...v3.1.1-beta.8) (2026-12-13)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** fix implicit any types and leaked compiler-cli types ([#2999](https://github.com/analogjs/analog/issues/2999)) ([ce2e537](https://github.com/analogjs/analog/commit/ce2e5372278d62e10161db1ddc2d3af95219eae2))
+
 ## [3.1.1-beta.7](https://github.com/analogjs/analog/compare/v3.1.1-beta.6...v3.1.1-beta.7) (2026-12-12)
 
 ### Bug Fixes
