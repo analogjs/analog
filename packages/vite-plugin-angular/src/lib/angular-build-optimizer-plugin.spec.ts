@@ -1,4 +1,5 @@
 import { afterEach, describe, it, expect } from 'vitest';
+import { rolldown } from 'rolldown';
 import { resolveConfig, type Plugin, type UserConfig } from 'vite';
 import {
   buildOptimizerPlugin,
@@ -259,14 +260,189 @@ describe('buildOptimizerPlugin transform filter', () => {
     expect(re.test('/x/foo.cjs?v=1')).toBe(true);
   });
 
-  it('still matches plain .js/.cjs/.mjs and rejects non-JS ids', () => {
+  it('still matches plain .js/.cjs/.mjs/.ts/.cts/.mts and rejects non-JS/TS ids', () => {
     const re = filterId();
     expect(re.test('/x/foo.js')).toBe(true);
     expect(re.test('/x/foo.cjs')).toBe(true);
     expect(re.test('/x/foo.mjs')).toBe(true);
+    expect(re.test('/x/foo.ts')).toBe(true);
+    expect(re.test('/x/foo.cts')).toBe(true);
+    expect(re.test('/x/foo.mts')).toBe(true);
     expect(re.test('/x/foo.json')).toBe(false);
-    expect(re.test('/x/foo.ts')).toBe(false);
     expect(re.test('/x/foo.css?v=1')).toBe(false);
+  });
+});
+
+describe('buildOptimizerPlugin InjectionToken pure annotations', () => {
+  const originalNodeEnv = process.env['NODE_ENV'];
+  afterEach(() => {
+    process.env['NODE_ENV'] = originalNodeEnv;
+  });
+
+  function configure(
+    mode: 'production' | 'development',
+    sourcemap = false,
+  ): Plugin {
+    process.env['NODE_ENV'] = mode;
+    const plugin = createPlugin();
+    (plugin as Plugin & { config: (c: UserConfig) => UserConfig }).config({
+      mode,
+    });
+    (plugin.configResolved as any).call({}, { build: { sourcemap } });
+    return plugin;
+  }
+
+  async function transform(
+    plugin: Plugin,
+    code: string,
+    id: string,
+  ): Promise<{ code: string; map?: unknown } | null | undefined> {
+    return (plugin.transform as any).handler.call({}, code, id);
+  }
+
+  it('annotates top-level and static-field @angular/core InjectionToken instantiations in production', async () => {
+    const plugin = configure('production', true);
+    const code = [
+      `import { InjectionToken, InjectionToken as AliasedToken } from '@angular/core';`,
+      `import * as i0 from '@angular/core';`,
+      `export const A = new InjectionToken('a', { factory: () => new ServiceA() });`,
+      `export const B = new AliasedToken('b');`,
+      `export const C = new i0.InjectionToken('c');`,
+      `export const D = new i0['InjectionToken']('d');`,
+      `export class Holder { static readonly TOKEN = new InjectionToken('e'); }`,
+    ].join('\n');
+
+    const result = await transform(plugin, code, '/x/tokens.ts');
+
+    expect(result?.code).toContain(
+      `export const A = /*@__PURE__*/ new InjectionToken('a', { factory: () => new ServiceA() });`,
+    );
+    expect(result?.code).toContain(
+      `export const B = /*@__PURE__*/ new AliasedToken('b');`,
+    );
+    expect(result?.code).toContain(
+      `export const C = /*@__PURE__*/ new i0.InjectionToken('c');`,
+    );
+    expect(result?.code).toContain(
+      `export const D = /*@__PURE__*/ new i0['InjectionToken']('d');`,
+    );
+    expect(result?.code).toContain(
+      `static readonly TOKEN = /*@__PURE__*/ new InjectionToken('e');`,
+    );
+    expect(result?.map).toMatchObject({ version: 3 });
+  });
+
+  it('also annotates non-fesm20 JS modules and strips vendor sourceMappingURL when sourcemaps are disabled', async () => {
+    const plugin = configure('production', false);
+    const code = [
+      `import { InjectionToken } from '@angular/core';`,
+      `export const LIB_TOKEN = new InjectionToken('lib');`,
+      `//# sourceMappingURL=lib.mjs.map`,
+    ].join('\n');
+
+    const result = await transform(
+      plugin,
+      code,
+      '/x/node_modules/lib/index.mjs',
+    );
+
+    expect(result?.code).toContain(
+      `export const LIB_TOKEN = /*@__PURE__*/ new InjectionToken('lib');`,
+    );
+    expect(result?.code).not.toContain('sourceMappingURL');
+    expect(result?.map).toEqual({ mappings: '' });
+  });
+
+  it('skips non-angular, already-pure, function-scoped, shadowed, dev-mode, and non-code query modules', async () => {
+    const prodPlugin = configure('production', false);
+
+    const nonAngular = [
+      `import { InjectionToken } from './local-token';`,
+      `export const T = new InjectionToken('local');`,
+    ].join('\n');
+    expect(await transform(prodPlugin, nonAngular, '/x/a.ts')).toBeNull();
+
+    const skippedCases = [
+      `import { InjectionToken } from '@angular/core';`,
+      `export const ALREADY_AT = /* @__PURE__ */ new InjectionToken('a');`,
+      `export const ALREADY_HASH = /*#__PURE__*/ new InjectionToken('b');`,
+      `export function make() { return new InjectionToken('c'); }`,
+      `{ const InjectionToken = class {}; new InjectionToken(); }`,
+    ].join('\n');
+    expect(await transform(prodPlugin, skippedCases, '/x/b.ts')).toBeNull();
+
+    const validToken = `import { InjectionToken } from '@angular/core';\nexport const T = new InjectionToken('t');`;
+    expect(await transform(prodPlugin, validToken, '/x/c.ts?raw')).toBeNull();
+
+    const devPlugin = configure('development', false);
+    expect(await transform(devPlugin, validToken, '/x/c.ts')).toBeNull();
+  });
+
+  it('allows Rolldown to tree-shake unused InjectionToken declarations and their factory dependencies', async () => {
+    const plugin = configure('production', false);
+    const transformHook = plugin.transform as {
+      order?: 'pre' | 'post';
+      filter: { id: RegExp };
+      handler: (
+        code: string,
+        id: string,
+      ) => Promise<{ code: string; map?: any } | null | undefined>;
+    };
+
+    const bundle = await rolldown({
+      input: '/app/main.ts',
+      external: ['@angular/core'],
+      plugins: [
+        {
+          name: 'fixture',
+          resolveId(id) {
+            if (id === '/app/main.ts' || id === './tokens.ts') {
+              return id === './tokens.ts' ? '/app/tokens.ts' : id;
+            }
+            return null;
+          },
+          load(id) {
+            if (id === '/app/main.ts') {
+              return {
+                code: `import { USED } from './tokens.ts';\nconsole.log(USED);`,
+                moduleType: 'js',
+              };
+            }
+            if (id === '/app/tokens.ts') {
+              return {
+                code: [
+                  `import { InjectionToken } from '@angular/core';`,
+                  `export class UnusedFactoryService { marker = 'UNUSED_SERVICE_MARKER'; }`,
+                  `export const UNUSED_TOKEN = new InjectionToken('UNUSED_TOKEN_MARKER', {`,
+                  `  factory: () => new UnusedFactoryService(),`,
+                  `});`,
+                  `export const USED = 'USED_VALUE_MARKER';`,
+                ].join('\n'),
+                moduleType: 'js',
+              };
+            }
+            return null;
+          },
+        },
+        {
+          name: plugin.name,
+          transform: {
+            order: transformHook.order,
+            filter: transformHook.filter,
+            handler(code, id) {
+              return transformHook.handler.call(this as any, code, id);
+            },
+          },
+        },
+      ],
+    });
+
+    const { output } = await bundle.generate({ format: 'esm' });
+    const bundledCode = output[0].code;
+
+    expect(bundledCode).toContain('USED_VALUE_MARKER');
+    expect(bundledCode).not.toContain('UNUSED_TOKEN_MARKER');
+    expect(bundledCode).not.toContain('UNUSED_SERVICE_MARKER');
   });
 });
 
