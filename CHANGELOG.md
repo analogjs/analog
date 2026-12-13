@@ -1,3 +1,9 @@
+## [3.1.1-beta.9](https://github.com/analogjs/analog/compare/v3.1.1-beta.8...v3.1.1-beta.9) (2026-12-13)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** mark InjectionToken instantiations as pure in prod builds ([#3002](https://github.com/analogjs/analog/issues/3002)) ([21478da](https://github.com/analogjs/analog/commit/21478da4230d324db73635e459c580c6eb7703b1))
+
 ## [3.1.1-beta.8](https://github.com/analogjs/analog/compare/v3.1.1-beta.7...v3.1.1-beta.8) (2026-12-13)
 
 ### Bug Fixes
