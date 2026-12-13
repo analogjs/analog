@@ -114,6 +114,10 @@ function collectPurePositions(
       case 'BlockStatement':
       case 'StaticBlock':
       case 'MethodDefinition':
+      case 'SwitchStatement':
+      case 'ForStatement':
+      case 'ForInStatement':
+      case 'ForOfStatement':
         return false;
 
       case 'ClassDeclaration':

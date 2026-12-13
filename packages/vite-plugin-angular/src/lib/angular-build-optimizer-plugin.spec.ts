@@ -368,6 +368,8 @@ describe('buildOptimizerPlugin InjectionToken pure annotations', () => {
       `export const ALREADY_HASH = /*#__PURE__*/ new InjectionToken('b');`,
       `export function make() { return new InjectionToken('c'); }`,
       `{ const InjectionToken = class {}; new InjectionToken(); }`,
+      `switch (x) { case 1: const InjectionToken = class {}; new InjectionToken(); break; }`,
+      `for (const InjectionToken of classes) new InjectionToken();`,
     ].join('\n');
     expect(await transform(prodPlugin, skippedCases, '/x/b.ts')).toBeNull();
 
