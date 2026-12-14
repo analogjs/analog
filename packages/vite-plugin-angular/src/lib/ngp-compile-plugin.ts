@@ -4,7 +4,6 @@ import { existsSync, promises as fsPromises, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, posix, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import type MagicString from 'magic-string';
 import { glob } from 'tinyglobby';
 import * as vite from 'vite';
 import {
@@ -56,6 +55,16 @@ import {
   toWasmPath,
   type NgpHostFs,
 } from './utils/ngp-host-fs.js';
+import {
+  createWasmCompilerBackend,
+  type NgpAnalyzer,
+  type NgpChunk,
+  type NgpCompiler,
+  type NgpFile,
+  type NgpResult,
+  type NgpWasmCompiler,
+  type WasmCompilerBackend,
+} from './utils/ngp-wasm-compiler.js';
 import { isRolldown } from './utils/rolldown.js';
 import type { ComponentUpdates } from './live-reload-plugin.js';
 import {
@@ -81,65 +90,6 @@ const CLEAR_OVERLAY_CLIENT_CODE = `if (import.meta.hot) {
   });
 }
 `;
-
-// The unpublished NGP API is loaded at runtime. Model only the surface we use.
-interface NgpDiagnostic {
-  category: number;
-  messageText: string;
-}
-
-interface NgpFile {
-  filePath: string;
-  diagnostics?: NgpDiagnostic[];
-  classes: {
-    className?: string;
-    component?: {
-      templateUrl?: { resolvedPath: string };
-      styleUrls?: { resolvedPath: string }[];
-      stylesFromUrls?: string[];
-      styles?: string[];
-    };
-  }[];
-}
-
-interface NgpChunk {
-  files: NgpFile[];
-  removedFiles?: string[];
-}
-
-interface NgpResult {
-  magicString: MagicString;
-  diagnostics?: NgpDiagnostic[];
-  tcb?: { code: string } | null;
-  hmrUpdateModule?: string | null;
-}
-
-interface NgpAnalyzer {
-  getFileContent(path: string): Promise<string>;
-  updateFileContent(
-    updates: { filePath: string; content: string }[],
-  ): Promise<string[]>;
-  invalidateFiles(
-    updates: { filePath: string; updateType: number }[],
-  ): Promise<string[]>;
-  close(): void;
-}
-
-interface NgpCompiler {
-  // Parsed templates by file, cleared by NGP's own update methods
-  fileCache: Map<string, unknown>;
-  optimize?: boolean;
-  analyze?(): AsyncIterable<NgpChunk>;
-  analyzeDelta?(): AsyncIterable<NgpChunk>;
-  analyzeOptimized(): AsyncIterable<NgpChunk>;
-  analyzeOptimizedDelta(): AsyncIterable<NgpChunk>;
-  prepareChunk(chunk: NgpChunk): Promise<unknown>;
-  processFile(
-    path: string,
-    content: string,
-    ...args: [undefined, NgpFile, unknown] | [NgpFile, unknown]
-  ): Promise<NgpResult>;
-}
 
 interface ComponentUpdate {
   file: string;
@@ -169,6 +119,7 @@ interface SourceModule {
 }
 
 interface NgpApi {
+  createCompiler?(options: Record<string, unknown>): Promise<NgpWasmCompiler>;
   createAnalyzer(
     tsconfig: string,
     options: NgpAnalyzerOptions,
@@ -303,8 +254,11 @@ export function ngpCompilePlugin(
   let watchMode = false;
   let hmr = false;
   let activeBuilds = 0;
+  let initPromise: Promise<void> | undefined;
+  let hostFs: NgpHostFs | undefined;
   let analyzer: NgpAnalyzer | undefined;
   let compiler: NgpCompiler | undefined;
+  let wasmBackend: WasmCompilerBackend | undefined;
   let typeChecker: NgpTypeChecker | undefined;
   /** The most recent compilation eligible to report errors for each file. */
   const backgroundChecks = new Map<string, symbol>();
@@ -317,6 +271,9 @@ export function ngpCompilePlugin(
   const chunkContexts = new Map<NgpChunk, Promise<unknown>>();
   const output = new Map<string, Promise<NgpResult>>();
   const emittedMaps = new Map<string, string>();
+  // Maps each compiled program file to the Vite module file path(s) that requested it
+  // (e.g. symlinked paths under preserveSymlinks or custom source formats like `.tsrx`).
+  const viteFilesByProgramFile = new Map<string, Set<string>>();
   // Last compiled source of each file, compared on edits for HMR
   const sources = new Map<string, string>();
   // Watched files mapped to the source files that depend on them
@@ -710,16 +667,16 @@ export function ngpCompilePlugin(
   }
 
   /** Sends the analyzer the lowered modules it doesn't have yet. */
-  async function syncProgramFiles(): Promise<void> {
+  async function syncProgramFiles(): Promise<Set<string>> {
     const updates = [...sourceModules]
       .filter(
         ([filePath, { lowered }]) => analyzed.get(filePath) !== lowered.code,
       )
       .map(([filePath, { lowered }]) => ({ filePath, content: lowered.code }));
-    if (updates.length === 0) return;
+    if (updates.length === 0) return new Set();
     for (const { filePath, content } of updates)
       analyzed.set(filePath, content);
-    await enqueueIndex(() =>
+    return enqueueIndex(() =>
       analyzer!.updateFileContent(
         updates.map(({ filePath, content }) => ({
           filePath: toAnalyzerPath(filePath),
@@ -824,6 +781,9 @@ export function ngpCompilePlugin(
   ): Promise<NgpFile> {
     const hostFilePath = fromAnalyzerPath(file.filePath);
     watch(hostFilePath);
+    for (const dep of wasmBackend?.getStyleDeps(hostFilePath) ?? []) {
+      watch(dep);
+    }
     const activeConfig = sharedCtx?.resolvedConfig ?? resolvedConfig;
     const activeStylePreprocessor =
       sharedCtx?.stylePreprocessor ?? stylePreprocessor;
@@ -902,11 +862,16 @@ export function ngpCompilePlugin(
     };
   }
 
-  async function indexChunks(update?: () => Promise<string[]>): Promise<void> {
+  async function indexChunks(
+    update?: () => Promise<string[]>,
+  ): Promise<Set<string>> {
+    const affected = new Set<string>();
     if (update) {
       const invalidated = await update();
       for (const filePath of invalidated) {
-        output.delete(fromAnalyzerPath(filePath));
+        const normPath = fromAnalyzerPath(filePath);
+        affected.add(normPath);
+        output.delete(normPath);
         compiler!.fileCache.delete(filePath);
       }
       chunkContexts.clear();
@@ -914,19 +879,21 @@ export function ngpCompilePlugin(
       filesByPath.clear();
       chunkContexts.clear();
       output.clear();
-      const angularOptions = compilerCli.readConfiguration(
-        resolveTsConfigPath(),
-      ).options as Record<string, unknown>;
-      const compilationMode = api.resolveCompilationMode?.(angularOptions, {
-        optimize: true,
-      });
-      compiler = new api.HybridCompiler(analyzer!, {
-        ...angularOptions,
-        ...(compilationMode ? { compilationMode } : {}),
-        optimize: compilationMode !== 'local',
-        enableHmr: hmr,
-        tcbConfig: api.buildTypeCheckingConfig(angularOptions),
-      });
+      if (!compiler) {
+        const angularOptions = compilerCli.readConfiguration(
+          resolveTsConfigPath(),
+        ).options as Record<string, unknown>;
+        const compilationMode = api.resolveCompilationMode?.(angularOptions, {
+          optimize: true,
+        });
+        compiler = new api.HybridCompiler(analyzer!, {
+          ...angularOptions,
+          ...(compilationMode ? { compilationMode } : {}),
+          optimize: compilationMode !== 'local',
+          enableHmr: hmr,
+          tcbConfig: api.buildTypeCheckingConfig(angularOptions),
+        });
+      }
     }
     const useOptimized = compiler!.optimize !== false;
     const chunks = update
@@ -939,21 +906,26 @@ export function ngpCompilePlugin(
     for await (const chunk of chunks) {
       for (const file of chunk.files) {
         const normPath = fromAnalyzerPath(file.filePath);
+        affected.add(normPath);
         filesByPath.set(normPath, { file, chunk });
         output.delete(normPath);
         compiler!.fileCache.delete(file.filePath);
       }
       for (const removed of chunk.removedFiles ?? []) {
         const normPath = fromAnalyzerPath(removed);
+        affected.add(normPath);
         filesByPath.delete(normPath);
         output.delete(normPath);
+        viteFilesByProgramFile.delete(normPath);
       }
     }
+    return affected;
   }
 
-  function enqueueIndex(update: () => Promise<string[]>): Promise<void> {
-    pending = pending.catch(() => {}).then(() => indexChunks(update));
-    return pending;
+  function enqueueIndex(update: () => Promise<string[]>): Promise<Set<string>> {
+    const run = pending.catch(() => {}).then(() => indexChunks(update));
+    pending = run.then(() => undefined);
+    return run;
   }
 
   function getChunkContext(chunk: NgpChunk): Promise<unknown> {
@@ -1301,6 +1273,15 @@ export function ngpCompilePlugin(
     // Runs on the dev server with or without HMR, and in `vite build --watch`
     async watchChange(id, { event }) {
       if (!watchMode || this.environment.name === 'client') {
+        hostFs?.clearCache?.();
+        if (event === 'delete') {
+          const normId = vite.normalizePath(id);
+          viteFilesByProgramFile.delete(resolveProgramFile(normId));
+          const deletedProgramFile = programFileOf(canonicalPath(id));
+          if (deletedProgramFile) {
+            viteFilesByProgramFile.delete(deletedProgramFile);
+          }
+        }
         await syncFileReplacementShims(id, event);
         const notified = typeChecker
           ?.notifyFileChanged(id, event)
@@ -1370,46 +1351,103 @@ export function ngpCompilePlugin(
     },
     async buildStart() {
       if (!watchMode) activeBuilds++;
-      if (!analyzer) {
-        const tsconfig = resolveTsConfigPath();
-        const hasSourceFormats = sourceFormats.length > 0;
-        const ngp = await loadNgp(tsconfig, hasSourceFormats);
-        const isWasm = ngp.analyzerOptions.backend === 'wasm';
-        toAnalyzerPath = isWasm ? toWasmPath : (path) => path;
-        fromAnalyzerPath = isWasm ? fromWasmPath : vite.normalizePath;
-        api = ngp.api;
-        if (hasSourceFormats) {
-          await lowerSourceModules(dirname(tsconfig), (specifier, importer) =>
-            this.resolve(specifier, importer, { skipSelf: true }),
-          );
+      try {
+        if (!initPromise) {
+          const resolveImport: FastCompileResolve = (specifier, importer) =>
+            this.resolve(specifier, importer, { skipSelf: true });
+          initPromise = (async () => {
+            const tsconfig = resolveTsConfigPath();
+            const hasSourceFormats = sourceFormats.length > 0;
+            const ngp = await loadNgp(tsconfig, hasSourceFormats);
+            const useWasmCompiler =
+              typeof ngp.api.createCompiler === 'function' &&
+              !ngp.analyzerOptions.nativeBinding;
+            const isWasm =
+              ngp.analyzerOptions.backend === 'wasm' || useWasmCompiler;
+            toAnalyzerPath = isWasm ? toWasmPath : (path) => path;
+            fromAnalyzerPath = isWasm ? fromWasmPath : vite.normalizePath;
+            api = ngp.api;
+            if (hasSourceFormats) {
+              await lowerSourceModules(dirname(tsconfig), resolveImport);
+            }
+            await initFileReplacements();
+            const useHostFs = hasSourceFormats || isWasm;
+            hostFs = useHostFs
+              ? createNgpHostFs(
+                  hasSourceFormats
+                    ? (path) => sourceModules.get(path)?.lowered.code
+                    : undefined,
+                  replacementsByWith.size > 0
+                    ? (path) => analyzerReplacementShims.get(path)
+                    : undefined,
+                )
+              : undefined;
+            if (useWasmCompiler) {
+              const angularOptions = compilerCli.readConfiguration(tsconfig)
+                .options as Record<string, unknown>;
+              const compilationMode = api.resolveCompilationMode?.(
+                angularOptions,
+                { optimize: true },
+              );
+              wasmBackend = await createWasmCompilerBackend({
+                createCompiler: api.createCompiler!,
+                tsconfig,
+                angularOptions,
+                compilationMode,
+                enableHmr: hmr,
+                inlineStylesExtension: options.inlineStylesExtension,
+                hostFs,
+                toAnalyzerPath,
+                fromAnalyzerPath,
+                getViteConfig: () =>
+                  sharedCtx?.resolvedConfig ?? resolvedConfig,
+                getStylePreprocessor: () =>
+                  sharedCtx?.stylePreprocessor ?? stylePreprocessor,
+                dependents,
+                toDepKey: (filePath) => sourceFileOf(checkKey(filePath)),
+                onWatchFile: (filePath) => {
+                  devServer?.watcher?.add?.(filePath);
+                },
+                fileChangedType: FILE_CHANGED,
+              });
+              analyzer = wasmBackend.analyzer;
+              compiler = wasmBackend.compiler;
+            } else {
+              analyzer = await api.createAnalyzer(toAnalyzerPath(tsconfig), {
+                ...ngp.analyzerOptions,
+                enableHmr: hmr,
+                hostFs,
+              });
+              if (!useHostFs && analyzerReplacementShims.size > 0) {
+                await analyzer.updateFileContent(
+                  [...analyzerReplacementShims].map(([filePath, content]) => ({
+                    filePath: toAnalyzerPath(filePath),
+                    content,
+                  })),
+                );
+              }
+            }
+            pending = indexChunks().then(() => undefined);
+          })().catch((error) => {
+            try {
+              analyzer?.close();
+            } finally {
+              initPromise = undefined;
+              analyzer = undefined;
+              compiler = undefined;
+              wasmBackend = undefined;
+              hostFs?.clearCache?.();
+              hostFs = undefined;
+            }
+            throw error;
+          });
         }
-        await initFileReplacements();
-        const useHostFs = hasSourceFormats || isWasm;
-        analyzer = await api.createAnalyzer(toAnalyzerPath(tsconfig), {
-          ...ngp.analyzerOptions,
-          enableHmr: hmr,
-          hostFs: useHostFs
-            ? createNgpHostFs(
-                hasSourceFormats
-                  ? (path) => sourceModules.get(path)?.lowered.code
-                  : undefined,
-                replacementsByWith.size > 0
-                  ? (path) => analyzerReplacementShims.get(path)
-                  : undefined,
-              )
-            : undefined,
-        });
-        if (!useHostFs && analyzerReplacementShims.size > 0) {
-          await analyzer.updateFileContent(
-            [...analyzerReplacementShims].map(([filePath, content]) => ({
-              filePath: toAnalyzerPath(filePath),
-              content,
-            })),
-          );
-        }
-        pending = indexChunks();
+        await initPromise;
+        await pending;
+      } catch (error) {
+        if (!watchMode) activeBuilds = Math.max(0, activeBuilds - 1);
+        throw error;
       }
-      await pending;
       for (const path of dependents.keys()) {
         this.addWatchFile(path);
       }
@@ -1526,6 +1564,12 @@ export function ngpCompilePlugin(
           }
         }
         const compiledCode = lowered ? lowered.code : code;
+        let viteFiles = viteFilesByProgramFile.get(compiledFile);
+        if (!viteFiles) {
+          viteFiles = new Set();
+          viteFilesByProgramFile.set(compiledFile, viteFiles);
+        }
+        viteFiles.add(filePath);
         const watch = (path: string) => this.addWatchFile(path);
         const hadCachedOutput = output.has(compiledFile);
         let result: NgpResult | undefined;
@@ -1626,14 +1670,54 @@ export function ngpCompilePlugin(
       ) {
         return [];
       }
+      hostFs?.clearCache?.();
       const normPath = vite.normalizePath(ctx.file);
       const resolvedPath = resolveProgramFile(normPath);
       const sourceFile = canonicalPath(ctx.file);
       const programFile = programFileOf(sourceFile);
+      const affectedFiles = new Set<string>();
+      const addAffected = (file: string | undefined) => {
+        if (!file) return;
+        affectedFiles.add(file);
+        const src = sourceFileOf(file);
+        affectedFiles.add(src);
+        for (const viteFile of viteFilesByProgramFile.get(file) ?? []) {
+          affectedFiles.add(viteFile);
+        }
+        for (const viteFile of viteFilesByProgramFile.get(src) ?? []) {
+          affectedFiles.add(viteFile);
+        }
+      };
+      addAffected(normPath);
+      addAffected(resolvedPath);
+      addAffected(sourceFile);
+      addAffected(programFile);
+      for (const owner of dependents.get(checkKey(ctx.file)) ?? []) {
+        addAffected(owner);
+      }
+      for (const importer of scanner.importersByFile.get(sourceFile) ?? []) {
+        addAffected(importer);
+        addAffected(programFileOf(importer));
+      }
+      for (const pair of [
+        ...(replacementsByWith.get(normPath) ?? []),
+        ...(replacementsByWith.get(resolveReplacementPath(ctx.file, false)) ??
+          []),
+      ]) {
+        addAffected(pair.replacePath);
+        addAffected(pair.analyzerReplacePath);
+      }
+      for (const errKey of backgroundErrors.keys()) {
+        addAffected(errKey);
+      }
+
       const updates = await withSourceLock(async () => {
         // Lowered again in `watchChange`, which runs first
         const relowered = reloweredByChange.get(sourceFile) ?? [];
         reloweredByChange.delete(sourceFile);
+        for (const file of relowered) {
+          addAffected(file);
+        }
         const lowered = programFile
           ? sourceModules.get(programFile)?.lowered
           : undefined;
@@ -1657,7 +1741,10 @@ export function ngpCompilePlugin(
             )
           )
         ) {
-          await enqueueIndex(() =>
+          for (const owner of dependents.get(checkKey(ctx.file)) ?? []) {
+            output.delete(owner);
+          }
+          const invalidated = await enqueueIndex(() =>
             analyzer!.invalidateFiles([
               {
                 filePath: toAnalyzerPath(resolvedPath),
@@ -1665,8 +1752,14 @@ export function ngpCompilePlugin(
               },
             ]),
           );
+          for (const file of invalidated) {
+            addAffected(file);
+          }
         }
-        await syncProgramFiles();
+        const synced = await syncProgramFiles();
+        for (const file of synced) {
+          addAffected(file);
+        }
         return componentUpdates;
       });
       if (updates.length && (await sendComponentUpdates(updates, ctx.server))) {
@@ -1675,7 +1768,40 @@ export function ngpCompilePlugin(
       hmrUpdateCode.clear();
       componentUpdates.classNames.clear();
       sharedCtx?.hmr.clearPendingUpdates();
-      ctx.server.moduleGraph.invalidateAll();
+      if (normPath.endsWith('.json')) {
+        if (ctx.server.environments) {
+          for (const env of Object.values(ctx.server.environments)) {
+            env.moduleGraph.invalidateAll();
+          }
+        } else {
+          ctx.server.moduleGraph.invalidateAll();
+        }
+      } else {
+        const seenLegacy = new Set<vite.ModuleNode>();
+        for (const mod of ctx.modules) {
+          ctx.server.moduleGraph.invalidateModule(mod, seenLegacy);
+        }
+        if (ctx.server.environments) {
+          for (const env of Object.values(ctx.server.environments)) {
+            const seen = new Set<
+              Parameters<typeof env.moduleGraph.invalidateModule>[0]
+            >();
+            for (const file of affectedFiles) {
+              env.moduleGraph
+                .getModulesByFile(file)
+                ?.forEach((mod) => env.moduleGraph.invalidateModule(mod, seen));
+            }
+          }
+        } else {
+          for (const file of affectedFiles) {
+            ctx.server.moduleGraph
+              .getModulesByFile(file)
+              ?.forEach((mod) =>
+                ctx.server.moduleGraph.invalidateModule(mod, seenLegacy),
+              );
+          }
+        }
+      }
       ctx.server.ws.send({ type: 'full-reload' });
       return [];
     },
@@ -1691,6 +1817,7 @@ export function ngpCompilePlugin(
       if (watchMode && this.environment.name !== 'client') return;
       activeBuilds = Math.max(0, activeBuilds - 1);
       if (activeBuilds > 0) return;
+      await initPromise?.catch(() => undefined);
       await pending.catch(() => undefined);
       if (watchMode) await Promise.allSettled(output.values());
       if (activeBuilds > 0) return;
@@ -1706,12 +1833,17 @@ export function ngpCompilePlugin(
       try {
         analyzer?.close();
       } finally {
+        initPromise = undefined;
         analyzer = undefined;
         compiler = undefined;
+        wasmBackend = undefined;
+        hostFs?.clearCache?.();
+        hostFs = undefined;
         filesByPath.clear();
         chunkContexts.clear();
         output.clear();
         emittedMaps.clear();
+        viteFilesByProgramFile.clear();
         sources.clear();
         dependents.clear();
         sourceModules.clear();
