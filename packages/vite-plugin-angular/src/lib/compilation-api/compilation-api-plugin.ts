@@ -291,9 +291,12 @@ export function compilationApiPlugin(
       resolvedTsConfigPath,
       config,
     );
-    ctx.hmr.setRootDirs(
-      resolveHmrRootDirs(cached.options, ts.sys.getCurrentDirectory()),
-    );
+    const hostCwd = ts.sys.getCurrentDirectory();
+    const templateUpdateRoot = resolveHmrRootDirs(
+      { rootDir: cached.options?.rootDir },
+      hostCwd,
+    )[0];
+    ctx.hmr.setRootDirs(resolveHmrRootDirs(cached.options, hostCwd));
     const compilationApiTsConfigPath = resolveCompilationApiTsConfigPath(
       resolvedTsConfigPath,
       config,
@@ -453,12 +456,7 @@ export function compilationApiPlugin(
 
     const templateUpdates = mapTemplateUpdatesToFiles(
       compilationResult.templateUpdates,
-      (fileId, className) =>
-        ctx.hmr.resolveComponentFileId(
-          fileId,
-          className,
-          (candidate) => outputFiles.has(candidate) || existsSync(candidate),
-        ),
+      [templateUpdateRoot],
     );
     lastTemplateUpdates.clear();
     if (templateUpdates.size > 0) {

@@ -1785,7 +1785,11 @@ describe('mapTemplateUpdatesToFiles', () => {
     );
 
     expect(
-      updates.get(`${process.cwd()}/packages/@scope/ui/src/btn.ts`),
+      updates.get(
+        normalizePath(
+          path.resolve(process.cwd(), 'packages/@scope/ui/src/btn.ts'),
+        ),
+      ),
     ).toEqual(
       new Map([
         [
@@ -1811,7 +1815,11 @@ describe('mapTemplateUpdatesToFiles', () => {
     );
 
     expect(
-      updates.get(`${repoRoot}/apps/my-app/src/app/foo.component.ts`),
+      updates.get(
+        normalizePath(
+          path.resolve(repoRoot, 'apps/my-app/src/app/foo.component.ts'),
+        ),
+      ),
     ).toEqual(
       new Map([
         [
