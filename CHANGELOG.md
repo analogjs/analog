@@ -1,3 +1,14 @@
+## [3.1.1-beta.10](https://github.com/analogjs/analog/compare/v3.1.1-beta.9...v3.1.1-beta.10) (2026-12-14)
+
+### Bug Fixes
+
+- **platform:** return 404 for unmatched API routes in Nitro v3 renderer ([#3006](https://github.com/analogjs/analog/issues/3006)) ([131cd98](https://github.com/analogjs/analog/commit/131cd9894dc29d67952650825afb79fdaf2d00a1))
+- **platform:** skip non-source directories in v3 migrations ([#3005](https://github.com/analogjs/analog/issues/3005)) ([29accb0](https://github.com/analogjs/analog/commit/29accb0225f28aca64fd0cc74df03cd7166a5670))
+- **router:** forward request cookies to internal SSR page endpoints ([#3008](https://github.com/analogjs/analog/issues/3008)) ([0c7bd74](https://github.com/analogjs/analog/commit/0c7bd74dbf042c3d71494d9d2e282dbb8e9b62b8))
+- **router:** guard against circular SSR render loops ([#3007](https://github.com/analogjs/analog/issues/3007)) ([79026c0](https://github.com/analogjs/analog/commit/79026c08d3bc1bbb824fe98ae1b9508dcf835453))
+- **vite-plugin-angular:** skip non-source directories in setup-vitest migration ([#3003](https://github.com/analogjs/analog/issues/3003)) ([3348a47](https://github.com/analogjs/analog/commit/3348a47ece7ec4c2e3efb6bc81378cde577fb18b))
+- **vite-plugin-nitro:** return 404 for unmatched API routes in renderers ([#3004](https://github.com/analogjs/analog/issues/3004)) ([4075be2](https://github.com/analogjs/analog/commit/4075be224b1302152721d642f0471fcf6d01601d))
+
 ## [3.1.1-beta.9](https://github.com/analogjs/analog/compare/v3.1.1-beta.8...v3.1.1-beta.9) (2026-12-13)
 
 ### Bug Fixes
