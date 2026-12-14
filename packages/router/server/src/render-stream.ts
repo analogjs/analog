@@ -282,11 +282,13 @@ export function renderStream(
     }
 
     installCaptureDispatcher();
-    const platformRef = platformServer([
-      { provide: INITIAL_CONFIG, useValue: { document, url } },
-      provideServerContext(serverContext),
-      platformProviders,
-    ]);
+    const platformRef = runWithSsrRenderChain(renderChain, () =>
+      platformServer([
+        { provide: INITIAL_CONFIG, useValue: { document, url } },
+        provideServerContext(serverContext),
+        platformProviders,
+      ]),
+    );
 
     let shell: string;
     try {
