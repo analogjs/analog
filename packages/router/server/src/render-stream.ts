@@ -57,6 +57,10 @@ import {
 } from './utils/stream-request';
 import { DEFER_RECONCILE_RUNTIME } from './defer-reconcile-runtime';
 import { createSsrStream } from './utils/ssr-stream-lifecycle';
+import {
+  enterSsrRenderChain,
+  runWithSsrRenderChain,
+} from './utils/ssr-render-guard';
 import { createSsrNavigationTracker } from './ssr-navigation';
 
 if (import.meta.env?.PROD) {
@@ -227,6 +231,7 @@ export function renderStream(
     serverContext: ServerContext,
   ): Promise<ReadableStream<Uint8Array>> {
     serverContext.signal?.throwIfAborted();
+    const renderChain = enterSsrRenderChain(url);
     const navigation = createSsrNavigationTracker();
     const applicationConfig = {
       ...config,
@@ -254,14 +259,16 @@ export function renderStream(
       if (!bot && !routeDisabled && !primitiveAvailable) {
         warnMissingPrimitiveOnce();
       }
-      const html = await renderApplication(bootstrap, {
-        document,
-        url,
-        platformProviders: [
-          provideServerContext(serverContext),
-          platformProviders,
-        ],
-      });
+      const html = await runWithSsrRenderChain(renderChain, () =>
+        renderApplication(bootstrap, {
+          document,
+          url,
+          platformProviders: [
+            provideServerContext(serverContext),
+            platformProviders,
+          ],
+        }),
+      );
       navigation.throwIfFailed();
       return Object.assign(
         new ReadableStream<Uint8Array>({
@@ -310,28 +317,30 @@ export function renderStream(
           );
         };
 
-        await runWithCapture(onBlockResolved, async () => {
-          writer.enqueue(
-            shell +
-              `<script>${DEFER_RECONCILE_RUNTIME}</script>` +
-              '<div data-analog-stream></div>',
-          );
-          const appRef = await bootstrap({ platformRef });
-          if (!writer.active) return;
-          await appRef.whenStable();
-          if (!writer.active) return;
-          navigation.throwIfFailed();
-          await writer.finishBlocks();
-          if (!writer.active) return;
-          const authoritative = await renderInternal(platformRef, appRef);
-          navigation.throwIfFailed();
-          writer.enqueue(
-            `<template data-analog-head>${headInner(authoritative)}</template>` +
-              `<template data-analog-authoritative>${bodyInner(authoritative)}</template>` +
-              '<script>window.__analogReconcileHead&&window.__analogReconcileHead();' +
-              'window.__analogFinalize&&window.__analogFinalize()</script></body></html>',
-          );
-        });
+        await runWithSsrRenderChain(renderChain, () =>
+          runWithCapture(onBlockResolved, async () => {
+            writer.enqueue(
+              shell +
+                `<script>${DEFER_RECONCILE_RUNTIME}</script>` +
+                '<div data-analog-stream></div>',
+            );
+            const appRef = await bootstrap({ platformRef });
+            if (!writer.active) return;
+            await appRef.whenStable();
+            if (!writer.active) return;
+            navigation.throwIfFailed();
+            await writer.finishBlocks();
+            if (!writer.active) return;
+            const authoritative = await renderInternal(platformRef, appRef);
+            navigation.throwIfFailed();
+            writer.enqueue(
+              `<template data-analog-head>${headInner(authoritative)}</template>` +
+                `<template data-analog-authoritative>${bodyInner(authoritative)}</template>` +
+                '<script>window.__analogReconcileHead&&window.__analogReconcileHead();' +
+                'window.__analogFinalize&&window.__analogFinalize()</script></body></html>',
+            );
+          }),
+        );
       },
     });
   };

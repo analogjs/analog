@@ -297,4 +297,53 @@ describe('render', () => {
     expect(html).toContain('"@type":"WebSite"');
     expect(html).toContain('"@type":"Organization"');
   });
+
+  it('aborts circular re-entrant SSR renders with statusCode 508 instead of hanging', async () => {
+    @Component({
+      selector: 'app-root',
+      standalone: true,
+      template: '<h1>Header</h1>',
+    })
+    class AppComponent {}
+
+    const document =
+      '<html><head></head><body><app-root></app-root></body></html>';
+    const makeContext = (url: string) => ({
+      req: {
+        headers: { host: 'localhost:3000' },
+        url,
+        originalUrl: url,
+        connection: {},
+      } as any,
+      res: {} as any,
+    });
+
+    let calls = 0;
+    const errors: unknown[] = [];
+    let renderPage!: ReturnType<typeof render>;
+    renderPage = render(AppComponent, {
+      providers: [
+        provideRouter([{ path: '**', component: AppComponent }]),
+        provideAppInitializer(async () => {
+          calls++;
+          try {
+            // Simulate an unmatched in-process fetch falling through to SSR.
+            await renderPage('/missing', document, makeContext('/missing'));
+          } catch (error) {
+            errors.push(error);
+          }
+        }),
+      ],
+    });
+
+    const html = await renderPage('/docs', document, makeContext('/docs'));
+
+    expect(html).toContain('<h1>Header</h1>');
+    expect(calls).toBe(2);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatchObject({
+      statusCode: 508,
+      message: expect.stringContaining('/docs -> /missing -> /missing'),
+    });
+  });
 });

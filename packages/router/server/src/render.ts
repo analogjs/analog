@@ -13,6 +13,10 @@ import type { ServerContext } from '../../tokens/src/index.js';
 
 import { provideServerContext } from './provide-server-context';
 import { resetComponentDefTViews } from './utils/reset-component-def-tviews';
+import {
+  enterSsrRenderChain,
+  runWithSsrRenderChain,
+} from './utils/ssr-render-guard';
 
 // Optional chaining: the server-function dispatch endpoint imports this entry
 // from a Nitro bundle, where `import.meta.env` is not defined at all.
@@ -43,17 +47,21 @@ export function render(
     document: string,
     serverContext: ServerContext,
   ): Promise<string> {
-    resetComponentDefTViews();
+    const renderChain = enterSsrRenderChain(url);
 
-    const html = await renderApplication(bootstrap, {
-      document,
-      url,
-      platformProviders: [
-        provideServerContext(serverContext),
-        platformProviders,
-      ],
+    return runWithSsrRenderChain(renderChain, async () => {
+      resetComponentDefTViews();
+
+      const html = await renderApplication(bootstrap, {
+        document,
+        url,
+        platformProviders: [
+          provideServerContext(serverContext),
+          platformProviders,
+        ],
+      });
+
+      return html;
     });
-
-    return html;
   };
 }
