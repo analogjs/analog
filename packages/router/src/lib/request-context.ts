@@ -1,4 +1,4 @@
-import { isPlatformBrowser } from '@angular/common';
+import { isPlatformBrowser, isPlatformServer } from '@angular/common';
 import {
   ApplicationRef,
   InjectionToken,
@@ -24,10 +24,12 @@ import {
   injectBaseURL,
   injectAPIPrefix,
   injectInternalServerFetch,
+  injectRequest,
   type ServerInternalFetch,
 } from '../../tokens/src/index.js';
 
 import { makeCacheKey } from './cache-key';
+import { getRequestCookie, isSameOriginAnalogUrl } from './cookie-interceptor';
 
 function mergeFetchParams(
   requestUrl: URL,
@@ -104,7 +106,9 @@ export function requestContextInterceptor(
   const baseUrl = injectBaseURL();
   const transferState = inject(TransferState);
   const cacheState = inject(TRANSFER_CACHE_STATE);
-  const isBrowser = isPlatformBrowser(inject(PLATFORM_ID));
+  const platformId = inject(PLATFORM_ID);
+  const isBrowser = isPlatformBrowser(platformId);
+  const serverRequest = injectRequest();
   const nitroGlobal = globalThis as typeof globalThis & {
     $fetch?: ServerInternalFetch;
   };
@@ -131,6 +135,24 @@ export function requestContextInterceptor(
     const responseType =
       req.responseType === 'arraybuffer' ? 'arrayBuffer' : req.responseType;
 
+    const headers = req.headers
+      .keys()
+      .reduce((hdrs: Record<string, string>, current: string) => {
+        const value = req.headers.get(current);
+        return value != null ? { ...hdrs, [current]: value } : hdrs;
+      }, {});
+
+    if (
+      isPlatformServer(platformId) &&
+      !req.headers.has('cookie') &&
+      isSameOriginAnalogUrl(req.url, baseUrl)
+    ) {
+      const cookies = getRequestCookie(serverRequest);
+      if (cookies) {
+        headers['cookie'] = cookies;
+      }
+    }
+
     return from<Promise<HttpResponse<unknown>>>(
       serverFetch
         .raw(fetchUrl, {
@@ -141,12 +163,7 @@ export function requestContextInterceptor(
           parseResponse:
             responseType === 'json' ? (text: string) => text : undefined,
           ignoreResponseError: true,
-          headers: req.headers
-            .keys()
-            .reduce((hdrs: Record<string, string>, current: string) => {
-              const value = req.headers.get(current);
-              return value != null ? { ...hdrs, [current]: value } : hdrs;
-            }, {}),
+          headers,
         })
         .then((res) => {
           const cacheResponse = {

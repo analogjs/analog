@@ -3,6 +3,7 @@ import {
   ApplicationRef,
   Component,
   ComponentRef,
+  PLATFORM_ID,
   TransferState,
   makeStateKey,
 } from '@angular/core';
@@ -19,7 +20,16 @@ import {
 } from '@angular/common/http/testing';
 import { provideLocationMocks } from '@angular/common/testing';
 import { ROUTES, Router } from '@angular/router';
+import { $fetch } from 'ofetch';
+import { lastValueFrom } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
+
+import {
+  BASE_URL,
+  INTERNAL_FETCH,
+  REQUEST,
+  type ServerRequest,
+} from '../../tokens/src';
 
 import { makeCacheKey } from './cache-key';
 import { RouteExport } from './models';
@@ -301,5 +311,47 @@ describe('provideFileRouter integration', () => {
     TestBed.inject(HttpTestingController)
       .expectOne(new URL(url, window.location.origin).href)
       .flush({});
+  });
+
+  it('forwards incoming request cookies to /_analog/ page endpoints during SSR', async () => {
+    let seenHeaders: Headers | undefined;
+    TestBed.configureTestingModule({
+      providers: [
+        provideFileRouter(),
+        provideLocationMocks(),
+        provideHttpClient(),
+        { provide: PLATFORM_ID, useValue: 'server' },
+        { provide: BASE_URL, useValue: 'http://localhost:3000' },
+        {
+          provide: REQUEST,
+          useValue: {
+            headers: { cookie: 'authToken=ok' },
+          } as unknown as ServerRequest,
+        },
+        {
+          provide: INTERNAL_FETCH,
+          useValue: $fetch.create(
+            {},
+            {
+              fetch: async (_url, init) => {
+                seenHeaders = new Headers(init?.headers);
+                return Response.json({ loaded: true });
+              },
+            },
+          ),
+        },
+      ],
+    });
+
+    const data = await lastValueFrom(
+      TestBed.inject(HttpClient).get(
+        'http://localhost:3000/api/_analog/pages/admin/index',
+        { headers: { 'x-trace': '1' } },
+      ),
+    );
+
+    expect(data).toEqual({ loaded: true });
+    expect(seenHeaders?.get('cookie')).toBe('authToken=ok');
+    expect(seenHeaders?.get('x-trace')).toBe('1');
   });
 });
