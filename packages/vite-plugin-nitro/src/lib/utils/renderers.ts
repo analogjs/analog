@@ -1,7 +1,15 @@
 const SERVER_FN_PREFIX = '/_analog/fn';
 
+function trimSlashes(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && value[start] === '/') start++;
+  while (end > start && value[end - 1] === '/') end--;
+  return value.slice(start, end);
+}
+
 function normalizeApiPrefix(apiPrefix = '/api'): string {
-  const trimmed = apiPrefix.replace(/^\/+|\/+$/g, '');
+  const trimmed = trimSlashes(apiPrefix);
   return trimmed ? `/${trimmed}` : '/api';
 }
 
