@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseSync } from 'oxc-parser';
@@ -510,6 +510,92 @@ describe('angularCompilationPlugin', () => {
 
     expect(result).toBeDefined();
     expect(result.code).toBe('compiled output');
+  });
+
+  it('maps templateUpdates relative to tsconfig rootDir when it differs from process.cwd()', async () => {
+    const appDir = join(tempRoot, 'apps/my-app');
+    const testFile = join(appDir, 'src/app.component.ts');
+    mkdirSync(join(appDir, 'src'), { recursive: true });
+    writeFileSync(
+      join(tempRoot, 'tsconfig.base.json'),
+      JSON.stringify({ compilerOptions: { rootDir: '.' } }),
+    );
+    writeFileSync(
+      join(appDir, 'tsconfig.json'),
+      JSON.stringify({
+        extends: '../../tsconfig.base.json',
+        compilerOptions: { target: 'ES2022', module: 'ES2022' },
+        include: ['src/**/*.ts'],
+      }),
+    );
+
+    const initializeMock = vi.fn().mockResolvedValue({
+      externalStylesheets: new Map(),
+      templateUpdates: new Map([
+        [
+          encodeURIComponent('apps/my-app/src/app.component.ts@AppComponent'),
+          '/* rootDir hmr update */',
+        ],
+      ]),
+    });
+    const emitAffectedFilesMock = vi.fn().mockResolvedValue([
+      {
+        filename: testFile,
+        contents: 'compiled output',
+      },
+    ]);
+
+    createAngularCompilationMock.mockResolvedValue({
+      initialize: initializeMock,
+      update: vi.fn(),
+      diagnoseFiles: vi.fn().mockResolvedValue({ errors: [], warnings: [] }),
+      emitAffectedFiles: emitAffectedFilesMock,
+    });
+
+    const plugins = angularCompilationPlugin({
+      tsconfig: () => join(appDir, 'tsconfig.json'),
+      workspaceRoot: appDir,
+      inlineStylesExtension: 'css',
+      jit: false,
+      liveReload: true,
+      disableTypeChecking: true,
+      supportedBrowsers: ['safari 15'],
+      fileReplacements: [],
+      include: [],
+    });
+    const plugin = plugins.find(
+      (p) => p.name === '@analogjs/vite-plugin-angular-compilation-api',
+    )!;
+    const liveReload = plugins.find(
+      (p) => p.name === 'analogjs-live-reload-plugin',
+    )!;
+
+    await (plugin.config as any)(
+      { root: appDir, mode: 'development' },
+      { command: 'serve', mode: 'development' },
+    );
+    await (plugin.configResolved as any)({
+      cacheDir: join(appDir, '.vite'),
+      root: appDir,
+      mode: 'development',
+      build: {},
+      server: { hmr: true },
+      plugins: [],
+    });
+    await (plugin.buildStart as any).call({
+      addWatchFile: vi.fn(),
+      error: vi.fn(),
+      warn: vi.fn(),
+    });
+
+    const load =
+      typeof liveReload.load === 'function'
+        ? liveReload.load
+        : (liveReload.load as any).handler;
+    const request =
+      '\0file:///@ng/component?c=' +
+      encodeURIComponent('apps/my-app/src/app.component.ts@AppComponent');
+    expect(load(request, { ssr: true })).toBe('/* rootDir hmr update */');
   });
 
   it('serves emitted output for TypeScript files without Angular decorators', async () => {

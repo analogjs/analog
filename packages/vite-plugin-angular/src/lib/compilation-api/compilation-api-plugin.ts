@@ -14,6 +14,7 @@ import {
 import {
   createAngularBuildContext,
   isAngularBuildContext,
+  resolveHmrRootDirs,
   type AngularBuildContext,
   type AngularBuildContextOptions,
 } from '../angular-build-context.js';
@@ -286,6 +287,16 @@ export function compilationApiPlugin(
     }
 
     const resolvedTsConfigPath = ctx.resolveTsConfigPath();
+    const cached = ctx.tsconfigResolver.getCachedTsconfigOptions(
+      resolvedTsConfigPath,
+      config,
+    );
+    const hostCwd = ts.sys.getCurrentDirectory();
+    const templateUpdateRoot = resolveHmrRootDirs(
+      { rootDir: cached.options?.rootDir },
+      hostCwd,
+    )[0];
+    ctx.hmr.setRootDirs(resolveHmrRootDirs(cached.options, hostCwd));
     const compilationApiTsConfigPath = resolveCompilationApiTsConfigPath(
       resolvedTsConfigPath,
       config,
@@ -445,6 +456,7 @@ export function compilationApiPlugin(
 
     const templateUpdates = mapTemplateUpdatesToFiles(
       compilationResult.templateUpdates,
+      [templateUpdateRoot],
     );
     lastTemplateUpdates.clear();
     if (templateUpdates.size > 0) {
@@ -469,7 +481,10 @@ export function compilationApiPlugin(
       const normalizedFilename = normalizePath(file.filename);
       lastAffectedFiles.add(normalizedFilename);
       const updateFile = ctx.hmr.registerComponentPath(normalizedFilename);
-      const fileUpdates = templateUpdates.get(updateFile);
+      const matchedUpdateKey = templateUpdates.has(normalizedFilename)
+        ? normalizedFilename
+        : updateFile;
+      const fileUpdates = templateUpdates.get(matchedUpdateKey);
       const existingUpdates =
         outputFiles.get(normalizedFilename)?.hmrUpdateCodes;
       const mergedUpdates = fileUpdates?.size
@@ -477,7 +492,7 @@ export function compilationApiPlugin(
         : existingUpdates;
 
       if (fileUpdates?.size) {
-        recordedUpdateFiles.add(updateFile);
+        recordedUpdateFiles.add(matchedUpdateKey);
         lastTemplateUpdates.set(normalizedFilename, new Map(fileUpdates));
         for (const [className, code] of fileUpdates) {
           ctx.hmr.addClassName(normalizedFilename, className);

@@ -1773,6 +1773,62 @@ describe('mapTemplateUpdatesToFiles', () => {
       ]),
     );
   });
+
+  it('handles paths containing @ in directory names', () => {
+    const updates = mapTemplateUpdatesToFiles(
+      new Map([
+        [
+          encodeURIComponent('packages/@scope/ui/src/btn.ts@BtnComponent'),
+          'export default function BtnComponent_UpdateMetadata() {}',
+        ],
+      ]),
+    );
+
+    expect(
+      updates.get(
+        normalizePath(
+          path.resolve(process.cwd(), 'packages/@scope/ui/src/btn.ts'),
+        ),
+      ),
+    ).toEqual(
+      new Map([
+        [
+          'BtnComponent',
+          'export default function BtnComponent_UpdateMetadata() {}',
+        ],
+      ]),
+    );
+  });
+
+  it('resolves relative update paths against configured rootDirs instead of process.cwd()', () => {
+    const repoRoot = '/workspace/monorepo';
+    const updates = mapTemplateUpdatesToFiles(
+      new Map([
+        [
+          encodeURIComponent(
+            'apps/my-app/src/app/foo.component.ts@FooComponent',
+          ),
+          'export default function FooComponent_UpdateMetadata() {}',
+        ],
+      ]),
+      [repoRoot],
+    );
+
+    expect(
+      updates.get(
+        normalizePath(
+          path.resolve(repoRoot, 'apps/my-app/src/app/foo.component.ts'),
+        ),
+      ),
+    ).toEqual(
+      new Map([
+        [
+          'FooComponent',
+          'export default function FooComponent_UpdateMetadata() {}',
+        ],
+      ]),
+    );
+  });
 });
 
 describe('findTemplateOwnerModules', () => {

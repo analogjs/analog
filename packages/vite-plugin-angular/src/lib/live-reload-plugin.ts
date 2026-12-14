@@ -1,12 +1,13 @@
-import { resolve } from 'node:path';
 import { ServerResponse } from 'node:http';
-import { Connect, normalizePath, Plugin, ViteDevServer } from 'vite';
+import { Connect, Plugin, ViteDevServer } from 'vite';
 
 import {
   isAngularBuildContext,
+  resolveComponentFileCandidate,
   type AngularBuildContext,
 } from './angular-build-context.js';
 import { HmrUpdateResult } from './models.js';
+import { parseComponentUpdateId } from './utils/compilation-shared.js';
 import { debugHmr } from './utils/debug.js';
 
 const ANGULAR_COMPONENT_PREFIX = '/@ng/component';
@@ -18,7 +19,12 @@ export interface ComponentUpdates {
   classNames: Map<string, Set<string>>;
   fileEmitter: (file: string, className: string) => HmrUpdateResult | undefined;
   rootDir?: string;
-  resolveComponentFileId?: (fileId: string) => string;
+  rootDirs?: readonly string[];
+  resolveComponentFileId?: (
+    fileId: string,
+    className?: string,
+    isKnownCandidate?: (candidate: string) => boolean,
+  ) => string;
   hasPendingUpdate?: (fileId: string, className?: string) => boolean;
   getPendingUpdate?: (fileId: string, className: string) => string | undefined;
   deletePendingUpdate?: (fileId: string, className?: string) => void;
@@ -62,9 +68,32 @@ export function liveReloadPlugin(
         fileEmitter: () => undefined,
       });
 
-  const resolveFileId = (fileId: string): string =>
-    updates.resolveComponentFileId?.(fileId) ??
-    normalizePath(resolve(updates.rootDir ?? process.cwd(), fileId));
+  const resolveFileId = (
+    fileId: string,
+    className?: string,
+    server?: ViteDevServer,
+  ): string => {
+    const isKnownCandidate = server
+      ? (candidate: string) => !!server.moduleGraph.getModuleById(candidate)
+      : undefined;
+    if (updates.resolveComponentFileId) {
+      return updates.resolveComponentFileId(
+        fileId,
+        className,
+        isKnownCandidate,
+      );
+    }
+    const candidateRoots = updates.rootDirs?.length
+      ? updates.rootDirs
+      : [updates.rootDir ?? process.cwd()];
+    return resolveComponentFileCandidate(
+      fileId,
+      candidateRoots,
+      updates.classNames,
+      className,
+      isKnownCandidate,
+    );
+  };
 
   return {
     name: 'analogjs-live-reload-plugin',
@@ -125,9 +154,12 @@ export function liveReloadPlugin(
           data: { id?: string; message?: string; error?: boolean } | undefined,
         ) => {
           if (typeof data?.id === 'string') {
-            const [fileId, className] = decodeURIComponent(data.id).split('@');
+            const [fileId, className] = parseComponentUpdateId(data.id);
             if (fileId) {
-              updates.deletePendingUpdate?.(resolveFileId(fileId), className);
+              updates.deletePendingUpdate?.(
+                resolveFileId(fileId, className, server),
+                className || undefined,
+              );
             }
           }
 
@@ -183,8 +215,8 @@ export function liveReloadPlugin(
           return;
         }
 
-        const [fileId, className] = decodeURIComponent(componentId).split('@');
-        const resolvedId = resolveFileId(fileId);
+        const [fileId, className] = parseComponentUpdateId(componentId);
+        const resolvedId = resolveFileId(fileId, className, server);
         const moduleNode = server.moduleGraph.getModuleById(resolvedId);
         const knownClasses = updates.classNames.get(resolvedId);
         const hasPending = updates.hasPendingUpdate?.(resolvedId, className);
@@ -263,9 +295,8 @@ export function liveReloadPlugin(
             return;
           }
 
-          const [fileId, className] =
-            decodeURIComponent(componentId).split('@');
-          const resolvedId = resolveFileId(fileId);
+          const [fileId, className] = parseComponentUpdateId(componentId);
+          const resolvedId = resolveFileId(fileId, className);
           const pendingCode = updates.getPendingUpdate?.(resolvedId, className);
           if (pendingCode !== undefined) {
             return pendingCode;
