@@ -18,6 +18,7 @@ import {
 import {
   createAngularBuildContext,
   isAngularBuildContext,
+  resolveHmrRootDirs,
   type AngularBuildContext,
   type AngularBuildContextOptions,
 } from './angular-build-context.js';
@@ -527,6 +528,9 @@ export function ngtscCompilePlugin(
         augmentHostWithCaching(host, tsSourceFileCache);
       }
     }
+    ctx.hmr.setRootDirs(
+      resolveHmrRootDirs(tsCompilerOptions, host.getCurrentDirectory()),
+    );
 
     if (!jit) {
       const externalizeStyles = !!tsCompilerOptions['externalRuntimeStyles'];

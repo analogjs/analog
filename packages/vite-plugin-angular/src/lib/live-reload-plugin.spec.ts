@@ -20,6 +20,7 @@ import {
 import {
   createAngularBuildContext,
   createAngularHmrStore,
+  resolveHmrRootDirs,
 } from './angular-build-context.js';
 import { composeAngularPlugins } from './compose-angular-plugins.js';
 import {
@@ -351,6 +352,150 @@ describe('liveReloadPlugin middleware', () => {
     expect(configHook({ server: { hmr: false } })).toBeUndefined();
     expect(configHook({ define: { ngHmrMode: 'false' } })).toBeUndefined();
   });
+
+  it('parses component update ids containing @ in directory names', async () => {
+    const scopedFile = normalizePath(
+      resolve(rootDir, 'packages/@scope/ui/src/btn.ts'),
+    );
+    const updates = createAngularHmrStore(rootDir);
+    updates.addClassName(scopedFile, 'BtnComponent');
+    updates.setFileEmitter((file, className) =>
+      file === scopedFile && className === 'BtnComponent'
+        ? {
+            hmrUpdateCode:
+              'export default function BtnComponent_UpdateMetadata() {}',
+          }
+        : undefined,
+    );
+
+    const componentId = 'packages/@scope/ui/src/btn.ts@BtnComponent';
+    const middleware = mountMiddleware(updates, {
+      moduleGraph: new Map([[scopedFile, { lastInvalidationTimestamp: 1 }]]),
+    });
+    const { res, getBody } = createMockResponse();
+    const next = vi.fn();
+    await middleware(
+      {
+        url: `/@ng/component?c=${encodeURIComponent(componentId)}&t=1`,
+      } as Connect.IncomingMessage,
+      res as any,
+      next,
+    );
+
+    expect(next).not.toHaveBeenCalled();
+    expect(getBody()).toBe(
+      'export default function BtnComponent_UpdateMetadata() {}',
+    );
+
+    const plugin = liveReloadPlugin(updates);
+    const ssrCode = await (plugin.load as any).handler(
+      `\0file:///@ng/component?c=${encodeURIComponent(componentId)}&t=1`,
+      { ssr: true },
+    );
+    expect(ssrCode).toBe(
+      'export default function BtnComponent_UpdateMetadata() {}',
+    );
+  });
+
+  it('falls back to canonical absolute path for files outside rootDir or starting with ..', () => {
+    const updates = createAngularHmrStore('/Workspace/App');
+    updates.getCanonicalFileName = (file) => file.toLowerCase();
+
+    const outsideFile = normalizePath(resolve('/Workspace/External/Badge.ts'));
+    updates.addClassName(outsideFile, 'BadgeComponent');
+    updates.registerComponentPath(outsideFile);
+
+    expect(updates.toComponentUpdateIds(outsideFile)).toEqual([
+      `${outsideFile.toLowerCase()}@BadgeComponent`,
+    ]);
+    expect(
+      updates.resolveComponentFileId(
+        outsideFile.toLowerCase(),
+        'BadgeComponent',
+      ),
+    ).toBe(outsideFile);
+
+    const dotDotPrefixed = normalizePath(
+      resolve('/Workspace/App/..foo/Bar.ts'),
+    );
+    updates.addClassName(dotDotPrefixed, 'BarComponent');
+    updates.registerComponentPath(dotDotPrefixed);
+    expect(updates.toComponentUpdateIds(dotDotPrefixed)).toEqual([
+      `${dotDotPrefixed.toLowerCase()}@BarComponent`,
+    ]);
+  });
+
+  it('resolves multiple rootDirs, disambiguates by className, and normalizes Windows separators', async () => {
+    const appRoot = '/workspace/apps/my-app';
+    const sharedRoot = '/workspace/libs/shared';
+    const fallbackRoot = '/workspace';
+
+    expect(
+      resolveHmrRootDirs(
+        { rootDirs: [appRoot, sharedRoot], rootDir: fallbackRoot },
+        appRoot,
+      ),
+    ).toEqual([
+      normalizePath(resolve(appRoot)),
+      normalizePath(resolve(sharedRoot)),
+    ]);
+    expect(resolveHmrRootDirs({ rootDir: fallbackRoot }, appRoot)).toEqual([
+      normalizePath(resolve(fallbackRoot)),
+    ]);
+    expect(resolveHmrRootDirs({}, appRoot)).toEqual([
+      normalizePath(resolve(appRoot)),
+    ]);
+
+    const appButton = normalizePath(resolve(appRoot, 'src/Button.ts'));
+    const sharedButton = normalizePath(resolve(sharedRoot, 'src/Button.ts'));
+    const hmr = createAngularHmrStore(appRoot);
+    hmr.getCanonicalFileName = (file) => file.toLowerCase();
+    hmr.setRootDirs([appRoot, sharedRoot]);
+    hmr.addClassName(appButton, 'AppButton');
+    hmr.addClassName(sharedButton, 'SharedButton');
+    hmr.registerComponentPath(appButton);
+    hmr.registerComponentPath(sharedButton);
+    hmr.setFileEmitter((file, className) =>
+      file === sharedButton && className === 'SharedButton'
+        ? {
+            hmrUpdateCode:
+              'export default function SharedButton_UpdateMetadata() {}',
+          }
+        : undefined,
+    );
+
+    expect(hmr.toComponentUpdateIds(appButton)).toEqual([
+      'src/button.ts@AppButton',
+    ]);
+    expect(hmr.toComponentUpdateIds(sharedButton)).toEqual([
+      'src/button.ts@SharedButton',
+    ]);
+    expect(hmr.resolveComponentFileId('src/button.ts', 'AppButton')).toBe(
+      appButton,
+    );
+    expect(hmr.resolveComponentFileId('src/button.ts', 'SharedButton')).toBe(
+      sharedButton,
+    );
+    expect(hmr.toComponentUpdateIds(sharedButton)[0]).not.toContain('\\');
+
+    const middleware = mountMiddleware(hmr, {
+      moduleGraph: new Map([
+        [appButton, { lastInvalidationTimestamp: 1 }],
+        [sharedButton, { lastInvalidationTimestamp: 1 }],
+      ]),
+    });
+    const { res, getBody } = createMockResponse();
+    await middleware(
+      {
+        url: `/@ng/component?c=${encodeURIComponent('src/button.ts@SharedButton')}&t=1`,
+      } as Connect.IncomingMessage,
+      res as any,
+      vi.fn(),
+    );
+    expect(getBody()).toBe(
+      'export default function SharedButton_UpdateMetadata() {}',
+    );
+  });
 });
 
 describe('liveReload compiler integration', () => {
@@ -395,6 +540,7 @@ describe('liveReload compiler integration', () => {
       join(dir, 'tsconfig.app.json'),
       JSON.stringify({
         compilerOptions: {
+          rootDir: '.',
           target: 'ES2022',
           module: 'ES2022',
           moduleResolution: 'bundler',
@@ -944,6 +1090,106 @@ describe('liveReload compiler integration', () => {
       );
       expect(updatedCssRes.status).toBe(200);
       expect(await updatedCssRes.text()).toContain('color: green');
+    },
+    60_000,
+  );
+
+  it.each(['ngtsc', 'compilation-api'] as const)(
+    'resolves HMR component update ids relative to tsconfig rootDir when Vite runs from a nested app folder (%s)',
+    async (compilationBackend) => {
+      const repoRoot = mkdtempSync(
+        join(realpathSync(tmpdir()), 'analog-monorepo-hmr-'),
+      );
+      tempDirs.push(repoRoot);
+      symlinkSync(
+        resolve(import.meta.dirname, '../../../../node_modules'),
+        join(repoRoot, 'node_modules'),
+        'junction',
+      );
+
+      const appRoot = join(repoRoot, 'apps/my-app');
+      const componentFile = join(appRoot, 'src/app/foo.component.ts');
+      mkdirSync(join(appRoot, 'src/app'), { recursive: true });
+
+      writeFileSync(
+        join(repoRoot, 'tsconfig.base.json'),
+        JSON.stringify({
+          compilerOptions: {
+            rootDir: '.',
+          },
+        }),
+      );
+      writeFileSync(
+        join(appRoot, 'tsconfig.app.json'),
+        JSON.stringify({
+          extends: '../../tsconfig.base.json',
+          compilerOptions: {
+            target: 'ES2022',
+            module: 'ES2022',
+            moduleResolution: 'bundler',
+            experimentalDecorators: true,
+            strict: false,
+            skipLibCheck: true,
+            lib: ['ES2022', 'DOM'],
+          },
+          include: ['src/**/*.ts'],
+        }),
+      );
+      writeFileSync(
+        componentFile,
+        `
+          import { Component } from '@angular/core';
+          @Component({ selector: 'app-foo', standalone: true, template: '<div>Foo v1</div>' })
+          export class FooComponent {}
+        `,
+      );
+
+      const { server, origin } = await startServer(appRoot, {
+        compilationBackend,
+      });
+      const sentComponentIds = new Set<string>();
+      const origSend = server.ws.send.bind(server.ws);
+      server.ws.send = ((...args: Parameters<typeof server.ws.send>) => {
+        if (args[0] === 'angular:component-update' && args[1]?.id) {
+          sentComponentIds.add(decodeURIComponent(args[1].id));
+        }
+        return origSend(...args);
+      }) as typeof server.ws.send;
+
+      const initial = await server.transformRequest(
+        '/src/app/foo.component.ts',
+      );
+      expect(initial?.code).toContain('apps/my-app/src/app/foo.component.ts');
+
+      writeFileSync(
+        componentFile,
+        `
+          import { Component } from '@angular/core';
+          @Component({ selector: 'app-foo', standalone: true, template: '<div>Foo v2</div>' })
+          export class FooComponent {}
+        `,
+      );
+      server.watcher.emit('change', componentFile);
+      await vi.waitFor(
+        () => {
+          expect(sentComponentIds).toContain(
+            'apps/my-app/src/app/foo.component.ts@FooComponent',
+          );
+        },
+        { timeout: 5000 },
+      );
+
+      expect(sentComponentIds).not.toContain(
+        'src/app/foo.component.ts@FooComponent',
+      );
+
+      const hmrRes = await fetch(
+        `${origin}/@ng/component?c=${encodeURIComponent('apps/my-app/src/app/foo.component.ts@FooComponent')}&t=1`,
+      );
+      const hmrCode = await hmrRes.text();
+      expect(hmrRes.status).toBe(200);
+      expect(hmrCode).toContain('function FooComponent_UpdateMetadata');
+      expect(hmrCode).toContain('Foo v2');
     },
     60_000,
   );
