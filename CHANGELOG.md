@@ -1,3 +1,9 @@
+# [3.2.0-beta.1](https://github.com/analogjs/analog/compare/v3.1.1-beta.10...v3.2.0-beta.1) (2026-12-14)
+
+### Features
+
+- **vite-plugin-angular:** integrate async WasmCompiler support and optimize NGP plugin ([#3010](https://github.com/analogjs/analog/issues/3010)) ([d4a67f9](https://github.com/analogjs/analog/commit/d4a67f91bb32a768b38a58d53c2b99bb2bf081e3))
+
 ## [3.1.1-beta.10](https://github.com/analogjs/analog/compare/v3.1.1-beta.9...v3.1.1-beta.10) (2026-12-14)
 
 ### Bug Fixes
