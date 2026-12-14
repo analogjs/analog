@@ -1,3 +1,5 @@
+import { EventEmitter } from 'node:events';
+import { createError } from 'h3';
 import { describe, expect, it, vi } from 'vitest';
 import { createSsrStreamRenderer, ssrStreamRenderer } from './renderers';
 
@@ -49,7 +51,7 @@ describe('streaming prerender policy', () => {
     expect(state.close).toHaveBeenCalledOnce();
   });
 
-  it('forwards custom apiPrefix to the prerender stream renderer', async () => {
+  it('guards custom apiPrefix with 404 and buffers page HTML in the prerender stream renderer', async () => {
     const virtual = {
       '#ANALOG_SSR_RENDERER': createSsrStreamRenderer(false, '/services'),
     };
@@ -63,8 +65,48 @@ describe('streaming prerender policy', () => {
       },
       { virtual, prerender: { routes: ['/'] } },
     );
-    expect(state.virtual['#ANALOG_SSR_RENDERER']).toBe(
-      createSsrStreamRenderer(true, 'services'),
+
+    const render = vi.fn(
+      async () =>
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('<html>page</html>'));
+            controller.close();
+          },
+        }),
     );
+    const handler = new Function(
+      'createError',
+      'eventHandler',
+      'getResponseHeader',
+      'setResponseHeader',
+      'renderer',
+      'template',
+      state.virtual['#ANALOG_SSR_RENDERER']
+        .replace(/import[^;]+;/g, '')
+        .replace('export default', 'return'),
+    )(
+      createError,
+      (fn: unknown) => fn,
+      () => undefined,
+      () => undefined,
+      render,
+      '<app-root></app-root>',
+    );
+
+    await expect(
+      handler({
+        path: '/services/missing',
+        node: { req: { url: '/services/missing' }, res: new EventEmitter() },
+      }),
+    ).rejects.toMatchObject({ statusCode: 404 });
+    expect(render).not.toHaveBeenCalled();
+
+    const html = await handler({
+      path: '/dashboard',
+      node: { req: { url: '/dashboard' }, res: new EventEmitter() },
+    });
+    expect(html).toBe('<html>page</html>');
+    expect(render.mock.calls[0][2]).toMatchObject({ streaming: false });
   });
 });

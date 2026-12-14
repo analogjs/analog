@@ -865,6 +865,13 @@ function matchesRoutePrefix(
   if (!url) {
     return false;
   }
+  let end = routePrefix.length;
+  while (end > 1 && routePrefix[end - 1] === '/') {
+    end--;
+  }
+  const normalizedPrefix = routePrefix.slice(0, end);
   const pathname = url.split(/[?#]/, 1)[0];
-  return pathname === routePrefix || pathname.startsWith(`${routePrefix}/`);
+  return (
+    pathname === normalizedPrefix || pathname.startsWith(`${normalizedPrefix}/`)
+  );
 }

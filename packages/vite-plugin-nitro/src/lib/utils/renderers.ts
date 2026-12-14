@@ -17,7 +17,12 @@ function unmatchedServerRouteHelper(apiPrefix = '/api'): string {
   const normalized = normalizeApiPrefix(apiPrefix);
   return `function isUnmatchedServerRoute(url) {
   if (!url) return false;
-  const pathname = url.split(/[?#]/, 1)[0];
+  let pathname = url.split(/[?#]/, 1)[0];
+  try {
+    pathname = decodeURIComponent(pathname);
+  } catch {
+    // keep raw pathname when percent-encoding is malformed
+  }
   return (
     pathname === ${JSON.stringify(normalized)} ||
     pathname.startsWith(${JSON.stringify(`${normalized}/`)}) ||
@@ -38,7 +43,7 @@ import template from '#analog/index';
 ${unmatchedServerRouteHelper(apiPrefix)}
 
 export default eventHandler(async (event) => {
-  if (isUnmatchedServerRoute(event.node?.req?.url ?? event.path)) {
+  if (isUnmatchedServerRoute(event.path ?? event.node?.req?.url)) {
     throw createError({ statusCode: 404, statusMessage: 'Not Found' });
   }
 
@@ -73,7 +78,7 @@ import template from '#analog/index';
 ${unmatchedServerRouteHelper(apiPrefix)}
 
 export default eventHandler(async (event) => {
-  if (isUnmatchedServerRoute(event.node?.req?.url ?? event.path)) {
+  if (isUnmatchedServerRoute(event.path ?? event.node?.req?.url)) {
     throw createError({ statusCode: 404, statusMessage: 'Not Found' });
   }
 
@@ -147,7 +152,7 @@ import template from '#analog/index';
 ${unmatchedServerRouteHelper(apiPrefix)}
 
 export default eventHandler(async (event) => {
-  if (isUnmatchedServerRoute(event.node?.req?.url ?? event.path)) {
+  if (isUnmatchedServerRoute(event.path ?? event.node?.req?.url)) {
     throw createError({ statusCode: 404, statusMessage: 'Not Found' });
   }
 

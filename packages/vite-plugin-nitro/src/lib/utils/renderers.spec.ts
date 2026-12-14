@@ -68,13 +68,27 @@ describe('Nitro v2 renderers API prefix 404 guard', () => {
     '/api/',
     '/api/github-info',
     '/api/github-info?tab=stars',
+    '/%61pi/missing',
     '/api/_analog/pages/missing',
     '/_analog/fn/abc123',
+    '/%5Fanalog/fn/missing',
   ])('returns 404 instead of rendering SSR for unmatched %s', async (url) => {
     const { handler, renderer } = evaluateSsrRenderer();
 
     await expect(
-      handler({ node: { req: { url }, res: {} } }),
+      handler({ path: url, node: { req: { url }, res: {} } }),
+    ).rejects.toMatchObject({ statusCode: 404 });
+    expect(renderer).not.toHaveBeenCalled();
+  });
+
+  it('prefers Nitro router-normalized event.path over raw req.url', async () => {
+    const { handler, renderer } = evaluateSsrRenderer();
+
+    await expect(
+      handler({
+        path: '/api/missing',
+        node: { req: { url: '/%61pi/missing' }, res: {} },
+      }),
     ).rejects.toMatchObject({ statusCode: 404 });
     expect(renderer).not.toHaveBeenCalled();
   });
