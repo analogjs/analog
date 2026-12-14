@@ -9,6 +9,8 @@ describe('visitWorkspaceFiles', () => {
     const tree = new UnitTestTree(new HostTree());
     tree.create('/package.json', '{}');
     tree.create('/apps/app/src/app/app.config.ts', '');
+    tree.create('/src/app/pages/coverage/index.page.ts', '');
+    tree.create('/apps/coverage/project.json', '{}');
     tree.create('/.storybook/main.ts', '');
     tree.create('/node_modules/vite/package.json', '{}');
     tree.create('/apps/app/node_modules/.vite/deps.js', '');
@@ -25,7 +27,9 @@ describe('visitWorkspaceFiles', () => {
     expect(visited.sort()).toEqual([
       '/.storybook/main.ts',
       '/apps/app/src/app/app.config.ts',
+      '/apps/coverage/project.json',
       '/package.json',
+      '/src/app/pages/coverage/index.page.ts',
     ]);
   });
 
