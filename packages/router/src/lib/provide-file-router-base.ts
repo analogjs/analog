@@ -134,17 +134,17 @@ export function provideFileRouterWithRoutes(
     {
       provide: HTTP_ROOT_INTERCEPTOR_FNS,
       multi: true,
+      useValue: cookieInterceptor,
+    },
+    {
+      provide: HTTP_ROOT_INTERCEPTOR_FNS,
+      multi: true,
       useValue: requestContextInterceptor,
     },
     {
       provide: APP_BOOTSTRAP_LISTENER,
       multi: true,
       useFactory: deactivateTransferCacheWhenStable,
-    },
-    {
-      provide: HTTP_ROOT_INTERCEPTOR_FNS,
-      multi: true,
-      useValue: cookieInterceptor,
     },
     {
       provide: API_PREFIX,

@@ -46,14 +46,16 @@ export default defineEventHandler((event) => {
 
 ## Filtering in Middleware
 
-Middleware can only be applied to specific routes using filtering.
+Middleware can be scoped to specific routes by checking the normalized request pathname with `getRequestURL(event).pathname`:
 
 ```ts
-import { defineEventHandler, getCookie, sendRedirect } from 'h3';
+import { defineEventHandler, getCookie, getRequestURL, sendRedirect } from 'h3';
 
 export default defineEventHandler(async (event) => {
+  const { pathname } = getRequestURL(event);
+
   // Only execute for /admin routes
-  if (event.path.startsWith('/admin')) {
+  if (pathname.startsWith('/admin')) {
     const isLoggedIn = getCookie(event, 'authToken');
 
     // check auth and redirect
@@ -63,6 +65,16 @@ export default defineEventHandler(async (event) => {
   }
 });
 ```
+
+:::caution
+Do not rely on path-prefix middleware alone to protect sensitive data or mutations:
+
+- Pages with a `.server.ts` file serve `load` and `action` handlers through internal data endpoints outside the page's URL path, so a `pathname.startsWith('/admin')` check does not cover direct requests to those handlers.
+- Angular Router also supports auxiliary outlet URL syntax such as `/(admin)`, which resolves to `/admin` during rendering without starting with `/admin`.
+- Using `getRequestURL(event).pathname` instead of raw `event.path` avoids dot-segment bypasses (such as `/x/../admin` or `/%2e/admin`), but authorization should still be enforced directly inside your [server `load`](/docs/features/data-fetching/server-side-data-fetching#protecting-server-load-functions) and [form `action`](/docs/guides/forms#protecting-form-actions) handlers, API routes, and server functions.
+
+Analog forwards the incoming `Cookie` header to internal page endpoints during SSR so session checks in `load` work during both server rendering and client navigation.
+:::
 
 ## Accessing Environment Variables
 
