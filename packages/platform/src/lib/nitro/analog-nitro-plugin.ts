@@ -760,8 +760,16 @@ function serverFnIdPlugin(projectRoot: string): Plugin {
 
 const SERVER_FN_PREFIX = '/_analog/fn';
 
+function trimSlashes(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && value[start] === '/') start++;
+  while (end > start && value[end - 1] === '/') end--;
+  return value.slice(start, end);
+}
+
 function normalizeRoutePrefix(prefix: string, fallback: string): string {
-  const trimmed = prefix.replace(/^\/+|\/+$/g, '');
+  const trimmed = trimSlashes(prefix);
   return trimmed ? `/${trimmed}` : fallback;
 }
 
@@ -769,7 +777,7 @@ function normalizeBaseUrl(baseURL?: string): string {
   if (!baseURL || baseURL === '/') {
     return '/';
   }
-  const trimmed = baseURL.replace(/^\/+|\/+$/g, '');
+  const trimmed = trimSlashes(baseURL);
   return trimmed ? `/${trimmed}/` : '/';
 }
 
