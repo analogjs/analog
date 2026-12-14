@@ -1,3 +1,9 @@
+## [3.2.1-beta.1](https://github.com/analogjs/analog/compare/v3.2.0...v3.2.1-beta.1) (2026-12-14)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** resolve HMR component update ids relative to tsconfig rootDirs ([#3013](https://github.com/analogjs/analog/issues/3013)) ([06e0929](https://github.com/analogjs/analog/commit/06e0929ba1d8a300cae559e6b456a1ac85f47de1))
+
 # [3.2.0](https://github.com/analogjs/analog/compare/v3.1.0...v3.2.0) (2026-12-14)
 
 ### Bug Fixes
