@@ -42,9 +42,9 @@ import { devServerPlugin } from './plugins/dev-server-plugin.js';
 import { getMatchingContentFilesWithFrontMatter } from './utils/get-content-files.js';
 import { IncomingMessage, ServerResponse } from 'node:http';
 import {
-  ssrRenderer,
-  ssrStreamRenderer,
-  clientRenderer,
+  createSsrRenderer,
+  createSsrStreamRenderer,
+  createClientRenderer,
 } from './utils/renderers.js';
 import {
   expandRoutesWithLocales,
@@ -224,9 +224,9 @@ export function nitro(pluginOptions: NitroPluginOptions = {}): Plugin[] {
           handlers: [...pageHandlers, ...serverFnHandlers],
           virtual: {
             '#ANALOG_SSR_RENDERER': options?.experimental?.streaming
-              ? ssrStreamRenderer
-              : ssrRenderer,
-            '#ANALOG_CLIENT_RENDERER': clientRenderer,
+              ? createSsrStreamRenderer(false, apiPrefix)
+              : createSsrRenderer(apiPrefix),
+            '#ANALOG_CLIENT_RENDERER': createClientRenderer(apiPrefix),
             ...serverFnVirtual,
           },
         };
@@ -571,7 +571,7 @@ export function nitro(pluginOptions: NitroPluginOptions = {}): Plugin[] {
               res: ServerResponse,
               next: (error?: unknown) => void,
             ) => {
-              if (req.url?.startsWith(`${prefix}${apiPrefix}`)) {
+              if (matchesRoutePrefix(req.url, `${prefix}${apiPrefix}`)) {
                 apiHandler(req, res);
                 return;
               }
@@ -856,4 +856,15 @@ function withAnalogRouteRuleHeaders(nitroOptions: NitroConfig): NitroConfig {
   );
 
   return { ...nitroOptions, routeRules };
+}
+
+function matchesRoutePrefix(
+  url: string | undefined,
+  routePrefix: string,
+): boolean {
+  if (!url) {
+    return false;
+  }
+  const pathname = url.split(/[?#]/, 1)[0];
+  return pathname === routePrefix || pathname.startsWith(`${routePrefix}/`);
 }

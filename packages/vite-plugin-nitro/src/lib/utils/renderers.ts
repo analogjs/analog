@@ -1,11 +1,39 @@
-export const ssrRenderer = `
-import { eventHandler, getResponseHeader } from 'h3';
+const SERVER_FN_PREFIX = '/_analog/fn';
+
+function normalizeApiPrefix(apiPrefix = '/api'): string {
+  const trimmed = apiPrefix.replace(/^\/+|\/+$/g, '');
+  return trimmed ? `/${trimmed}` : '/api';
+}
+
+function unmatchedServerRouteHelper(apiPrefix = '/api'): string {
+  const normalized = normalizeApiPrefix(apiPrefix);
+  return `function isUnmatchedServerRoute(url) {
+  if (!url) return false;
+  const pathname = url.split(/[?#]/, 1)[0];
+  return (
+    pathname === ${JSON.stringify(normalized)} ||
+    pathname.startsWith(${JSON.stringify(`${normalized}/`)}) ||
+    pathname === ${JSON.stringify(SERVER_FN_PREFIX)} ||
+    pathname.startsWith(${JSON.stringify(`${SERVER_FN_PREFIX}/`)})
+  );
+}`;
+}
+
+export function createSsrRenderer(apiPrefix = '/api'): string {
+  return `
+import { createError, eventHandler, getResponseHeader } from 'h3';
 // @ts-ignore
 import renderer from '#analog/ssr';
 // @ts-ignore
 import template from '#analog/index';
 
+${unmatchedServerRouteHelper(apiPrefix)}
+
 export default eventHandler(async (event) => {
+  if (isUnmatchedServerRoute(event.node?.req?.url ?? event.path)) {
+    throw createError({ statusCode: 404, statusMessage: 'Not Found' });
+  }
+
   const noSSR = getResponseHeader(event, 'x-analog-no-ssr');
 
   if (noSSR === 'true') {
@@ -19,18 +47,28 @@ export default eventHandler(async (event) => {
 
   return html;
 });`;
+}
 
-export const ssrStreamRenderer: string = createSsrStreamRenderer();
+export const ssrRenderer: string = createSsrRenderer();
 
-export function createSsrStreamRenderer(prerender = false): string {
+export function createSsrStreamRenderer(
+  prerender = false,
+  apiPrefix = '/api',
+): string {
   return `
-import { eventHandler, getResponseHeader, setResponseHeader } from 'h3';
+import { createError, eventHandler, getResponseHeader, setResponseHeader } from 'h3';
 // @ts-ignore
 import renderer from '#analog/ssr';
 // @ts-ignore
 import template from '#analog/index';
 
+${unmatchedServerRouteHelper(apiPrefix)}
+
 export default eventHandler(async (event) => {
+  if (isUnmatchedServerRoute(event.node?.req?.url ?? event.path)) {
+    throw createError({ statusCode: 404, statusMessage: 'Not Found' });
+  }
+
   const noSSR = getResponseHeader(event, 'x-analog-no-ssr');
 
   if (noSSR === 'true') {
@@ -89,13 +127,25 @@ export default eventHandler(async (event) => {
 });`;
 }
 
-export const clientRenderer = `
-import { eventHandler } from 'h3';
+export const ssrStreamRenderer: string = createSsrStreamRenderer();
+
+export function createClientRenderer(apiPrefix = '/api'): string {
+  return `
+import { createError, eventHandler } from 'h3';
 
 // @ts-ignore
 import template from '#analog/index';
 
-export default eventHandler(async () => {
+${unmatchedServerRouteHelper(apiPrefix)}
+
+export default eventHandler(async (event) => {
+  if (isUnmatchedServerRoute(event.node?.req?.url ?? event.path)) {
+    throw createError({ statusCode: 404, statusMessage: 'Not Found' });
+  }
+
   return template;
 });
 `;
+}
+
+export const clientRenderer: string = createClientRenderer();

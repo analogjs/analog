@@ -48,4 +48,23 @@ describe('streaming prerender policy', () => {
     expect(virtual['#ANALOG_SSR_RENDERER']).toBe(ssrStreamRenderer);
     expect(state.close).toHaveBeenCalledOnce();
   });
+
+  it('forwards custom apiPrefix to the prerender stream renderer', async () => {
+    const virtual = {
+      '#ANALOG_SSR_RENDERER': createSsrStreamRenderer(false, '/services'),
+    };
+    state.virtual = virtual;
+    await buildServer(
+      {
+        ssr: true,
+        static: true,
+        apiPrefix: 'services',
+        experimental: { streaming: true },
+      },
+      { virtual, prerender: { routes: ['/'] } },
+    );
+    expect(state.virtual['#ANALOG_SSR_RENDERER']).toBe(
+      createSsrStreamRenderer(true, 'services'),
+    );
+  });
 });
