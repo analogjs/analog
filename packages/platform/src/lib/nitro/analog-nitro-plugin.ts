@@ -792,10 +792,16 @@ const SERVER_FN_PREFIX = ${JSON.stringify(SERVER_FN_PREFIX)};
 const BASE_URL = ${JSON.stringify(normalizedBaseUrl)};
 
 function isUnmatchedServerRoute(pathname) {
+  let decoded = pathname;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    // keep raw pathname when percent-encoding is malformed
+  }
   const path =
-    BASE_URL !== '/' && pathname.startsWith(BASE_URL)
-      ? pathname.slice(BASE_URL.length - 1)
-      : pathname;
+    BASE_URL !== '/' && decoded.startsWith(BASE_URL)
+      ? decoded.slice(BASE_URL.length - 1)
+      : decoded;
   return (
     path === API_PREFIX ||
     path.startsWith(API_PREFIX + '/') ||

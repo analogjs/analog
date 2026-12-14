@@ -633,8 +633,10 @@ describe('analogNitroPlugin', () => {
     it.each([
       '/api',
       '/api/github-info',
+      '/%61pi/missing',
       '/api/_analog/pages/missing',
       '/_analog/fn/abc123',
+      '/%5Fanalog/fn/missing',
     ])('returns 404 without invoking SSR for unmatched %s', async (path) => {
       const { render, fetch } = await createRenderer({});
 
