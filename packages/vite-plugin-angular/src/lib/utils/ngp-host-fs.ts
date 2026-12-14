@@ -20,6 +20,7 @@ export interface NgpHostFs {
   readLink(path: string): string | null;
   canonicalize(path: string): string | null;
   readDir(path: string): HostDirEntry[] | null;
+  clearCache?(): void;
 }
 
 const FILE: HostStat = { isFile: true, isDir: false, isSymlink: false };
@@ -94,6 +95,19 @@ export function fromWasmPath(path: string): string {
   );
 }
 
+function cachedLookup<T>(
+  cache: Map<string, T>,
+  key: string,
+  compute: () => T,
+): T {
+  if (cache.has(key)) {
+    return cache.get(key)!;
+  }
+  const value = compute();
+  cache.set(key, value);
+  return value;
+}
+
 /**
  * The disk, with each module of a source format served as a TypeScript file
  * named after it (`x.tsrx` as `x.tsrx.ts`) and the module itself hidden, so an
@@ -127,6 +141,16 @@ export function createNgpHostFs(
     programCode?.(`${canonicalPath(path)}.ts`) !== undefined;
   const encoder = new TextEncoder();
 
+  // Per-instance caches for disk metadata/realpath probes (`oxc_resolver`
+  // repeats the same stat/realpath checks across every module). Dynamic
+  // program/overlay lookups always take precedence; `clearCache()` evicts
+  // everything on filesystem changes or teardown.
+  const metadataCache = new Map<string, HostStat | null>();
+  const symlinkMetadataCache = new Map<string, HostStat | null>();
+  const readLinkCache = new Map<string, string | null>();
+  const canonicalizeCache = new Map<string, string | null>();
+  const readDirCache = new Map<string, HostDirEntry[] | null>();
+
   return {
     read(path) {
       const hostPath = fromWasmPath(path);
@@ -142,8 +166,10 @@ export function createNgpHostFs(
         return FILE;
       }
       if (isHidden(hostPath)) return null;
-      const stats = orNull(() => fs.statSync(hostPath));
-      return stats && toStat(stats);
+      return cachedLookup(metadataCache, hostPath, () => {
+        const stats = orNull(() => fs.statSync(hostPath));
+        return stats && toStat(stats);
+      });
     },
     symlinkMetadata(path) {
       const hostPath = fromWasmPath(path);
@@ -151,12 +177,17 @@ export function createNgpHostFs(
         return FILE;
       }
       if (isHidden(hostPath)) return null;
-      const stats = orNull(() => fs.lstatSync(hostPath));
-      return stats && toStat(stats);
+      return cachedLookup(symlinkMetadataCache, hostPath, () => {
+        const stats = orNull(() => fs.lstatSync(hostPath));
+        return stats && toStat(stats);
+      });
     },
     readLink(path) {
-      const target = orNull(() => fs.readlinkSync(fromWasmPath(path), 'utf-8'));
-      return target !== null ? toWasmPath(target) : null;
+      const hostPath = fromWasmPath(path);
+      return cachedLookup(readLinkCache, hostPath, () => {
+        const target = orNull(() => fs.readlinkSync(hostPath, 'utf-8'));
+        return target !== null ? toWasmPath(target) : null;
+      });
     },
     canonicalize(path) {
       const hostPath = fromWasmPath(path);
@@ -169,22 +200,36 @@ export function createNgpHostFs(
         return toWasmPath(overlay.path);
       }
       if (isHidden(hostPath)) return null;
-      const real = orNull(() => fs.realpathSync(hostPath));
-      return real && toWasmPath(real);
+      return cachedLookup(canonicalizeCache, hostPath, () => {
+        const real = orNull(() => fs.realpathSync(hostPath));
+        return real && toWasmPath(real);
+      });
     },
     readDir(path) {
       const hostPath = fromWasmPath(path);
-      const entries = orNull(() =>
-        fs.readdirSync(hostPath, { withFileTypes: true }),
+      const rawEntries = cachedLookup(readDirCache, hostPath, () => {
+        const entries = orNull(() =>
+          fs.readdirSync(hostPath, { withFileTypes: true }),
+        );
+        return (
+          entries &&
+          entries.map((entry) => ({ ...toStat(entry), name: entry.name }))
+        );
+      });
+      if (!rawEntries) return null;
+      if (!programCode) return rawEntries;
+      return rawEntries.map((entry) =>
+        isHidden(join(hostPath, entry.name))
+          ? { ...FILE, name: `${entry.name}.ts` }
+          : entry,
       );
-      return (
-        entries &&
-        entries.map((entry) =>
-          isHidden(join(hostPath, entry.name))
-            ? { ...FILE, name: `${entry.name}.ts` }
-            : { ...toStat(entry), name: entry.name },
-        )
-      );
+    },
+    clearCache() {
+      metadataCache.clear();
+      symlinkMetadataCache.clear();
+      readLinkCache.clear();
+      canonicalizeCache.clear();
+      readDirCache.clear();
     },
   };
 }

@@ -1,6 +1,7 @@
 import {
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -803,5 +804,283 @@ export function buildTypeCheckingConfig() {
 
     const transformed = (await server.transformRequest('/app.ts'))!;
     expect(transformed.code).toContain('fromNative = true');
+  });
+
+  it('deduplicates concurrent buildStart calls across shared plugin environments', async () => {
+    root = createTempDir('ngp-concurrent-buildstart-');
+    const compilerModulePath = resolve(root, 'concurrent-compiler.mjs');
+    const logPath = resolve(root, 'calls.log');
+    const appPath = resolve(root, 'app.ts');
+    const tsconfigPath = resolve(root, 'tsconfig.json');
+
+    writeFileSync(
+      tsconfigPath,
+      JSON.stringify({
+        compilerOptions: { strict: true, skipLibCheck: true, types: [] },
+        files: ['app.ts'],
+      }),
+    );
+    writeFileSync(appPath, 'export class App {}\n');
+    writeFileSync(logPath, '');
+    writeFileSync(
+      compilerModulePath,
+      `
+import { appendFileSync } from 'node:fs';
+const appFile = ${JSON.stringify(toWasmPath(appPath))};
+export async function createCompiler() {
+  appendFileSync(${JSON.stringify(logPath)}, 'create\\n');
+  await new Promise((r) => setTimeout(r, 25));
+  return {
+    async compile() {
+      return {
+        files: [
+          {
+            filePath: appFile,
+            code: 'export class App { static compiled = true; }\\n',
+            classes: [],
+          },
+        ],
+        emitFilter: { emitAll: true, emitted: [appFile], needsEmit: [appFile] },
+      };
+    },
+    emitHmrUpdateModule: async () => null,
+    updateFileContent: () => [appFile],
+    invalidateFiles: (updates) => updates.map((u) => u.filePath),
+    recordSuccessfulEmit() {},
+    close() {
+      appendFileSync(${JSON.stringify(logPath)}, 'close\\n');
+    },
+  };
+}
+`,
+    );
+
+    vi.stubEnv('ANALOG_NGP_COMPILER', compilerModulePath);
+    const config = await resolveConfig(
+      {
+        configFile: false,
+        root,
+        logLevel: 'silent',
+        plugins: angular({
+          compilation: 'ngp',
+          jit: false,
+          disableTypeChecking: true,
+          tsconfig: tsconfigPath,
+        }),
+      },
+      'build',
+    );
+    const plugin = config.plugins.find(
+      ({ name }) => name === '@analogjs/vite-plugin-angular-ngp',
+    )!;
+    const context = {
+      addWatchFile: vi.fn(),
+      resolve: vi.fn(async () => null),
+    };
+    const buildStart = (
+      plugin.buildStart as (...args: unknown[]) => unknown
+    ).bind(context);
+    const transformHook = plugin.transform as
+      | ((code: string, id: string) => unknown)
+      | { handler: (code: string, id: string) => unknown };
+    const transform = (
+      typeof transformHook === 'function'
+        ? transformHook
+        : transformHook.handler
+    ).bind(context);
+    const closeBundle = (
+      plugin.closeBundle as (...args: unknown[]) => unknown
+    ).bind(context);
+
+    await Promise.all([buildStart(), buildStart()]);
+    try {
+      const transformed = (await transform(
+        'export class App {}\n',
+        normalizePath(appPath),
+      )) as { code: string };
+      expect(transformed.code).toContain('compiled = true');
+    } finally {
+      await closeBundle();
+      await closeBundle();
+    }
+
+    const events = readFileSync(logPath, 'utf-8')
+      .trim()
+      .split('\n')
+      .filter(Boolean);
+    expect(events).toEqual(['create', 'close']);
+  });
+
+  it('invalidates only affected modules in moduleGraph on handleHotUpdate', async () => {
+    root = createTempDir('ngp-targeted-hmr-');
+    const compilerModulePath = resolve(root, 'targeted-compiler.mjs');
+    const aPath = resolve(root, 'a.ts');
+    const bPath = resolve(root, 'b.ts');
+    const tsconfigPath = resolve(root, 'tsconfig.json');
+
+    writeFileSync(
+      tsconfigPath,
+      JSON.stringify({
+        compilerOptions: { strict: true, skipLibCheck: true, types: [] },
+        files: ['a.ts', 'b.ts'],
+      }),
+    );
+    writeFileSync(aPath, 'export const a = "v1";\n');
+    writeFileSync(bPath, 'export const b = "untouched";\n');
+    writeFileSync(
+      compilerModulePath,
+      `
+import { readFileSync } from 'node:fs';
+const aHost = ${JSON.stringify(aPath)};
+const bHost = ${JSON.stringify(bPath)};
+const aWasm = ${JSON.stringify(toWasmPath(aPath))};
+const bWasm = ${JSON.stringify(toWasmPath(bPath))};
+export async function createCompiler() {
+  let dirty = new Set([aWasm, bWasm]);
+  const emitted = new Set();
+  return {
+    async compile() {
+      const needsEmit = [...dirty];
+      const files = [];
+      for (const [wasmPath, hostPath] of [[aWasm, aHost], [bWasm, bHost]]) {
+        files.push({
+          filePath: wasmPath,
+          code: readFileSync(hostPath, 'utf-8'),
+          classes: [],
+        });
+      }
+      dirty.clear();
+      return {
+        files,
+        emitFilter: { emitAll: false, emitted: [...emitted], needsEmit },
+      };
+    },
+    emitHmrUpdateModule: async () => null,
+    updateFileContent: (updates) => {
+      for (const u of updates) dirty.add(u.filePath);
+      return updates.map((u) => u.filePath);
+    },
+    invalidateFiles: (updates) => {
+      for (const u of updates) dirty.add(u.filePath);
+      return updates.map((u) => u.filePath);
+    },
+    recordSuccessfulEmit(paths) {
+      for (const p of paths) emitted.add(p);
+    },
+    close() {},
+  };
+}
+`,
+    );
+
+    vi.stubEnv('ANALOG_NGP_COMPILER', compilerModulePath);
+    server = await createServer({
+      configFile: false,
+      root,
+      logLevel: 'silent',
+      server: { middlewareMode: true, ws: false, watch: null },
+      optimizeDeps: { noDiscovery: true },
+      plugins: angular({
+        compilation: 'ngp',
+        jit: false,
+        disableTypeChecking: true,
+        tsconfig: tsconfigPath,
+      }),
+    });
+
+    const firstA = (await server.transformRequest('/a.ts'))!;
+    const firstB = (await server.transformRequest('/b.ts'))!;
+    expect(firstA.code).toContain('"v1"');
+    expect(firstB.code).toContain('"untouched"');
+
+    const clientGraph = server.environments.client.moduleGraph;
+    const modA = [
+      ...(clientGraph.getModulesByFile(normalizePath(aPath)) ?? []),
+    ][0];
+    const modB = [
+      ...(clientGraph.getModulesByFile(normalizePath(bPath)) ?? []),
+    ][0];
+    expect(modA?.transformResult).not.toBeNull();
+    expect(modB?.transformResult).not.toBeNull();
+    const warmResultB = modB!.transformResult;
+
+    const updatedA = 'export const a = "v2";\n';
+    writeFileSync(aPath, updatedA);
+    const plugin = server.config.plugins.find(
+      ({ name }) => name === '@analogjs/vite-plugin-angular-ngp',
+    )!;
+    await (plugin.handleHotUpdate as (ctx: unknown) => Promise<unknown>)({
+      file: normalizePath(aPath),
+      read: () => updatedA,
+      server,
+      modules: [],
+      timestamp: Date.now(),
+    });
+
+    expect(modA!.transformResult).toBeNull();
+    expect(modB!.transformResult).toBe(warmResultB);
+
+    const secondA = (await server.transformRequest('/a.ts'))!;
+    expect(secondA.code).toContain('"v2"');
+  });
+
+  it('caches disk metadata and directory lookups in createNgpHostFs until clearCache is called', () => {
+    root = createTempDir('ngp-host-fs-cache-');
+    const existingPath = resolve(root, 'existing.ts');
+    const addedPath = resolve(root, 'added.ts');
+    writeFileSync(existingPath, 'export const existing = 1;\n');
+
+    const overlays = new Map<string, string>();
+    const hostFs = createNgpHostFs(undefined, (path) => overlays.get(path));
+
+    expect(hostFs.metadata(toWasmPath(existingPath))).toEqual({
+      isFile: true,
+      isDir: false,
+      isSymlink: false,
+    });
+    expect(hostFs.metadata(toWasmPath(addedPath))).toBeNull();
+    expect(hostFs.canonicalize(toWasmPath(existingPath))).toBe(
+      toWasmPath(existingPath),
+    );
+    expect(
+      hostFs.readDir(toWasmPath(root))?.map((entry) => entry.name),
+    ).toEqual(['existing.ts']);
+
+    // Mutate disk without clearing cache: cached disk results persist
+    rmSync(existingPath);
+    writeFileSync(addedPath, 'export const added = 2;\n');
+    expect(hostFs.metadata(toWasmPath(existingPath))).toEqual({
+      isFile: true,
+      isDir: false,
+      isSymlink: false,
+    });
+    expect(hostFs.metadata(toWasmPath(addedPath))).toBeNull();
+    expect(
+      hostFs.readDir(toWasmPath(root))?.map((entry) => entry.name),
+    ).toEqual(['existing.ts']);
+
+    // Dynamic overlays always take precedence over cached disk misses
+    overlays.set(normalizePath(addedPath), 'export const overlay = true;\n');
+    expect(hostFs.metadata(toWasmPath(addedPath))).toEqual({
+      isFile: true,
+      isDir: false,
+      isSymlink: false,
+    });
+    expect(hostFs.canonicalize(toWasmPath(addedPath))).toBe(
+      toWasmPath(addedPath),
+    );
+    overlays.clear();
+
+    // Clearing the cache exposes the updated disk state
+    hostFs.clearCache?.();
+    expect(hostFs.metadata(toWasmPath(existingPath))).toBeNull();
+    expect(hostFs.metadata(toWasmPath(addedPath))).toEqual({
+      isFile: true,
+      isDir: false,
+      isSymlink: false,
+    });
+    expect(
+      hostFs.readDir(toWasmPath(root))?.map((entry) => entry.name),
+    ).toEqual(['added.ts']);
   });
 });
