@@ -78,7 +78,7 @@ export class TsconfigResolver {
     return this.includeCache;
   }
 
-  readAngularTsconfigConfiguration(
+  private readAngularTsconfigConfiguration(
     resolvedTsConfigPath: string,
     config: ResolvedConfig,
   ) {
@@ -133,7 +133,7 @@ export class TsconfigResolver {
   collectExpandedTsconfigRoots(
     resolvedTsConfigPath: string,
     config: ResolvedConfig,
-    visited = new Set<string>(),
+    visited: Set<string> = new Set<string>(),
   ): string[] {
     const normalizedTsConfigPath = normalizePath(resolvedTsConfigPath);
     if (visited.has(normalizedTsConfigPath)) {

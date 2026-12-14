@@ -114,7 +114,7 @@ export default defineConfig({
 });
 ```
 
-This plugin uses Nitro v2 and h3 v1. To use Nitro v3, import `nitro()` from `nitro/vite` instead; the config passed to it stays the same.
+This plugin uses Nitro v2 and h3 v1. To use Nitro v3, use the named import `import { nitro } from 'nitro/vite'` instead; the config passed to `nitro()` stays the same. See [Using Nitro v3](/docs/guides/migrating-v2-to-v3#using-nitro-v3) in the migration guide for setup details.
 
 ## Custom Source Root Directory
 

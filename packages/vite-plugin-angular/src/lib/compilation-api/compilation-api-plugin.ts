@@ -45,6 +45,7 @@ import {
   DiagnosticModes,
   injectViteIgnoreForHmrMetadata,
   mapTemplateUpdatesToFiles,
+  stripNonProgramTypeScript,
   toAngularCompilationFileReplacements,
 } from '../utils/compilation-shared.js';
 import {
@@ -888,7 +889,13 @@ export function compilationApiPlugin(
               `[@analogjs/vite-plugin-angular]: "${id}" contains Angular decorators but is not in the TypeScript program. ` +
                 `Ensure it is included in your tsconfig.`,
             );
+            return;
           }
+
+          if (this.environment?.name === 'nitro') {
+            return stripNonProgramTypeScript(code, id);
+          }
+
           return;
         }
 

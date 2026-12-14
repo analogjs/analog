@@ -14,6 +14,8 @@
  *     implementation, factory, and schema files are present.
  *   - Validates a set of package-specific required paths (e.g. migration JSON,
  *     FESM bundles, builder JS files).
+ *   - Type-checks the built Angular Vite plugin's main entry point under
+ *     strict NodeNext resolution.
  *
  * Usage:
  *   node tools/scripts/verify-package-artifacts.mts [package-name...]
@@ -25,6 +27,8 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve, dirname, relative, isAbsolute } from 'node:path';
 import { Console, Effect, Schema } from 'effect';
 import { parseSync } from 'oxc-parser';
+import ts from 'typescript';
+import { normalizePath } from 'vite';
 import {
   resolveCatalogReferences,
   hasUnresolvedCatalogReferences,
@@ -409,6 +413,46 @@ function validateExports(
   }
 }
 
+function validateVitePluginAngularTypes(
+  distDir: string,
+  errors: string[],
+): void {
+  // Resolve the package by its own name through dist/package.json's exports.
+  const entry = normalizePath(resolve(distDir, 'strict-consumer.mts'));
+  const source = `
+    import angular, { angularCompilationPlugin, type PluginOptions } from '@analogjs/vite-plugin-angular';
+
+    const options: PluginOptions = {};
+    angular(options);
+    angularCompilationPlugin();
+  `;
+  const options: ts.CompilerOptions = {
+    module: ts.ModuleKind.NodeNext,
+    moduleResolution: ts.ModuleResolutionKind.NodeNext,
+    strict: true,
+    exactOptionalPropertyTypes: true,
+    noUncheckedIndexedAccess: true,
+    verbatimModuleSyntax: true,
+    skipLibCheck: false,
+    noEmit: true,
+    types: ['node'],
+  };
+  const host = ts.createCompilerHost(options);
+  const getSourceFile = host.getSourceFile;
+  host.getSourceFile = (fileName, languageVersion, ...rest) =>
+    fileName === entry
+      ? ts.createSourceFile(fileName, source, languageVersion)
+      : getSourceFile(fileName, languageVersion, ...rest);
+
+  const program = ts.createProgram([entry], options, host);
+  const diagnostics = ts.getPreEmitDiagnostics(program);
+  if (diagnostics.length > 0) {
+    errors.push(
+      `Strict NodeNext import of the built plugin failed:\n${ts.formatDiagnostics(diagnostics, host).trimEnd()}`,
+    );
+  }
+}
+
 function validatePackage(packageName: string) {
   return Effect.gen(function* () {
     const config = packageConfigs[packageName];
@@ -471,6 +515,10 @@ function validatePackage(packageName: string) {
     );
 
     validateExports(config.packageJsonPath, packageJson, errors);
+
+    if (packageName === 'vite-plugin-angular') {
+      validateVitePluginAngularTypes(dirname(packageJsonPath), errors);
+    }
 
     for (const requiredPath of config.requiredPaths ?? []) {
       ensurePathExists(requiredPath, errors);

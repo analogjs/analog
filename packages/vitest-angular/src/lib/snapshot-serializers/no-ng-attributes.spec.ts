@@ -192,4 +192,30 @@ describe('no-ng-attributes snapshot serializer', () => {
       </body>
     `);
   });
+
+  it('cleans alpha-prefixed generated ids across for and aria-* attributes', () => {
+    const div = document.createElement('section');
+
+    div.setAttribute('for', 'cdk-drop-list-a20');
+    div.setAttribute('aria-owns', 'cdk-drop-list-a20');
+    div.setAttribute('aria-labelledby', 'cdk-drop-list-a20');
+    div.setAttribute('aria-controls', 'cdk-drop-list-a20');
+    div.setAttribute('aria-describedby', 'cdk-drop-list-a20');
+
+    expect(div).toMatchInlineSnapshot(`<section />`);
+  });
+
+  it('preserves third-party ids with trailing non-numeric suffixes', () => {
+    const div = document.createElement('section');
+
+    div.setAttribute('id', 'ngb-nav-3-panel');
+    div.setAttribute('aria-controls', 'ngb-nav-3-panel');
+
+    expect(div).toMatchInlineSnapshot(`
+      <section
+        aria-controls="ngb-nav-3-panel"
+        id="ngb-nav-3-panel"
+      />
+    `);
+  });
 });

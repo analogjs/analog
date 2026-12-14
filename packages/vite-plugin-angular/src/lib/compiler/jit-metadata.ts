@@ -7,6 +7,11 @@
  * Uses source-position slicing instead of AST getText() for speed.
  */
 import { FIELD_DECORATORS } from './constants.js';
+import {
+  type ClassRuntimeScope,
+  EMPTY_RUNTIME_SCOPE,
+  resolveCtorParamTypeRef,
+} from './runtime-scope.js';
 import { unwrapConstructorParam } from './utils.js';
 
 function getCallApi(call: any): { api: string; required: boolean } | null {
@@ -74,6 +79,7 @@ export function buildCtorParameters(
   classNode: any,
   sourceCode: string,
   typeOnlyImports: Set<string>,
+  scope: ClassRuntimeScope = EMPTY_RUNTIME_SCOPE,
 ): string | null {
   const ctor = findConstructor(classNode);
   if (!ctor) return null;
@@ -91,40 +97,26 @@ export function buildCtorParameters(
       actualParam?.typeAnnotation?.typeAnnotation ??
       param?.typeAnnotation?.typeAnnotation;
 
-    // Extract type name from annotation
-    let typeName: string | null = null;
-    if (typeAnn) {
-      if (typeAnn.type === 'TSTypeReference' && typeAnn.typeName) {
-        typeName =
-          typeAnn.typeName.name ??
-          sourceCode.slice(typeAnn.typeName.start, typeAnn.typeName.end);
-      } else if (typeAnn.type === 'TSUnionType') {
-        for (const t of typeAnn.types || []) {
-          if (t.type === 'TSTypeReference' && t.typeName) {
-            typeName =
-              t.typeName.name ??
-              sourceCode.slice(t.typeName.start, t.typeName.end);
-            break;
-          }
-        }
-      }
-    }
+    // Extract parameter decorators (may live on TSParameterProperty or the inner param)
+    const paramDecs: any[] = [
+      ...(param.decorators || []),
+      ...(param.type === 'TSParameterProperty' && param.parameter?.decorators
+        ? param.parameter.decorators
+        : []),
+    ];
+    // @Inject and @Attribute supply the token explicitly, so the parameter's
+    // type annotation may be an interface or type alias with no runtime value.
+    const hasExplicitToken = paramDecs.some((dec: any) => {
+      const name = dec.expression?.callee?.name;
+      return name === 'Inject' || name === 'Attribute';
+    });
 
-    // Extract parameter decorators (may live on TSParameterProperty or the param itself)
-    const paramDecs: any[] =
-      param.decorators ||
-      (param.type === 'TSParameterProperty'
-        ? param.parameter?.decorators
-        : undefined) ||
-      actualParam?.decorators ||
-      [];
-    // @Inject supplies the token, so its annotation may be an interface
-    // with no runtime value; referencing it would throw.
-    const hasInject = paramDecs.some(
-      (dec: any) => dec.expression?.callee?.name === 'Inject',
-    );
+    const typeName =
+      !hasExplicitToken && typeAnn
+        ? resolveCtorParamTypeRef(typeAnn, sourceCode, scope, typeOnlyImports)
+        : null;
 
-    if (typeName && !hasInject && !typeOnlyImports.has(typeName)) {
+    if (typeName) {
       parts.push(`type: ${typeName}`);
     } else {
       parts.push(`type: undefined`);

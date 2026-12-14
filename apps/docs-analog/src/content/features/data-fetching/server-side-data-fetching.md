@@ -40,6 +40,30 @@ export const load = definePageLoad({
 });
 ```
 
+## Protecting Server Load Functions
+
+Each `.server.ts` `load` function is invoked over HTTP during client-side navigation and can be requested directly. Always verify authentication and authorization inside `load` rather than relying solely on page-path middleware.
+
+During SSR, Analog automatically forwards the incoming request's `Cookie` header to internal page endpoints, so reading session cookies works for both server-side rendering and client navigation:
+
+```ts
+// src/app/pages/admin/index.server.ts
+import { PageServerLoad } from '@analogjs/router';
+import { createError, getCookie } from 'h3';
+
+export const load = async ({ event }: PageServerLoad) => {
+  const token = getCookie(event, 'authToken');
+
+  if (!token) {
+    throw createError({ statusCode: 401, statusMessage: 'Unauthorized' });
+  }
+
+  return {
+    // verify the session token and load protected data
+  };
+};
+```
+
 ## Injecting the Data
 
 Accessing the data fetched on the server can be done using the `injectLoad` function provided by `@analogjs/router`.

@@ -529,8 +529,14 @@ describe('analogNitroPlugin', () => {
   });
 
   describe('SSR renderer route rules', () => {
-    async function createRenderer(routeRules: Record<string, object>) {
-      const plugin = analogNitroPlugin({ workspaceRoot });
+    async function createRenderer(
+      routeRules: Record<string, object>,
+      options: { apiPrefix?: string; baseURL?: string } = {},
+    ) {
+      const plugin = analogNitroPlugin({
+        workspaceRoot,
+        apiPrefix: options.apiPrefix,
+      });
       callConfig(plugin, projectRoot, 'serve');
       const nitroMock: any = {
         options: {
@@ -541,6 +547,7 @@ describe('analogNitroPlugin', () => {
           virtual: {},
           renderer: {},
           routeRules,
+          baseURL: options.baseURL,
           dev: true,
         },
         hooks: { hook: vi.fn() },
@@ -621,6 +628,128 @@ describe('analogNitroPlugin', () => {
       ).waitUntil(task);
 
       expect(waitUntil).toHaveBeenCalledWith(task);
+    });
+
+    it.each([
+      '/api',
+      '/api/github-info',
+      '/%61pi/missing',
+      '/api/_analog/pages/missing',
+      '/_analog/fn/abc123',
+      '/%5Fanalog/fn/missing',
+    ])('returns 404 without invoking SSR for unmatched %s', async (path) => {
+      const { render, fetch } = await createRenderer({});
+
+      const { result } = await render(path);
+
+      expect(result).toBeInstanceOf(Response);
+      expect(result.status).toBe(404);
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it('still renders page routes sharing a prefix string with apiPrefix', async () => {
+      const { render, fetch } = await createRenderer({});
+
+      const { result } = await render('/api-docs');
+
+      expect(result).toBeInstanceOf(Response);
+      expect(result.status).toBe(200);
+      expect(fetch).toHaveBeenCalledOnce();
+    });
+
+    it('honors custom apiPrefix and baseURL in the 404 guard', async () => {
+      const { render, fetch } = await createRenderer(
+        {},
+        { apiPrefix: 'services', baseURL: '/docs/' },
+      );
+
+      expect((await render('/docs/services/missing')).result.status).toBe(404);
+      expect((await render('/services/missing')).result.status).toBe(404);
+      expect(fetch).not.toHaveBeenCalled();
+
+      expect((await render('/docs/services-guide')).result.status).toBe(200);
+      expect((await render('/docs/api/page')).result.status).toBe(200);
+      expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('guards production ssr: false client fallback against unmatched API routes', async () => {
+      const plugin = analogNitroPlugin({
+        workspaceRoot,
+        ssr: false,
+        apiPrefix: 'services',
+      });
+      callConfig(plugin, projectRoot, 'build');
+      callWriteBundle(plugin, 'client', {
+        'index.html': {
+          type: 'asset',
+          source: '<!doctype html><html><body>built</body></html>',
+        },
+      });
+      const nitroMock: any = {
+        options: {
+          rootDir: projectRoot,
+          buildDir: join(projectRoot, '.nitro'),
+          handlers: [],
+          scanDirs: [],
+          publicAssets: [],
+          virtual: {},
+          renderer: {},
+          output: { publicDir: join(projectRoot, 'dist/public') },
+          dev: false,
+        },
+        hooks: { hook: vi.fn() },
+      };
+      await (plugin as any).nitro.setup(nitroMock);
+
+      expect(nitroMock.options.renderer.handler).toBe(
+        '#analog/client-renderer',
+      );
+      const handler = runModule(
+        nitroMock.options.virtual['#analog/client-renderer'](),
+        { defineHandler: (fn: unknown) => fn },
+      );
+      const call = (path: string) =>
+        handler({
+          url: new URL(`http://localhost${path}`),
+          res: { headers: new Headers() },
+        });
+
+      const missingApi = await call('/services/missing');
+      expect(missingApi).toBeInstanceOf(Response);
+      expect(missingApi.status).toBe(404);
+      expect(await call('/services-docs')).toContain('built');
+    });
+
+    it('preserves a user-configured custom renderer handler in production ssr: false builds', async () => {
+      const plugin = analogNitroPlugin({ workspaceRoot, ssr: false });
+      callConfig(plugin, projectRoot, 'build');
+      const hookFn = vi.fn();
+      const nitroMock: any = {
+        options: {
+          rootDir: projectRoot,
+          buildDir: join(projectRoot, '.nitro'),
+          handlers: [],
+          scanDirs: [],
+          publicAssets: [],
+          virtual: {},
+          renderer: { handler: './src/server/custom-renderer.ts' },
+          output: { publicDir: join(projectRoot, 'dist/public') },
+          dev: false,
+        },
+        hooks: { hook: hookFn },
+      };
+      await (plugin as any).nitro.setup(nitroMock);
+
+      expect(nitroMock.options.renderer.handler).toBe(
+        './src/server/custom-renderer.ts',
+      );
+      expect(
+        nitroMock.options.virtual['#analog/client-renderer'],
+      ).toBeUndefined();
+      const prerenderHooks = hookFn.mock.calls.filter(
+        ([name]) => name === 'prerender:init',
+      );
+      expect(prerenderHooks).toHaveLength(0);
     });
   });
 

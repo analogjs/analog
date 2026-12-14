@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { parseSync } from 'oxc-parser';
 
 const createAngularCompilationMock = vi.fn();
 const preprocessCSSMock = vi.fn();
@@ -822,6 +823,84 @@ describe('angularCompilationPlugin', () => {
     await expect(
       (plugin.transform as any).handler.call(
         { warn, error: vi.fn() },
+        '@Component({ template: "" }) export class StrayComponent {}',
+        strayComponent,
+      ),
+    ).resolves.toBeUndefined();
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('contains Angular decorators'),
+    );
+  });
+
+  it('strips TypeScript for non-program files only in the nitro environment and preserves Angular decorator warnings', async () => {
+    const routeFile = join(tempRoot, 'src/server/routes/api/v1/hello.ts');
+    createAngularCompilationMock.mockResolvedValue({
+      initialize: vi.fn().mockResolvedValue({}),
+      diagnoseFiles: vi.fn().mockResolvedValue({ errors: [], warnings: [] }),
+      emitAffectedFiles: vi.fn().mockResolvedValue([]),
+    });
+
+    const plugin = getCompilerPlugin({
+      tsconfig: () => join(tempRoot, 'tsconfig.json'),
+      workspaceRoot: tempRoot,
+      inlineStylesExtension: 'css',
+      jit: false,
+      liveReload: true,
+      disableTypeChecking: true,
+      supportedBrowsers: ['safari 15'],
+      fileReplacements: [],
+      include: [],
+    });
+
+    await configure(plugin);
+    await (plugin.buildStart as any).call({
+      addWatchFile: vi.fn(),
+      error: vi.fn(),
+      warn: vi.fn(),
+    });
+
+    const source = [
+      `import { defineEventHandler } from 'nitro/h3';`,
+      `import type { ImportantType } from './important';`,
+      `import importantFunction from './important';`,
+      `export default defineEventHandler((): ImportantType => importantFunction());`,
+    ].join('\n');
+
+    const warn = vi.fn();
+    const nitroResult = await (plugin.transform as any).handler.call(
+      { warn, error: vi.fn(), environment: { name: 'nitro' } },
+      source,
+      routeFile,
+    );
+
+    expect(nitroResult).toBeDefined();
+    expect(nitroResult.code).not.toContain('import type');
+    expect(nitroResult.code).not.toContain('ImportantType');
+    expect(nitroResult.code).toContain('defineEventHandler');
+    expect(nitroResult.code).toContain('importantFunction');
+    expect(parseSync('hello.js', nitroResult.code).errors).toEqual([]);
+    expect(nitroResult.map).toBeDefined();
+    expect(warn).not.toHaveBeenCalled();
+
+    for (const envName of ['client', 'ssr', undefined] as const) {
+      await expect(
+        (plugin.transform as any).handler.call(
+          {
+            warn,
+            error: vi.fn(),
+            ...(envName ? { environment: { name: envName } } : {}),
+          },
+          source,
+          routeFile,
+        ),
+      ).resolves.toBeUndefined();
+    }
+    expect(warn).not.toHaveBeenCalled();
+
+    const strayComponent = join(tempRoot, 'stray.component.ts');
+    await expect(
+      (plugin.transform as any).handler.call(
+        { warn, error: vi.fn(), environment: { name: 'nitro' } },
         '@Component({ template: "" }) export class StrayComponent {}',
         strayComponent,
       ),

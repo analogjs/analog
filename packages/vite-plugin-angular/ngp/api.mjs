@@ -13,25 +13,238 @@ var __export = (target, all) => {
     __defProp(target, name, { get: all[name], enumerable: true });
 };
 
+// packages/compiler-cli/preprocessor/src/types.ts
+function isVirtualModuleRef(ref) {
+  return typeof ref !== "string" && ref.idKind === "virtual";
+}
+function unwrapPathModuleRef(ref, caller) {
+  if (typeof ref === "string") {
+    return ref;
+  }
+  if (ref.idKind === "virtual") {
+    throw new Error(`${caller} does not support virtual ModuleRef IDs`);
+  }
+  return ref.id;
+}
+function unwrapPathEntryPoints(entryPoints, caller) {
+  return entryPoints?.map((ref) => unwrapPathModuleRef(ref, caller));
+}
+var FileUpdateType;
+var init_types = __esm({
+  "packages/compiler-cli/preprocessor/src/types.ts"() {
+    FileUpdateType = /* @__PURE__ */ ((FileUpdateType2) => {
+      FileUpdateType2[FileUpdateType2["Created"] = 0] = "Created";
+      FileUpdateType2[FileUpdateType2["Deleted"] = 1] = "Deleted";
+      FileUpdateType2[FileUpdateType2["Changed"] = 2] = "Changed";
+      return FileUpdateType2;
+    })(FileUpdateType || {});
+  }
+});
+
 // packages/compiler-cli/preprocessor/src/analyzer_wasm.ts
 var analyzer_wasm_exports = {};
 __export(analyzer_wasm_exports, {
   WasmAnalyzer: () => WasmAnalyzer
 });
-var WasmAnalyzer;
+function invalidModuleFormat(format) {
+  if (format === void 0 || format === null || MODULE_FORMATS.has(format)) {
+    return null;
+  }
+  return `'format' must be one of ${[...MODULE_FORMATS].join(", ")}`;
+}
+function normalizeResolveResult(slot) {
+  const id = slot["id"];
+  if (typeof id !== "string") {
+    return "'id' must be a string";
+  }
+  const idKind = slot["idKind"];
+  if (idKind !== "path" && idKind !== "virtual") {
+    return "'idKind' must be 'path' or 'virtual'";
+  }
+  const external = slot["external"];
+  if (external !== void 0 && typeof external !== "boolean") {
+    return "'external' must be a boolean";
+  }
+  const code = slot["code"];
+  if (code !== void 0 && code !== null && typeof code !== "string") {
+    return "'code' must be a string";
+  }
+  const format = slot["format"];
+  const formatErr = invalidModuleFormat(format);
+  if (formatErr !== null) {
+    return formatErr;
+  }
+  const normalized = { id, idKind };
+  if (format !== void 0 && format !== null) {
+    normalized.format = format;
+  }
+  if (external !== void 0) {
+    normalized.external = external;
+  }
+  if (code !== void 0 && code !== null) {
+    normalized.code = code;
+  }
+  return normalized;
+}
+function normalizeResourceResolveResult(slot) {
+  const id = slot["id"];
+  if (typeof id !== "string") {
+    return "'id' must be a string";
+  }
+  const idKind = slot["idKind"];
+  if (idKind !== void 0 && idKind !== null && idKind !== "path" && idKind !== "virtual") {
+    return "'idKind' must be 'path' or 'virtual'";
+  }
+  const code = slot["code"];
+  if (code !== void 0 && code !== null && typeof code !== "string") {
+    return "'code' must be a string";
+  }
+  const normalized = { id };
+  if (idKind !== void 0 && idKind !== null) {
+    normalized.idKind = idKind;
+  }
+  if (code !== void 0 && code !== null) {
+    normalized.code = code;
+  }
+  return normalized;
+}
+function normalizeLoadResult(slot) {
+  const code = slot["code"];
+  if (typeof code !== "string") {
+    return "'code' must be a string";
+  }
+  const format = slot["format"];
+  const formatErr = invalidModuleFormat(format);
+  if (formatErr !== null) {
+    return formatErr;
+  }
+  const normalized = { code };
+  if (format !== void 0 && format !== null) {
+    normalized.format = format;
+  }
+  return normalized;
+}
+function checkedHostSlot(slot, label, index, normalize) {
+  if (slot === void 0 || slot === null) {
+    return null;
+  }
+  const invalid2 = (reason) => ({
+    error: `AnalyzerHost.${label} returned an invalid result at index ${index}: ${reason}`
+  });
+  if (typeof slot !== "object") {
+    return invalid2(`expected an object or null, got ${typeof slot}`);
+  }
+  const record = slot;
+  const error = record["error"];
+  if (error !== void 0) {
+    return typeof error === "string" ? { error } : invalid2("'error' must be a string");
+  }
+  const normalized = normalize(record);
+  return typeof normalized === "string" ? invalid2(normalized) : normalized;
+}
+async function settleHostSubBatch(requests, run3, label, normalize) {
+  if (requests.length === 0) {
+    return [];
+  }
+  try {
+    const results = await run3(requests);
+    if (!Array.isArray(results) || results.length !== requests.length) {
+      const error = `AnalyzerHost.${label} returned ${Array.isArray(results) ? results.length : typeof results} results for ${requests.length} requests`;
+      return requests.map(() => ({ error }));
+    }
+    return results.map(
+      (slot, index) => checkedHostSlot(slot, label, index, normalize)
+    );
+  } catch (err) {
+    const error = err instanceof Error ? err.message : String(err);
+    return requests.map(() => ({ error }));
+  }
+}
+async function resolveResourcesViaResolveFallback(host, requests) {
+  if (requests.length === 0) {
+    return [];
+  }
+  const isExplicit = (url) => url.startsWith("./") || url.startsWith("../") || url.startsWith("/");
+  const toResourceResult = (slot) => {
+    if (slot === null || "error" in slot) {
+      return slot;
+    }
+    const res = { id: slot.id, idKind: slot.idKind };
+    if (slot.code !== void 0) {
+      res.code = slot.code;
+    }
+    return res;
+  };
+  const firstReqs = requests.map((req) => ({
+    importer: req.containingFile,
+    specifier: isExplicit(req.url) ? req.url : `./${req.url}`,
+    kind: "import",
+    typeOnly: false
+  }));
+  const firstResults = await settleHostSubBatch(
+    firstReqs,
+    (reqs) => host.resolve(reqs),
+    "resolve",
+    normalizeResolveResult
+  );
+  const out = firstResults.map(toResourceResult);
+  const retryIndices = [];
+  const retryReqs = [];
+  for (let i = 0; i < requests.length; i++) {
+    if (out[i] === null && !isExplicit(requests[i].url)) {
+      retryIndices.push(i);
+      retryReqs.push({
+        importer: requests[i].containingFile,
+        specifier: requests[i].url,
+        kind: "import",
+        typeOnly: false
+      });
+    }
+  }
+  if (retryReqs.length > 0) {
+    const retryResults = await settleHostSubBatch(
+      retryReqs,
+      (reqs) => host.resolve(reqs),
+      "resolve",
+      normalizeResolveResult
+    );
+    for (let j = 0; j < retryIndices.length; j++) {
+      out[retryIndices[j]] = toResourceResult(retryResults[j]);
+    }
+  }
+  return out;
+}
+var MODULE_FORMATS, WasmAnalyzer;
 var init_analyzer_wasm = __esm({
   "packages/compiler-cli/preprocessor/src/analyzer_wasm.ts"() {
+    MODULE_FORMATS = /* @__PURE__ */ new Set([
+      "ts",
+      "tsx",
+      "dts",
+      "js",
+      "jsx"
+    ]);
     WasmAnalyzer = class {
       inner;
+      host;
       streams = /* @__PURE__ */ new Map();
       metadataRequests = /* @__PURE__ */ new Map();
+      resourceRequests = /* @__PURE__ */ new Map();
+      pendingHostBatches = 0;
       microtaskScheduled = false;
       pumpTimer = null;
-      constructor(inner) {
+      closed = false;
+      constructor(inner, options) {
+        if (options?.host && !(inner.provideHostResults ?? inner.provide_host_results)) {
+          throw new Error(
+            "WasmAnalyzer: 'host' requires an engine build with host request support, but this build does not export 'provideHostResults'"
+          );
+        }
         this.inner = inner;
+        this.host = options?.host;
       }
       hasActivePumpWork() {
-        if (this.metadataRequests.size > 0) {
+        if (this.metadataRequests.size > 0 || this.resourceRequests.size > 0) {
           return true;
         }
         for (const stream of this.streams.values()) {
@@ -48,18 +261,118 @@ var init_analyzer_wasm = __esm({
         }
       }
       schedulePump() {
-        if (this.microtaskScheduled) {
+        if (this.closed || this.microtaskScheduled) {
           return;
         }
         this.clearPumpTimer();
         this.microtaskScheduled = true;
         queueMicrotask(this.pumpLoop);
       }
+      async fulfilHostBatch(batchId, resolveReqs, resolveResourceReqs, loadReqs) {
+        const host = this.host;
+        let resolveResults;
+        let resolveResourceResults;
+        let loadResults;
+        if (!host) {
+          const noHost = { error: "No AnalyzerHost configured for hostRequests" };
+          resolveResults = resolveReqs.map(() => noHost);
+          resolveResourceResults = resolveResourceReqs.map(() => noHost);
+          loadResults = loadReqs.map(() => noHost);
+        } else {
+          const resolveResourcePromise = host.resolveResource ? settleHostSubBatch(
+            resolveResourceReqs,
+            (reqs) => host.resolveResource(reqs),
+            "resolveResource",
+            normalizeResourceResolveResult
+          ) : resolveResourcesViaResolveFallback(host, resolveResourceReqs);
+          [resolveResults, resolveResourceResults, loadResults] = await Promise.all([
+            settleHostSubBatch(
+              resolveReqs,
+              (reqs) => host.resolve(reqs),
+              "resolve",
+              normalizeResolveResult
+            ),
+            resolveResourcePromise,
+            settleHostSubBatch(loadReqs, (reqs) => host.load(reqs), "load", normalizeLoadResult)
+          ]);
+        }
+        this.pendingHostBatches--;
+        if (this.closed) {
+          return;
+        }
+        const payload = {
+          resolve: resolveResults,
+          load: loadResults
+        };
+        if (resolveResourceResults.length > 0) {
+          payload["resolveResource"] = resolveResourceResults;
+        }
+        try {
+          this.invoke(
+            this.inner.provideHostResults ?? this.inner.provide_host_results,
+            "provideHostResults",
+            batchId,
+            JSON.stringify(payload)
+          );
+        } catch (err) {
+          const wrapped = err instanceof Error ? err : new Error(String(err));
+          const abandoned = [...this.metadataRequests.keys(), ...this.resourceRequests.keys()];
+          for (const pending of this.metadataRequests.values()) {
+            pending.reject(wrapped);
+          }
+          this.metadataRequests.clear();
+          for (const pending of this.resourceRequests.values()) {
+            pending.reject(wrapped);
+          }
+          this.resourceRequests.clear();
+          for (const [streamId, stream] of this.streams) {
+            if (stream.ended) {
+              continue;
+            }
+            abandoned.push(streamId);
+            stream.ended = true;
+            stream.closedInEngine = true;
+            stream.error = wrapped;
+            if (stream.nextResolve) {
+              const resolve4 = stream.nextResolve;
+              stream.nextResolve = null;
+              resolve4(null);
+            }
+          }
+          this.abandonRequests(abandoned);
+          return;
+        }
+        if (this.hasActivePumpWork()) {
+          this.schedulePump();
+        }
+      }
       dispatchEvent(event) {
+        if (event.event === "hostRequests") {
+          this.pendingHostBatches++;
+          void this.fulfilHostBatch(
+            event.id,
+            event.resolve ?? [],
+            event.resolveResource ?? [],
+            event.load ?? []
+          );
+          return;
+        }
         if (event.event === "metadataResult") {
           const pending = this.metadataRequests.get(event.id);
           if (pending) {
             this.metadataRequests.delete(event.id);
+            if (event.error !== void 0) {
+              pending.reject(new Error(event.error));
+            } else {
+              pending.resolve(event.data ?? null);
+            }
+          }
+          return;
+        }
+        if (event.event === "resourceResult") {
+          const pending = this.resourceRequests.get(event.id);
+          if (pending) {
+            this.resourceRequests.delete(event.id);
             if (event.error !== void 0) {
               pending.reject(new Error(event.error));
             } else {
@@ -82,22 +395,27 @@ var init_analyzer_wasm = __esm({
           stream.error = new Error(event.error);
         }
         if (stream.nextResolve) {
-          const resolve3 = stream.nextResolve;
+          const resolve4 = stream.nextResolve;
           stream.nextResolve = null;
-          resolve3(null);
+          resolve4(null);
         }
       }
       pumpLoop = () => {
         this.microtaskScheduled = false;
         this.clearPumpTimer();
-        if (!this.hasActivePumpWork()) {
+        if (this.closed || !this.hasActivePumpWork()) {
           return;
         }
         const start = Date.now();
         let idleCount = 0;
+        let stalledOnHost = false;
         while (this.hasActivePumpWork() && Date.now() - start < 15) {
           const eventStr = this.inner.pump();
           if (!eventStr) {
+            if (this.pendingHostBatches > 0) {
+              stalledOnHost = true;
+              break;
+            }
             idleCount++;
             if (idleCount > 1e3) {
               break;
@@ -112,7 +430,7 @@ var init_analyzer_wasm = __esm({
             console.error("Failed to parse WASM pump event", e);
           }
         }
-        if (this.hasActivePumpWork() && !this.microtaskScheduled) {
+        if (this.hasActivePumpWork() && !stalledOnHost && !this.microtaskScheduled) {
           this.pumpTimer = setTimeout(this.pumpLoop, 0);
         }
       };
@@ -179,8 +497,8 @@ var init_analyzer_wasm = __esm({
             }
             const item = stream.queue.shift();
             if (item === void 0) {
-              await new Promise((resolve3) => {
-                stream.nextResolve = () => resolve3();
+              await new Promise((resolve4) => {
+                stream.nextResolve = () => resolve4();
               });
               continue;
             }
@@ -194,27 +512,64 @@ var init_analyzer_wasm = __esm({
         }
       }
       /**
-       * Unregisters stream `id` and drops the engine's receiver for it. Once a stream has ended
-       * the engine has already dropped the receiver, so `close_stream` does nothing then. If
-       * `close()` already cleared `streams` and freed `inner`, skip `close_stream` so cleanup does
-       * not touch the freed WASM handle. Older engine builds do not export `close_stream`; for those
-       * only the JS side is released.
+       * Unregisters stream `id` and drops the engine's receiver for it.
+       *
+       * What happens to a stream that had not ended depends on the analyzer. Without a `host`, the
+       * engine keeps analyzing and filling its caches; only the results go unobserved. With a
+       * `host`, the engine cancels the analysis and its pending host requests instead, so queries
+       * parked on host answers are not left behind for later requests to join. Batches already
+       * handed to the host still settle, and the engine ignores their results.
+       *
+       * Once a stream has ended the engine has already dropped the receiver, so `close_stream` does
+       * nothing then. If `close()` already cleared `streams` and freed `inner`, skip `close_stream`
+       * so cleanup does not touch the freed WASM handle. Older engine builds do not export
+       * `close_stream`; for those only the JS side is released.
        */
       releaseStream(id) {
-        if (!this.streams.delete(id)) {
+        const stream = this.streams.get(id);
+        if (!stream) {
           return;
         }
-        const close = this.inner.close_stream ?? this.inner.closeStream;
-        close?.call(this.inner, id);
+        this.streams.delete(id);
+        if (!stream.closedInEngine) {
+          const close = this.inner.close_stream ?? this.inner.closeStream;
+          close?.call(this.inner, id);
+        }
+        if (this.hasActivePumpWork()) {
+          this.schedulePump();
+        }
       }
-      async getMetadataForFile(filePath) {
+      /**
+       * Drops the engine's receivers for requests and unended streams that were aborted after
+       * `provideHostResults` failed.
+       *
+       * Closing both active stream IDs and metadata/resource request IDs ensures `active_stream_id` is
+       * cleared even when a stream consumer is paused at `yield`, so `cancel_current_analysis()`
+       * cancels all parked queries instead of leaving them stuck on the unanswered batch.
+       *
+       * Best effort: this runs right after the engine failed, and every caller already has that
+       * error.
+       */
+      abandonRequests(ids) {
+        const close = this.inner.close_stream ?? this.inner.closeStream;
+        if (!close) {
+          return;
+        }
+        try {
+          for (const id of ids) {
+            close.call(this.inner, id);
+          }
+        } catch {
+        }
+      }
+      async getMetadataForFile(file) {
         const id = this.invoke(
           this.inner.requestMetadata ?? this.inner.request_metadata,
           "requestMetadata",
-          JSON.stringify(filePath)
+          JSON.stringify(file)
         );
-        return new Promise((resolve3, reject) => {
-          this.metadataRequests.set(id, { resolve: resolve3, reject });
+        return new Promise((resolve4, reject) => {
+          this.metadataRequests.set(id, { resolve: resolve4, reject });
           this.schedulePump();
         });
       }
@@ -224,19 +579,26 @@ var init_analyzer_wasm = __esm({
           "updateFileContent",
           JSON.stringify(updates)
         );
+        if (this.hasActivePumpWork()) {
+          this.schedulePump();
+        }
         return JSON.parse(res);
       }
       async invalidateFiles(updates) {
         const stringNames = ["Created", "Deleted", "Changed"];
         const mapped = updates.map((u) => ({
           filePath: u.filePath,
-          updateType: typeof u.updateType === "number" ? stringNames[u.updateType] ?? u.updateType : u.updateType
+          updateType: typeof u.updateType === "number" ? stringNames[u.updateType] ?? u.updateType : u.updateType,
+          ...u.idKind !== void 0 ? { idKind: u.idKind } : {}
         }));
         const res = this.invoke(
           this.inner.invalidateFiles ?? this.inner.invalidate_files,
           "invalidateFiles",
           JSON.stringify(mapped)
         );
+        if (this.hasActivePumpWork()) {
+          this.schedulePump();
+        }
         return JSON.parse(res);
       }
       async setEntryPoints(entryPoints) {
@@ -245,6 +607,9 @@ var init_analyzer_wasm = __esm({
           "setEntryPoints",
           JSON.stringify(entryPoints)
         );
+        if (this.hasActivePumpWork()) {
+          this.schedulePump();
+        }
         return JSON.parse(res);
       }
       async clearResolutionCache() {
@@ -252,24 +617,73 @@ var init_analyzer_wasm = __esm({
           this.inner.clearResolutionCache ?? this.inner.clear_resolution_cache,
           "clearResolutionCache"
         );
+        if (this.hasActivePumpWork()) {
+          this.schedulePump();
+        }
         return JSON.parse(res);
       }
       async getTsFileForTemplate(templatePath) {
+        const arg = typeof templatePath === "string" ? templatePath : JSON.stringify(templatePath);
         const res = this.invoke(
           this.inner.getTsFileForTemplate ?? this.inner.get_ts_file_for_template,
           "getTsFileForTemplate",
-          templatePath
+          arg
         );
         return res ? JSON.parse(res) : null;
       }
       async getFileContent(filePath) {
-        return this.invoke(
-          this.inner.getFileContent ?? this.inner.get_file_content,
-          "getFileContent",
-          filePath
-        );
+        if (!this.host) {
+          return this.invoke(
+            this.inner.getFileContent ?? this.inner.get_file_content,
+            "getFileContent",
+            filePath
+          );
+        }
+        if (this.closed) {
+          throw new Error("WasmAnalyzer closed");
+        }
+        const lookupFn = this.inner.lookupHostFileContent ?? this.inner.lookup_host_file_content;
+        let id = filePath;
+        let external = false;
+        if (lookupFn) {
+          const lookup = JSON.parse(
+            this.invoke(lookupFn, "lookupHostFileContent", filePath)
+          );
+          if (lookup.code !== void 0) {
+            return lookup.code;
+          }
+          id = lookup.id;
+          external = lookup.external;
+        }
+        let results;
+        try {
+          results = await this.host.load([{ id, kind: "module", external }]);
+        } catch (e) {
+          throw e instanceof Error ? e : new Error(String(e));
+        }
+        if (!Array.isArray(results) || results.length !== 1) {
+          throw new Error(
+            `AnalyzerHost.load returned ${Array.isArray(results) ? results.length : typeof results} results for 1 request`
+          );
+        }
+        const slot = checkedHostSlot(results[0], "load", 0, normalizeLoadResult);
+        if (slot === null) {
+          throw new Error(`Module not found: ${id}`);
+        }
+        if ("error" in slot) {
+          throw new Error(slot.error);
+        }
+        return slot.code;
       }
       async readResource(containingFile, url) {
+        const requestResource = this.inner.requestResource ?? this.inner.request_resource;
+        if (requestResource) {
+          const id = this.invoke(requestResource, "requestResource", containingFile, url);
+          return new Promise((resolve4, reject) => {
+            this.resourceRequests.set(id, { resolve: resolve4, reject });
+            this.schedulePump();
+          });
+        }
         const res = this.invoke(
           this.inner.readResource ?? this.inner.read_resource,
           "readResource",
@@ -295,19 +709,24 @@ var init_analyzer_wasm = __esm({
         return raw ? JSON.parse(raw) : {};
       }
       close() {
+        this.closed = true;
         this.clearPumpTimer();
         const closeError = new Error("WasmAnalyzer closed");
         for (const pending of this.metadataRequests.values()) {
           pending.reject(closeError);
         }
         this.metadataRequests.clear();
+        for (const pending of this.resourceRequests.values()) {
+          pending.reject(closeError);
+        }
+        this.resourceRequests.clear();
         for (const stream of this.streams.values()) {
           stream.ended = true;
           stream.error = closeError;
           if (stream.nextResolve) {
-            const resolve3 = stream.nextResolve;
+            const resolve4 = stream.nextResolve;
             stream.nextResolve = null;
-            resolve3(null);
+            resolve4(null);
           }
         }
         this.streams.clear();
@@ -328,6 +747,7 @@ __export(analyzer_napi_exports, {
 var NapiAnalyzer;
 var init_analyzer_napi = __esm({
   "packages/compiler-cli/preprocessor/src/analyzer_napi.ts"() {
+    init_types();
     NapiAnalyzer = class {
       analyzer;
       constructor(analyzer) {
@@ -368,7 +788,8 @@ var init_analyzer_napi = __esm({
       analyzeOptimizedDelta() {
         return this.consumeIterator(this.analyzer.analyzeOptimizedDelta());
       }
-      async getMetadataForFile(filePath) {
+      async getMetadataForFile(file) {
+        const filePath = unwrapPathModuleRef(file, "NapiAnalyzer.getMetadataForFile");
         return this.analyzer.getMetadataForFile(filePath) ?? null;
       }
       async updateFileContent(updates) {
@@ -378,13 +799,16 @@ var init_analyzer_napi = __esm({
         return this.analyzer.invalidateFiles(updates);
       }
       async setEntryPoints(entryPoints) {
-        return this.analyzer.setEntryPoints(entryPoints);
+        return this.analyzer.setEntryPoints(
+          unwrapPathEntryPoints(entryPoints, "NapiAnalyzer.setEntryPoints")
+        );
       }
       async clearResolutionCache() {
         return this.analyzer.clearResolutionCache();
       }
       async getTsFileForTemplate(templatePath) {
-        return this.analyzer.getTsFileForTemplate(templatePath);
+        const path5 = unwrapPathModuleRef(templatePath, "NapiAnalyzer.getTsFileForTemplate");
+        return this.analyzer.getTsFileForTemplate(path5);
       }
       async getFileContent(filePath) {
         return this.analyzer.getFileContent(filePath);
@@ -489,8 +913,38 @@ import * as fs4 from "node:fs/promises";
 function toLoadAnalyzerOptions(tsconfigPathOrOptions, options = {}) {
   return typeof tsconfigPathOrOptions === "string" ? { ...options, tsconfigPath: tsconfigPathOrOptions } : tsconfigPathOrOptions;
 }
+function hasVirtualEntryPoints(options) {
+  return options.entryPoints?.some(isVirtualModuleRef) ?? false;
+}
+function validateLoaderOptions(options) {
+  if (options.backend === "native" && hasVirtualEntryPoints(options)) {
+    throw new Error(
+      "Virtual entryPoints cannot be used with backend: 'native'; virtual ModuleRef IDs require the 'wasm' backend"
+    );
+  }
+  if (!options.host) {
+    return;
+  }
+  if (options.backend === "native") {
+    throw new Error(
+      "'host' cannot be used with backend: 'native'; custom AnalyzerHost requires the 'wasm' backend"
+    );
+  }
+  const forbidden = [
+    ["tsconfigPath", options.tsconfigPath],
+    ["hostFs", options.hostFs],
+    ["defaultHost", options.defaultHost],
+    ["nodeModulesPathOverride", options.nodeModulesPathOverride],
+    ["allowedSources", options.allowedSources]
+  ];
+  for (const [name, value] of forbidden) {
+    if (value !== void 0) {
+      throw new Error(`'host' cannot be combined with '${name}'`);
+    }
+  }
+}
 function engineOptions(options) {
-  const { backend, nativeBinding, wasmBinding, hostFs, ngAnalyzeDir, useWasm, ...engine } = options;
+  const { backend, nativeBinding, wasmBinding, host, hostFs, ngAnalyzeDir, useWasm, ...engine } = options;
   return { ...engine, optimize: options.optimize ?? true };
 }
 function envFlag(name) {
@@ -528,19 +982,25 @@ async function existingPath(candidate) {
 }
 function requestedBackend(options) {
   if (options.backend) {
-    return options.backend;
+    return { backend: options.backend };
+  }
+  if (options.host) {
+    return { backend: "wasm", wasmRequiredBy: "'host'" };
+  }
+  if (hasVirtualEntryPoints(options)) {
+    return { backend: "wasm", wasmRequiredBy: "virtual 'entryPoints'" };
   }
   if (options.useWasm) {
-    return "wasm";
+    return { backend: "wasm" };
   }
   const fromEnv = process.env["NG_EXP_COMPILER_BACKEND"];
   if (fromEnv === "native" || fromEnv === "wasm") {
-    return fromEnv;
+    return { backend: fromEnv };
   }
   if (envFlag("NG_EXP_FORCE_WASM")) {
-    return "wasm";
+    return { backend: "wasm" };
   }
-  return null;
+  return { backend: null };
 }
 async function nativeCandidates(options) {
   const out = [];
@@ -568,21 +1028,19 @@ async function wasmCandidates(options) {
       out.push({ backend: "wasm", spec, origin });
     }
   };
-  const [ngAnalyzeWasmDirIndex, bundledWasm, bazelBinWasm, inRepoWasm] = await Promise.all([
+  const wasmBinRel = path4.join(
+    "packages",
+    "compiler-cli",
+    "preprocessor",
+    "ng-analyze",
+    "ng_analyze_wasm",
+    "ng_analyze_wasm.js"
+  );
+  const [ngAnalyzeWasmDirIndex, bundledWasm, bazelBinWasm, bazelOutWasm, inRepoWasm] = await Promise.all([
     options.ngAnalyzeDir ? existingPath(path4.join(options.ngAnalyzeDir, "..", "ng-analyze-wasm", "ng_analyze.js")) : null,
     existingPath(path4.resolve(SELF_DIR, "../ng-analyze/ng_analyze_wasm/ng_analyze_wasm.js")),
-    !IS_INSTALLED ? walkUpFor(
-      path4.join(
-        "dist",
-        "bin",
-        "packages",
-        "compiler-cli",
-        "preprocessor",
-        "ng-analyze",
-        "ng_analyze_wasm",
-        "ng_analyze_wasm.js"
-      )
-    ) : null,
+    !IS_INSTALLED ? walkUpFor(path4.join("dist", "bin", wasmBinRel)) : null,
+    !IS_INSTALLED ? walkUpFor(wasmBinRel) : null,
     !IS_INSTALLED ? walkUpFor(path4.join("ng-analyze-wasm", "ng_analyze.js")) : null
   ]);
   push(options.wasmBinding, "wasmBinding option");
@@ -590,6 +1048,7 @@ async function wasmCandidates(options) {
   push(ngAnalyzeWasmDirIndex, "ngAnalyzeDir option");
   push(bundledWasm, "bundled ng_analyze_wasm");
   push(bazelBinWasm, "bazel-bin ng_analyze_wasm");
+  push(bazelOutWasm, "bazel-out ng_analyze_wasm");
   push("ng-exp-compiler-arch-wasm", "ng-exp-compiler-arch-wasm package");
   push(inRepoWasm, "in-repo ng-analyze-wasm/");
   return out;
@@ -609,8 +1068,16 @@ async function constructNative(spec, options) {
       `'${spec}' does not export an 'Analyzer' constructor (${describeExports(mod)})`
     );
   }
+  const rawEngine = engineOptions(options);
+  const nativeOptions = {
+    ...rawEngine,
+    entryPoints: unwrapPathEntryPoints(
+      rawEngine.entryPoints,
+      "createAnalyzer (native backend)"
+    )
+  };
   const { NapiAnalyzer: NapiAnalyzer2 } = await Promise.resolve().then(() => (init_analyzer_napi(), analyzer_napi_exports));
-  return new NapiAnalyzer2(new Analyzer(engineOptions(options)));
+  return new NapiAnalyzer2(new Analyzer(nativeOptions));
 }
 async function constructWasm(spec, options) {
   const mod = requireFromHere(spec);
@@ -621,6 +1088,15 @@ async function constructWasm(spec, options) {
     );
   }
   const { WasmAnalyzer: WasmAnalyzer2 } = await Promise.resolve().then(() => (init_analyzer_wasm(), analyzer_wasm_exports));
+  if (options.host) {
+    const inner2 = new Inner(JSON.stringify(engineOptions(options)), void 0, true);
+    try {
+      return new WasmAnalyzer2(inner2, { host: options.host });
+    } catch (error) {
+      inner2.free();
+      throw error;
+    }
+  }
   let hostFs = options.hostFs;
   if (hostFs === void 0) {
     const { createNodeHostFs: createNodeHostFs2 } = await Promise.resolve().then(() => (init_wasm_host_fs(), wasm_host_fs_exports));
@@ -633,7 +1109,7 @@ function hostDescription() {
   const parts = [`${process.platform}/${process.arch}`, `node ${process.version}`];
   return parts.join(", ");
 }
-function noAnalyzerError(attempts, strict) {
+function noAnalyzerError(attempts, strict, wasmRequiredBy) {
   const lines = attempts.map(({ candidate, error: error2 }, i) => {
     const reason = error2 instanceof Error ? error2.message.split("\n")[0] : String(error2);
     return `  ${i + 1}. ${candidate.backend.padEnd(6)} ${candidate.spec}
@@ -642,7 +1118,7 @@ function noAnalyzerError(attempts, strict) {
   });
   const detail = attempts.length > 0 ? `Tried, in order:
 ${lines.join("\n")}` : "No candidate engines were available to try.";
-  const remedy = strict ? "A specific backend was requested, so no fallback was attempted. Unset NG_EXP_COMPILER_BACKEND / NG_EXP_FORCE_WASM (or drop the `backend` option) to allow fallback." : [
+  const remedy = wasmRequiredBy ? `${wasmRequiredBy} requires the 'wasm' backend, so native N-API fallback is unavailable. Install a compatible ng-exp-compiler-arch-wasm package or pass options.wasmBinding.` : strict ? "A specific backend was requested, so no fallback was attempted. Unset NG_EXP_COMPILER_BACKEND / NG_EXP_FORCE_WASM (or drop the `backend` option) to allow fallback." : [
     "The engines ship as optionalDependencies. Package managers skip optional",
     "dependencies when installed with --omit=optional / --no-optional, or when a",
     "lockfile was generated on a different platform (npm/cli#4828).",
@@ -671,7 +1147,8 @@ Set NG_EXP_DEBUG_LOADER=1 for the full resolution trace.`
 }
 async function loadAnalyzerWithInfo(tsconfigPathOrOptions, maybeOptions) {
   const options = toLoadAnalyzerOptions(tsconfigPathOrOptions, maybeOptions);
-  const requested = requestedBackend(options);
+  validateLoaderOptions(options);
+  const { backend: requested, wasmRequiredBy } = requestedBackend(options);
   const candidates = requested === "wasm" ? await wasmCandidates(options) : requested === "native" ? await nativeCandidates(options) : [...await nativeCandidates(options), ...await wasmCandidates(options)];
   debugLog(
     `backend=${requested ?? "auto"} installed=${IS_INSTALLED} candidates=${candidates.length}`
@@ -688,7 +1165,7 @@ async function loadAnalyzerWithInfo(tsconfigPathOrOptions, maybeOptions) {
       attempts.push({ candidate, error });
     }
   }
-  throw noAnalyzerError(attempts, requested !== null);
+  throw noAnalyzerError(attempts, requested !== null, wasmRequiredBy);
 }
 async function loadAnalyzer(tsconfigPathOrOptions, maybeOptions) {
   const { analyzer } = await loadAnalyzerWithInfo(
@@ -699,6 +1176,7 @@ async function loadAnalyzer(tsconfigPathOrOptions, maybeOptions) {
 var SELF_DIR, requireFromHere, IS_INSTALLED, MAX_WALK_UP;
 var init_analyzer_loader = __esm({
   "packages/compiler-cli/preprocessor/src/analyzer_loader.ts"() {
+    init_types();
     SELF_DIR = path4.dirname(fileURLToPath(import.meta.url));
     requireFromHere = createRequire(import.meta.url);
     IS_INSTALLED = SELF_DIR.split(path4.sep).includes("node_modules");
@@ -706,128 +1184,9 @@ var init_analyzer_loader = __esm({
   }
 });
 
-// packages/compiler-cli/preprocessor/src/error_code.ts
-var ErrorCode = /* @__PURE__ */ ((ErrorCode2) => {
-  ErrorCode2[ErrorCode2["DECORATOR_ARG_NOT_LITERAL"] = -1001] = "DECORATOR_ARG_NOT_LITERAL";
-  ErrorCode2[ErrorCode2["DECORATOR_ARITY_WRONG"] = 1002] = "DECORATOR_ARITY_WRONG";
-  ErrorCode2[ErrorCode2["DECORATOR_NOT_CALLED"] = 1003] = "DECORATOR_NOT_CALLED";
-  ErrorCode2[ErrorCode2["DECORATOR_UNEXPECTED"] = 1005] = "DECORATOR_UNEXPECTED";
-  ErrorCode2[ErrorCode2["DECORATOR_COLLISION"] = 1006] = "DECORATOR_COLLISION";
-  ErrorCode2[ErrorCode2["VALUE_HAS_WRONG_TYPE"] = 1010] = "VALUE_HAS_WRONG_TYPE";
-  ErrorCode2[ErrorCode2["VALUE_NOT_LITERAL"] = 1011] = "VALUE_NOT_LITERAL";
-  ErrorCode2[ErrorCode2["DUPLICATE_DECORATED_PROPERTIES"] = 1012] = "DUPLICATE_DECORATED_PROPERTIES";
-  ErrorCode2[ErrorCode2["INITIALIZER_API_WITH_DISALLOWED_DECORATOR"] = 1050] = "INITIALIZER_API_WITH_DISALLOWED_DECORATOR";
-  ErrorCode2[ErrorCode2["INITIALIZER_API_DECORATOR_METADATA_COLLISION"] = 1051] = "INITIALIZER_API_DECORATOR_METADATA_COLLISION";
-  ErrorCode2[ErrorCode2["INITIALIZER_API_NO_REQUIRED_FUNCTION"] = 1052] = "INITIALIZER_API_NO_REQUIRED_FUNCTION";
-  ErrorCode2[ErrorCode2["INITIALIZER_API_DISALLOWED_MEMBER_VISIBILITY"] = 1053] = "INITIALIZER_API_DISALLOWED_MEMBER_VISIBILITY";
-  ErrorCode2[ErrorCode2["DUPLICATE_BINDING_NAME"] = 1054] = "DUPLICATE_BINDING_NAME";
-  ErrorCode2[ErrorCode2["INCORRECTLY_DECLARED_ON_STATIC_MEMBER"] = 1100] = "INCORRECTLY_DECLARED_ON_STATIC_MEMBER";
-  ErrorCode2[ErrorCode2["COMPONENT_MISSING_TEMPLATE"] = 2001] = "COMPONENT_MISSING_TEMPLATE";
-  ErrorCode2[ErrorCode2["PIPE_MISSING_NAME"] = 2002] = "PIPE_MISSING_NAME";
-  ErrorCode2[ErrorCode2["PARAM_MISSING_TOKEN"] = -2003] = "PARAM_MISSING_TOKEN";
-  ErrorCode2[ErrorCode2["DIRECTIVE_MISSING_SELECTOR"] = 2004] = "DIRECTIVE_MISSING_SELECTOR";
-  ErrorCode2[ErrorCode2["UNDECORATED_PROVIDER"] = 2005] = "UNDECORATED_PROVIDER";
-  ErrorCode2[ErrorCode2["DIRECTIVE_INHERITS_UNDECORATED_CTOR"] = 2006] = "DIRECTIVE_INHERITS_UNDECORATED_CTOR";
-  ErrorCode2[ErrorCode2["UNDECORATED_CLASS_USING_ANGULAR_FEATURES"] = 2007] = "UNDECORATED_CLASS_USING_ANGULAR_FEATURES";
-  ErrorCode2[ErrorCode2["COMPONENT_RESOURCE_NOT_FOUND"] = 2008] = "COMPONENT_RESOURCE_NOT_FOUND";
-  ErrorCode2[ErrorCode2["COMPONENT_INVALID_SHADOW_DOM_SELECTOR"] = -2009] = "COMPONENT_INVALID_SHADOW_DOM_SELECTOR";
-  ErrorCode2[ErrorCode2["COMPONENT_NOT_STANDALONE"] = 2010] = "COMPONENT_NOT_STANDALONE";
-  ErrorCode2[ErrorCode2["COMPONENT_IMPORT_NOT_STANDALONE"] = 2011] = "COMPONENT_IMPORT_NOT_STANDALONE";
-  ErrorCode2[ErrorCode2["COMPONENT_UNKNOWN_IMPORT"] = 2012] = "COMPONENT_UNKNOWN_IMPORT";
-  ErrorCode2[ErrorCode2["HOST_DIRECTIVE_INVALID"] = 2013] = "HOST_DIRECTIVE_INVALID";
-  ErrorCode2[ErrorCode2["HOST_DIRECTIVE_NOT_STANDALONE"] = 2014] = "HOST_DIRECTIVE_NOT_STANDALONE";
-  ErrorCode2[ErrorCode2["HOST_DIRECTIVE_COMPONENT"] = 2015] = "HOST_DIRECTIVE_COMPONENT";
-  ErrorCode2[ErrorCode2["INJECTABLE_INHERITS_INVALID_CONSTRUCTOR"] = 2016] = "INJECTABLE_INHERITS_INVALID_CONSTRUCTOR";
-  ErrorCode2[ErrorCode2["HOST_DIRECTIVE_UNDEFINED_BINDING"] = 2017] = "HOST_DIRECTIVE_UNDEFINED_BINDING";
-  ErrorCode2[ErrorCode2["HOST_DIRECTIVE_CONFLICTING_ALIAS"] = 2018] = "HOST_DIRECTIVE_CONFLICTING_ALIAS";
-  ErrorCode2[ErrorCode2["HOST_DIRECTIVE_MISSING_REQUIRED_BINDING"] = 2019] = "HOST_DIRECTIVE_MISSING_REQUIRED_BINDING";
-  ErrorCode2[ErrorCode2["CONFLICTING_INPUT_TRANSFORM"] = 2020] = "CONFLICTING_INPUT_TRANSFORM";
-  ErrorCode2[ErrorCode2["COMPONENT_INVALID_STYLE_URLS"] = 2021] = "COMPONENT_INVALID_STYLE_URLS";
-  ErrorCode2[ErrorCode2["COMPONENT_UNKNOWN_DEFERRED_IMPORT"] = 2022] = "COMPONENT_UNKNOWN_DEFERRED_IMPORT";
-  ErrorCode2[ErrorCode2["NON_STANDALONE_NOT_ALLOWED"] = 2023] = "NON_STANDALONE_NOT_ALLOWED";
-  ErrorCode2[ErrorCode2["COMPONENT_ANIMATIONS_CONFLICT"] = 2027] = "COMPONENT_ANIMATIONS_CONFLICT";
-  ErrorCode2[ErrorCode2["SERVICE_CONSTRUCTOR_DI"] = 2028] = "SERVICE_CONSTRUCTOR_DI";
-  ErrorCode2[ErrorCode2["SYMBOL_NOT_EXPORTED"] = 3001] = "SYMBOL_NOT_EXPORTED";
-  ErrorCode2[ErrorCode2["IMPORT_CYCLE_DETECTED"] = -3003] = "IMPORT_CYCLE_DETECTED";
-  ErrorCode2[ErrorCode2["IMPORT_GENERATION_FAILURE"] = 3004] = "IMPORT_GENERATION_FAILURE";
-  ErrorCode2[ErrorCode2["CONFIG_FLAT_MODULE_NO_INDEX"] = 4001] = "CONFIG_FLAT_MODULE_NO_INDEX";
-  ErrorCode2[ErrorCode2["CONFIG_STRICT_TEMPLATES_IMPLIES_FULL_TEMPLATE_TYPECHECK"] = 4002] = "CONFIG_STRICT_TEMPLATES_IMPLIES_FULL_TEMPLATE_TYPECHECK";
-  ErrorCode2[ErrorCode2["CONFIG_EXTENDED_DIAGNOSTICS_IMPLIES_STRICT_TEMPLATES"] = 4003] = "CONFIG_EXTENDED_DIAGNOSTICS_IMPLIES_STRICT_TEMPLATES";
-  ErrorCode2[ErrorCode2["CONFIG_EXTENDED_DIAGNOSTICS_UNKNOWN_CATEGORY_LABEL"] = 4004] = "CONFIG_EXTENDED_DIAGNOSTICS_UNKNOWN_CATEGORY_LABEL";
-  ErrorCode2[ErrorCode2["CONFIG_EXTENDED_DIAGNOSTICS_UNKNOWN_CHECK"] = 4005] = "CONFIG_EXTENDED_DIAGNOSTICS_UNKNOWN_CHECK";
-  ErrorCode2[ErrorCode2["CONFIG_EMIT_DECLARATION_ONLY_UNSUPPORTED"] = 4006] = "CONFIG_EMIT_DECLARATION_ONLY_UNSUPPORTED";
-  ErrorCode2[ErrorCode2["HOST_BINDING_PARSE_ERROR"] = 5001] = "HOST_BINDING_PARSE_ERROR";
-  ErrorCode2[ErrorCode2["TEMPLATE_PARSE_ERROR"] = 5002] = "TEMPLATE_PARSE_ERROR";
-  ErrorCode2[ErrorCode2["NGMODULE_INVALID_DECLARATION"] = 6001] = "NGMODULE_INVALID_DECLARATION";
-  ErrorCode2[ErrorCode2["NGMODULE_INVALID_IMPORT"] = 6002] = "NGMODULE_INVALID_IMPORT";
-  ErrorCode2[ErrorCode2["NGMODULE_INVALID_EXPORT"] = 6003] = "NGMODULE_INVALID_EXPORT";
-  ErrorCode2[ErrorCode2["NGMODULE_INVALID_REEXPORT"] = 6004] = "NGMODULE_INVALID_REEXPORT";
-  ErrorCode2[ErrorCode2["NGMODULE_MODULE_WITH_PROVIDERS_MISSING_GENERIC"] = 6005] = "NGMODULE_MODULE_WITH_PROVIDERS_MISSING_GENERIC";
-  ErrorCode2[ErrorCode2["NGMODULE_REEXPORT_NAME_COLLISION"] = 6006] = "NGMODULE_REEXPORT_NAME_COLLISION";
-  ErrorCode2[ErrorCode2["NGMODULE_DECLARATION_NOT_UNIQUE"] = 6007] = "NGMODULE_DECLARATION_NOT_UNIQUE";
-  ErrorCode2[ErrorCode2["NGMODULE_DECLARATION_IS_STANDALONE"] = 6008] = "NGMODULE_DECLARATION_IS_STANDALONE";
-  ErrorCode2[ErrorCode2["NGMODULE_BOOTSTRAP_IS_STANDALONE"] = 6009] = "NGMODULE_BOOTSTRAP_IS_STANDALONE";
-  ErrorCode2[ErrorCode2["WARN_NGMODULE_ID_UNNECESSARY"] = -6100] = "WARN_NGMODULE_ID_UNNECESSARY";
-  ErrorCode2[ErrorCode2["SCHEMA_INVALID_ELEMENT"] = -8001] = "SCHEMA_INVALID_ELEMENT";
-  ErrorCode2[ErrorCode2["SCHEMA_INVALID_ATTRIBUTE"] = -8002] = "SCHEMA_INVALID_ATTRIBUTE";
-  ErrorCode2[ErrorCode2["MISSING_REFERENCE_TARGET"] = -8003] = "MISSING_REFERENCE_TARGET";
-  ErrorCode2[ErrorCode2["MISSING_PIPE"] = 8004] = "MISSING_PIPE";
-  ErrorCode2[ErrorCode2["WRITE_TO_READ_ONLY_VARIABLE"] = 8005] = "WRITE_TO_READ_ONLY_VARIABLE";
-  ErrorCode2[ErrorCode2["DUPLICATE_VARIABLE_DECLARATION"] = 8006] = "DUPLICATE_VARIABLE_DECLARATION";
-  ErrorCode2[ErrorCode2["SPLIT_TWO_WAY_BINDING"] = 8007] = "SPLIT_TWO_WAY_BINDING";
-  ErrorCode2[ErrorCode2["MISSING_REQUIRED_INPUTS"] = 8008] = "MISSING_REQUIRED_INPUTS";
-  ErrorCode2[ErrorCode2["ILLEGAL_FOR_LOOP_TRACK_ACCESS"] = 8009] = "ILLEGAL_FOR_LOOP_TRACK_ACCESS";
-  ErrorCode2[ErrorCode2["INACCESSIBLE_DEFERRED_TRIGGER_ELEMENT"] = 8010] = "INACCESSIBLE_DEFERRED_TRIGGER_ELEMENT";
-  ErrorCode2[ErrorCode2["CONTROL_FLOW_PREVENTING_CONTENT_PROJECTION"] = -8011] = "CONTROL_FLOW_PREVENTING_CONTENT_PROJECTION";
-  ErrorCode2[ErrorCode2["DEFERRED_PIPE_USED_EAGERLY"] = 8012] = "DEFERRED_PIPE_USED_EAGERLY";
-  ErrorCode2[ErrorCode2["DEFERRED_DIRECTIVE_USED_EAGERLY"] = 8013] = "DEFERRED_DIRECTIVE_USED_EAGERLY";
-  ErrorCode2[ErrorCode2["DEFERRED_DEPENDENCY_IMPORTED_EAGERLY"] = 8014] = "DEFERRED_DEPENDENCY_IMPORTED_EAGERLY";
-  ErrorCode2[ErrorCode2["ILLEGAL_LET_WRITE"] = 8015] = "ILLEGAL_LET_WRITE";
-  ErrorCode2[ErrorCode2["LET_USED_BEFORE_DEFINITION"] = 8016] = "LET_USED_BEFORE_DEFINITION";
-  ErrorCode2[ErrorCode2["CONFLICTING_LET_DECLARATION"] = 8017] = "CONFLICTING_LET_DECLARATION";
-  ErrorCode2[ErrorCode2["DEFER_IMPLICIT_TRIGGER_MISSING_PLACEHOLDER"] = 8019] = "DEFER_IMPLICIT_TRIGGER_MISSING_PLACEHOLDER";
-  ErrorCode2[ErrorCode2["DEFER_IMPLICIT_TRIGGER_INVALID_PLACEHOLDER"] = 8020] = "DEFER_IMPLICIT_TRIGGER_INVALID_PLACEHOLDER";
-  ErrorCode2[ErrorCode2["DEFER_TRIGGER_MISCONFIGURATION"] = 8021] = "DEFER_TRIGGER_MISCONFIGURATION";
-  ErrorCode2[ErrorCode2["FORM_FIELD_UNSUPPORTED_BINDING"] = -8022] = "FORM_FIELD_UNSUPPORTED_BINDING";
-  ErrorCode2[ErrorCode2["MULTIPLE_MATCHING_COMPONENTS"] = -8023] = "MULTIPLE_MATCHING_COMPONENTS";
-  ErrorCode2[ErrorCode2["CONFLICTING_HOST_DIRECTIVE_BINDING"] = -8024] = "CONFLICTING_HOST_DIRECTIVE_BINDING";
-  ErrorCode2[ErrorCode2["FOREIGN_COMPONENT_UNSUPPORTED_BINDING"] = 8025] = "FOREIGN_COMPONENT_UNSUPPORTED_BINDING";
-  ErrorCode2[ErrorCode2["INVALID_CONTENT_PLACEMENT"] = 8026] = "INVALID_CONTENT_PLACEMENT";
-  ErrorCode2[ErrorCode2["FOREIGN_COMPONENT_CONTENT_UNNECESSARY_FOR_CHILDREN"] = 8027] = "FOREIGN_COMPONENT_CONTENT_UNNECESSARY_FOR_CHILDREN";
-  ErrorCode2[ErrorCode2["CONFLICTING_CONTENT_DECLARATION"] = 8028] = "CONFLICTING_CONTENT_DECLARATION";
-  ErrorCode2[ErrorCode2["CONFLICTING_CONTENT_AND_PROPERTY"] = 8029] = "CONFLICTING_CONTENT_AND_PROPERTY";
-  ErrorCode2[ErrorCode2["UNCLAIMED_EVENT_BINDING"] = 8030] = "UNCLAIMED_EVENT_BINDING";
-  ErrorCode2[ErrorCode2["INVALID_BANANA_IN_BOX"] = 8101] = "INVALID_BANANA_IN_BOX";
-  ErrorCode2[ErrorCode2["NULLISH_COALESCING_NOT_NULLABLE"] = 8102] = "NULLISH_COALESCING_NOT_NULLABLE";
-  ErrorCode2[ErrorCode2["MISSING_CONTROL_FLOW_DIRECTIVE"] = 8103] = "MISSING_CONTROL_FLOW_DIRECTIVE";
-  ErrorCode2[ErrorCode2["TEXT_ATTRIBUTE_NOT_BINDING"] = 8104] = "TEXT_ATTRIBUTE_NOT_BINDING";
-  ErrorCode2[ErrorCode2["MISSING_NGFOROF_LET"] = 8105] = "MISSING_NGFOROF_LET";
-  ErrorCode2[ErrorCode2["SUFFIX_NOT_SUPPORTED"] = 8106] = "SUFFIX_NOT_SUPPORTED";
-  ErrorCode2[ErrorCode2["OPTIONAL_CHAIN_NOT_NULLABLE"] = 8107] = "OPTIONAL_CHAIN_NOT_NULLABLE";
-  ErrorCode2[ErrorCode2["SKIP_HYDRATION_NOT_STATIC"] = 8108] = "SKIP_HYDRATION_NOT_STATIC";
-  ErrorCode2[ErrorCode2["INTERPOLATED_SIGNAL_NOT_INVOKED"] = 8109] = "INTERPOLATED_SIGNAL_NOT_INVOKED";
-  ErrorCode2[ErrorCode2["UNSUPPORTED_INITIALIZER_API_USAGE"] = 8110] = "UNSUPPORTED_INITIALIZER_API_USAGE";
-  ErrorCode2[ErrorCode2["UNINVOKED_FUNCTION_IN_EVENT_BINDING"] = 8111] = "UNINVOKED_FUNCTION_IN_EVENT_BINDING";
-  ErrorCode2[ErrorCode2["UNUSED_LET_DECLARATION"] = 8112] = "UNUSED_LET_DECLARATION";
-  ErrorCode2[ErrorCode2["UNUSED_STANDALONE_IMPORTS"] = 8113] = "UNUSED_STANDALONE_IMPORTS";
-  ErrorCode2[ErrorCode2["UNPARENTHESIZED_NULLISH_COALESCING"] = 8114] = "UNPARENTHESIZED_NULLISH_COALESCING";
-  ErrorCode2[ErrorCode2["UNINVOKED_TRACK_FUNCTION"] = 8115] = "UNINVOKED_TRACK_FUNCTION";
-  ErrorCode2[ErrorCode2["MISSING_STRUCTURAL_DIRECTIVE"] = 8116] = "MISSING_STRUCTURAL_DIRECTIVE";
-  ErrorCode2[ErrorCode2["UNINVOKED_FUNCTION_IN_TEXT_INTERPOLATION"] = 8117] = "UNINVOKED_FUNCTION_IN_TEXT_INTERPOLATION";
-  ErrorCode2[ErrorCode2["FORBIDDEN_REQUIRED_INITIALIZER_INVOCATION"] = 8118] = "FORBIDDEN_REQUIRED_INITIALIZER_INVOCATION";
-  ErrorCode2[ErrorCode2["NUMERIC_CSS_PROPERTY_REQUIRES_UNIT"] = 8119] = "NUMERIC_CSS_PROPERTY_REQUIRES_UNIT";
-  ErrorCode2[ErrorCode2["INLINE_TCB_REQUIRED"] = 8900] = "INLINE_TCB_REQUIRED";
-  ErrorCode2[ErrorCode2["INLINE_TYPE_CTOR_REQUIRED"] = 8901] = "INLINE_TYPE_CTOR_REQUIRED";
-  ErrorCode2[ErrorCode2["INJECTABLE_DUPLICATE_PROV"] = 9001] = "INJECTABLE_DUPLICATE_PROV";
-  ErrorCode2[ErrorCode2["SUGGEST_STRICT_TEMPLATES"] = 10001] = "SUGGEST_STRICT_TEMPLATES";
-  ErrorCode2[ErrorCode2["SUGGEST_SUBOPTIMAL_TYPE_INFERENCE"] = 10002] = "SUGGEST_SUBOPTIMAL_TYPE_INFERENCE";
-  ErrorCode2[ErrorCode2["LOCAL_COMPILATION_UNRESOLVED_CONST"] = 11001] = "LOCAL_COMPILATION_UNRESOLVED_CONST";
-  ErrorCode2[ErrorCode2["LOCAL_COMPILATION_UNSUPPORTED_EXPRESSION"] = 11003] = "LOCAL_COMPILATION_UNSUPPORTED_EXPRESSION";
-  ErrorCode2[ErrorCode2["DEFER_BLOCK_MISSING_NAME_PARAMETER"] = 11100] = "DEFER_BLOCK_MISSING_NAME_PARAMETER";
-  ErrorCode2[ErrorCode2["DEFER_BLOCK_UNKNOWN_NAME_PARAMETER"] = 11101] = "DEFER_BLOCK_UNKNOWN_NAME_PARAMETER";
-  ErrorCode2[ErrorCode2["DEFER_BLOCK_INVALID_NAME_PARAMETER"] = 11102] = "DEFER_BLOCK_INVALID_NAME_PARAMETER";
-  return ErrorCode2;
-})(ErrorCode || {});
+// packages/compiler-cli/preprocessor/ngp.ts
+import * as fs from "fs/promises";
+import * as path2 from "path";
 
 // packages/compiler/src/directive_matching.ts
 var _SELECTOR_REGEXP = new RegExp(
@@ -1339,6 +1698,19 @@ function checkSecurityContext(tagName, propName, namespace) {
 }
 
 // packages/compiler/src/core.ts
+var ViewEncapsulation = /* @__PURE__ */ ((ViewEncapsulation2) => {
+  ViewEncapsulation2[ViewEncapsulation2["Emulated"] = 0] = "Emulated";
+  ViewEncapsulation2[ViewEncapsulation2["None"] = 2] = "None";
+  ViewEncapsulation2[ViewEncapsulation2["ShadowDom"] = 3] = "ShadowDom";
+  ViewEncapsulation2[ViewEncapsulation2["ExperimentalIsolatedShadowDom"] = 4] = "ExperimentalIsolatedShadowDom";
+  return ViewEncapsulation2;
+})(ViewEncapsulation || {});
+var ChangeDetectionStrategy = /* @__PURE__ */ ((ChangeDetectionStrategy2) => {
+  ChangeDetectionStrategy2[ChangeDetectionStrategy2["OnPush"] = 0] = "OnPush";
+  ChangeDetectionStrategy2[ChangeDetectionStrategy2["Default"] = 1] = "Default";
+  ChangeDetectionStrategy2[ChangeDetectionStrategy2["Eager"] = 1] = "Eager";
+  return ChangeDetectionStrategy2;
+})(ChangeDetectionStrategy || {});
 var CUSTOM_ELEMENTS_SCHEMA = {
   name: "custom-elements"
 };
@@ -3295,7 +3667,7 @@ var GenericKeyFn = class _GenericKeyFn {
   }
   keyOf(expr) {
     if (expr instanceof LiteralExpr && typeof expr.value === "string") {
-      return `"${expr.value}"`;
+      return `"${expr.value.length}:${expr.value}"`;
     } else if (expr instanceof LiteralExpr) {
       return String(expr.value);
     } else if (expr instanceof RegularExpressionLiteralExpr) {
@@ -3314,7 +3686,7 @@ var GenericKeyFn = class _GenericKeyFn {
         } else {
           let key = entry.key;
           if (entry.quoted) {
-            key = `"${key}"`;
+            key = `"${key.length}:${key}"`;
           }
           entries.push(key + ":" + this.keyOf(entry.value));
         }
@@ -5338,20 +5710,14 @@ function identifierName(compileIdentifier) {
     return null;
   }
   const ref = compileIdentifier.reference;
-  if (Object.hasOwn(ref, "__anonymousType")) {
-    return ref["__anonymousType"];
-  }
   if (Object.hasOwn(ref, "__forward_ref__")) {
     return "__forward_ref__";
   }
-  let identifier = stringify(ref);
+  const identifier = stringify(ref);
   if (identifier.indexOf("(") >= 0) {
-    identifier = `anonymous_${_anonymousTypeIndex++}`;
-    ref["__anonymousType"] = identifier;
-  } else {
-    identifier = sanitizeIdentifier(identifier);
+    return `anonymous_${_anonymousTypeIndex++}`;
   }
-  return identifier;
+  return sanitizeIdentifier(identifier);
 }
 function sanitizeIdentifier(name) {
   return name.replace(/\W/g, "_");
@@ -12832,7 +13198,7 @@ function generateAdvance(job) {
 function generateArrowFunctions(job) {
   for (const unit of job.units) {
     for (const op of unit.create) {
-      if (op.kind !== 59 /* Animation */ && op.kind !== 62 /* AnimationListener */ && op.kind !== 20 /* Listener */ && op.kind !== 45 /* TwoWayListener */) {
+      if (op.kind !== 59 /* Animation */ && op.kind !== 62 /* AnimationListener */ && op.kind !== 20 /* Listener */ && op.kind !== 45 /* TwoWayListener */ && op.kind !== 42 /* RepeaterCreate */) {
         addArrowFunctions(unit, op);
       }
     }
@@ -13845,16 +14211,11 @@ function collectConstExpressions(job) {
 // packages/compiler/src/template/pipeline/src/phases/host_style_property_parsing.ts
 var STYLE_DOT = "style.";
 var CLASS_DOT = "class.";
-var STYLE_BANG = "style!";
-var CLASS_BANG = "class!";
 var BANG_IMPORTANT = "!important";
 function parseHostStyleProperties(job) {
   for (const op of job.root.update) {
     if (!(op.kind === 22 /* Binding */ && op.bindingKind === 3 /* Property */)) {
       continue;
-    }
-    if (op.name.endsWith(BANG_IMPORTANT)) {
-      op.name = op.name.substring(0, op.name.length - BANG_IMPORTANT.length);
     }
     if (op.name.startsWith(STYLE_DOT)) {
       op.bindingKind = 2 /* StyleProperty */;
@@ -13867,15 +14228,9 @@ function parseHostStyleProperties(job) {
       const { property: property2, suffix } = parseProperty(op.name);
       op.name = property2;
       op.unit = suffix;
-    } else if (op.name.startsWith(STYLE_BANG)) {
-      op.bindingKind = 2 /* StyleProperty */;
-      op.name = "style";
     } else if (op.name.startsWith(CLASS_DOT)) {
       op.bindingKind = 1 /* ClassName */;
       op.name = stripImportant(op.name.substring(CLASS_DOT.length));
-    } else if (op.name.startsWith(CLASS_BANG)) {
-      op.bindingKind = 1 /* ClassName */;
-      op.name = stripImportant(op.name.substring(CLASS_BANG.length));
     }
   }
 }
@@ -13888,9 +14243,9 @@ function hyphenate(value) {
   }).toLowerCase();
 }
 function stripImportant(name) {
-  const overrideIndex = name.indexOf(BANG_IMPORTANT);
-  if (overrideIndex !== -1) {
-    name = overrideIndex > 0 ? name.substring(0, overrideIndex) : "";
+  const importantIndex = name.indexOf(BANG_IMPORTANT);
+  if (importantIndex > -1) {
+    return name.substring(0, importantIndex);
   }
   return name;
 }
@@ -26761,7 +27116,7 @@ function ingestHostBinding(input, bindingParser, constantPool) {
       if (report.error) {
         bindingParser.errors.push(new ParseError(property2.sourceSpan, report.msg));
       }
-    } else if (bindingKind === 3 /* Property */ && !property2.name.startsWith("class.") && !property2.name.startsWith("style.") && !property2.name.startsWith("class!") && !property2.name.startsWith("style!")) {
+    } else if (bindingKind === 3 /* Property */ && !property2.name.startsWith("class.") && !property2.name.startsWith("style.")) {
       const report = domSchema.validateProperty(property2.name);
       if (report.error) {
         bindingParser.errors.push(new ParseError(property2.sourceSpan, report.msg));
@@ -31335,7 +31690,7 @@ function verifyHostBindings(bindings, sourceSpan) {
 }
 function validateNoEventBindings(bindings, bindingParser, sourceSpan) {
   for (const prop in bindings.properties) {
-    if (prop.startsWith("class.") || prop.startsWith("style.") || prop.startsWith("class!") || prop.startsWith("style!")) {
+    if (prop.startsWith("class.") || prop.startsWith("style.")) {
       continue;
     }
     const isAttr = prop.startsWith("attr.");
@@ -31399,9 +31754,9 @@ function createHostDirectivesFeatureArg(hostDirectives) {
   let hasForwardRef = false;
   for (const current of hostDirectives) {
     if (!current.inputs && !current.outputs) {
-      expressions.push(current.directive.type);
+      expressions.push(current.directive.value);
     } else {
-      const keys = [{ key: "directive", value: current.directive.type, quoted: false }];
+      const keys = [{ key: "directive", value: current.directive.value, quoted: false }];
       if (current.inputs) {
         const inputsLiteral = createHostDirectivesMappingArray(current.inputs);
         if (inputsLiteral) {
@@ -31749,7 +32104,6 @@ var R3TargetBinder = class {
     const conflictingHostDirectiveBindings = /* @__PURE__ */ new Map();
     if (target.template) {
       const scope = Scope2.apply(target.template);
-      extractScopedNodeEntities(scope, scopedNodeEntities);
       DirectiveBinder.apply(
         target.template,
         this.directiveMatcher,
@@ -31772,6 +32126,7 @@ var R3TargetBinder = class {
         deferBlocks,
         pipes
       );
+      extractScopedNodeEntities(scope, scopedNodeEntities);
     }
     if (target.host) {
       directives.set(target.host.node, target.host.directives);
@@ -31857,6 +32212,8 @@ var Scope2 = class _Scope {
       nodeOrNodes.children.forEach((node) => node.visit(this));
     } else if (nodeOrNodes instanceof SwitchBlockCaseGroup || nodeOrNodes instanceof ForLoopBlockEmpty || nodeOrNodes instanceof DeferredBlock || nodeOrNodes instanceof DeferredBlockError || nodeOrNodes instanceof DeferredBlockPlaceholder || nodeOrNodes instanceof DeferredBlockLoading || nodeOrNodes instanceof ContentBlock || nodeOrNodes instanceof BoundaryBlock || nodeOrNodes instanceof Content) {
       nodeOrNodes.children.forEach((node) => node.visit(this));
+    } else if (nodeOrNodes instanceof ArrowFunction) {
+      nodeOrNodes.parameters.forEach((param) => this.maybeDeclare(param));
     } else if (!(nodeOrNodes instanceof HostElement)) {
       nodeOrNodes.forEach((node) => node.visit(this));
     }
@@ -31996,10 +32353,19 @@ var Scope2 = class _Scope {
     }
     return res;
   }
+  /**
+   * Gets the scope of an arrow function that is a direct child of this scope, creating it
+   * if necessary. Arrow function scopes are created lazily, because the initial pass that
+   * constructs the `Scope` tree only processes template nodes, not the expressions within them.
+   */
+  getOrCreateArrowFunctionScope(node) {
+    return this.childScopes.get(node) ?? this.ingestScopedNode(node);
+  }
   ingestScopedNode(node) {
     const scope = new _Scope(this, node);
     scope.ingest(node);
     this.childScopes.set(node, scope);
+    return scope;
   }
 };
 var DirectiveBinder = class _DirectiveBinder {
@@ -32353,7 +32719,12 @@ var TemplateBinder = class _TemplateBinder extends CombinedRecursiveAstVisitor {
       nodeOrNodes.children.forEach((node) => node.visit(this));
       this.nestingLevel.set(nodeOrNodes, this.level);
     } else if (nodeOrNodes instanceof HostElement) {
+      nodeOrNodes.bindings.forEach(this.visitNode);
+      nodeOrNodes.listeners.forEach(this.visitNode);
       this.nestingLevel.set(nodeOrNodes, 0);
+    } else if (nodeOrNodes instanceof ArrowFunction) {
+      nodeOrNodes.parameters.forEach((param) => this.symbols.set(param, nodeOrNodes));
+      nodeOrNodes.body.visit(this);
     } else {
       nodeOrNodes.forEach(this.visitNode);
     }
@@ -32452,6 +32823,21 @@ var TemplateBinder = class _TemplateBinder extends CombinedRecursiveAstVisitor {
   visitSafePropertyRead(ast, context) {
     this.maybeMap(ast, ast.name);
     return super.visitSafePropertyRead(ast, context);
+  }
+  visitArrowFunction(ast) {
+    const binder = new _TemplateBinder(
+      this.bindings,
+      this.symbols,
+      this.usedPipes,
+      this.eagerPipes,
+      this.deferBlocks,
+      this.nestingLevel,
+      this.scope.getOrCreateArrowFunctionScope(ast),
+      ast,
+      this.level,
+      this.pipes
+    );
+    binder.ingest(ast);
   }
   ingestScopedNode(node) {
     const childScope = this.scope.getChildScope(node);
@@ -33062,8 +33448,12 @@ function convertDeclareDirectiveFacadeToMetadata(declaration, typeSourceSpan) {
   };
 }
 function convertHostDeclarationToMetadata(host = {}) {
+  const attributes = {};
+  for (const [name, value] of Object.entries(host.attributes ?? {})) {
+    attributes[name] = typeof value === "string" ? literal(value) : new WrappedNodeExpr(value);
+  }
   return {
-    attributes: convertOpaqueValuesToExpressions(host.attributes ?? {}),
+    attributes,
     listeners: host.listeners ?? {},
     properties: host.properties ?? {},
     specialAttributes: {
@@ -33077,13 +33467,6 @@ function getHostDirectiveBindingMapping(array) {
   for (let i = 1; i < array.length; i += 2) {
     result = result || {};
     result[array[i - 1]] = array[i];
-  }
-  return result;
-}
-function convertOpaqueValuesToExpressions(obj) {
-  const result = {};
-  for (const key of Object.keys(obj)) {
-    result[key] = new WrappedNodeExpr(obj[key]);
   }
   return result;
 }
@@ -33485,6 +33868,630 @@ function compileComponentMetadataAsyncResolver(dependencies) {
     ]);
   });
   return arrowFn([], literalArr(dynamicImports), DYNAMIC_TYPE);
+}
+
+// packages/compiler/src/render3/partial/class_metadata.ts
+var MINIMUM_PARTIAL_LINKER_VERSION = "12.0.0";
+var MINIMUM_PARTIAL_LINKER_DEFER_SUPPORT_VERSION = "18.0.0";
+function compileDeclareClassMetadata(metadata) {
+  const definitionMap = new DefinitionMap();
+  definitionMap.set("minVersion", literal(MINIMUM_PARTIAL_LINKER_VERSION));
+  definitionMap.set("version", literal("0.0.0-PLACEHOLDER"));
+  definitionMap.set("ngImport", importExpr(Identifiers.core));
+  definitionMap.set("type", metadata.type);
+  definitionMap.set("decorators", metadata.decorators);
+  definitionMap.set(
+    "ctorParameters",
+    metadata.ctorParameters === null ? null : compileCtorParameters(
+      metadata.ctorParameters,
+      /* allowSuppressions */
+      false
+    )
+  );
+  definitionMap.set("propDecorators", metadata.propDecorators);
+  return importExpr(Identifiers.declareClassMetadata).callFn([definitionMap.toLiteralMap()]);
+}
+function compileComponentDeclareClassMetadata(metadata, dependencies) {
+  if (dependencies === null || dependencies.length === 0) {
+    return compileDeclareClassMetadata(metadata);
+  }
+  const definitionMap = new DefinitionMap();
+  const callbackReturnDefinitionMap = new DefinitionMap();
+  callbackReturnDefinitionMap.set("decorators", metadata.decorators);
+  callbackReturnDefinitionMap.set(
+    "ctorParameters",
+    compileCtorParameters(
+      metadata.ctorParameters,
+      /* allowSuppressions */
+      false
+    )
+  );
+  callbackReturnDefinitionMap.set("propDecorators", metadata.propDecorators ?? literal(null));
+  definitionMap.set("minVersion", literal(MINIMUM_PARTIAL_LINKER_DEFER_SUPPORT_VERSION));
+  definitionMap.set("version", literal("0.0.0-PLACEHOLDER"));
+  definitionMap.set("ngImport", importExpr(Identifiers.core));
+  definitionMap.set("type", metadata.type);
+  definitionMap.set("resolveDeferredDeps", compileComponentMetadataAsyncResolver(dependencies));
+  definitionMap.set(
+    "resolveMetadata",
+    arrowFn(
+      dependencies.map((dep) => new FnParam(dep.symbolName, DYNAMIC_TYPE)),
+      callbackReturnDefinitionMap.toLiteralMap(),
+      DYNAMIC_TYPE
+    )
+  );
+  return importExpr(Identifiers.declareClassMetadataAsync).callFn([definitionMap.toLiteralMap()]);
+}
+
+// packages/compiler/src/render3/partial/util.ts
+function toOptionalLiteralArray(values, mapper) {
+  if (values === null || values.length === 0) {
+    return null;
+  }
+  return literalArr(values.map((value) => mapper(value)));
+}
+function toOptionalLiteralMap(object, mapper) {
+  const entries = Object.keys(object).map((key) => {
+    const value = object[key];
+    return { key, value: mapper(value), quoted: true };
+  });
+  if (entries.length > 0) {
+    return literalMap(entries);
+  } else {
+    return null;
+  }
+}
+function compileDependencies(deps) {
+  if (deps === "invalid") {
+    return literal("invalid");
+  } else if (deps === null) {
+    return literal(null);
+  } else {
+    return literalArr(deps.map(compileDependency));
+  }
+}
+function compileDependency(dep) {
+  const depMeta = new DefinitionMap();
+  depMeta.set("token", dep.token);
+  if (dep.attributeNameType !== null) {
+    depMeta.set("attribute", literal(true));
+  }
+  if (dep.host) {
+    depMeta.set("host", literal(true));
+  }
+  if (dep.optional) {
+    depMeta.set("optional", literal(true));
+  }
+  if (dep.self) {
+    depMeta.set("self", literal(true));
+  }
+  if (dep.skipSelf) {
+    depMeta.set("skipSelf", literal(true));
+  }
+  return depMeta.toLiteralMap();
+}
+
+// packages/compiler/src/render3/partial/directive.ts
+function compileDeclareDirectiveFromMetadata(meta) {
+  const definitionMap = createDirectiveDefinitionMap(meta);
+  const expression = importExpr(Identifiers.declareDirective).callFn([definitionMap.toLiteralMap()]);
+  const type = createDirectiveType(meta);
+  return { expression, type, statements: [] };
+}
+function createDirectiveDefinitionMap(meta) {
+  const definitionMap = new DefinitionMap();
+  const minVersion = getMinimumVersionForPartialOutput(meta);
+  definitionMap.set("minVersion", literal(minVersion));
+  definitionMap.set("version", literal("0.0.0-PLACEHOLDER"));
+  definitionMap.set("type", meta.type.value);
+  if (meta.isStandalone !== void 0) {
+    definitionMap.set("isStandalone", literal(meta.isStandalone));
+  }
+  if (meta.selector !== null) {
+    definitionMap.set("selector", literal(meta.selector));
+  }
+  definitionMap.set(
+    "inputs",
+    needsNewInputPartialOutput(meta) ? createInputsPartialMetadata(meta.inputs) : legacyInputsPartialMetadata(meta.inputs)
+  );
+  definitionMap.set("outputs", conditionallyCreateDirectiveBindingLiteral(meta.outputs));
+  definitionMap.set("host", compileHostMetadata(meta.host));
+  definitionMap.set("providers", meta.providers);
+  if (meta.queries.length > 0) {
+    definitionMap.set("queries", literalArr(meta.queries.map(compileQuery)));
+  }
+  if (meta.viewQueries.length > 0) {
+    definitionMap.set("viewQueries", literalArr(meta.viewQueries.map(compileQuery)));
+  }
+  if (meta.exportAs !== null) {
+    definitionMap.set("exportAs", asLiteral(meta.exportAs));
+  }
+  if (meta.usesInheritance) {
+    definitionMap.set("usesInheritance", literal(true));
+  }
+  if (meta.lifecycle.usesOnChanges) {
+    definitionMap.set("usesOnChanges", literal(true));
+  }
+  if (meta.controlCreate) {
+    definitionMap.set(
+      "controlCreate",
+      literalMap([
+        {
+          key: "passThroughInput",
+          value: literal(meta.controlCreate.passThroughInput),
+          quoted: false
+        }
+      ])
+    );
+  }
+  if (meta.hostDirectives?.length) {
+    definitionMap.set("hostDirectives", createHostDirectives(meta.hostDirectives));
+  }
+  definitionMap.set("ngImport", importExpr(Identifiers.core));
+  return definitionMap;
+}
+function getMinimumVersionForPartialOutput(meta) {
+  let minVersion = "14.0.0";
+  const hasDecoratorTransformFunctions = Object.values(meta.inputs).some(
+    (input) => input.transformFunction !== null
+  );
+  if (hasDecoratorTransformFunctions) {
+    minVersion = "16.1.0";
+  }
+  if (needsNewInputPartialOutput(meta)) {
+    minVersion = "17.1.0";
+  }
+  if (meta.queries.some((q) => q.isSignal) || meta.viewQueries.some((q) => q.isSignal)) {
+    minVersion = "17.2.0";
+  }
+  return minVersion;
+}
+function needsNewInputPartialOutput(meta) {
+  return Object.values(meta.inputs).some((input) => input.isSignal);
+}
+function compileQuery(query) {
+  const meta = new DefinitionMap();
+  meta.set("propertyName", literal(query.propertyName));
+  if (query.first) {
+    meta.set("first", literal(true));
+  }
+  meta.set(
+    "predicate",
+    Array.isArray(query.predicate) ? asLiteral(query.predicate) : convertFromMaybeForwardRefExpression(query.predicate)
+  );
+  if (!query.emitDistinctChangesOnly) {
+    meta.set("emitDistinctChangesOnly", literal(false));
+  } else {
+  }
+  if (query.descendants) {
+    meta.set("descendants", literal(true));
+  }
+  meta.set("read", query.read);
+  if (query.static) {
+    meta.set("static", literal(true));
+  }
+  if (query.isSignal) {
+    meta.set("isSignal", literal(true));
+  }
+  return meta.toLiteralMap();
+}
+function compileHostMetadata(meta) {
+  const hostMetadata = new DefinitionMap();
+  hostMetadata.set(
+    "attributes",
+    toOptionalLiteralMap(meta.attributes, (expression) => expression)
+  );
+  hostMetadata.set("listeners", toOptionalLiteralMap(meta.listeners, literal));
+  hostMetadata.set("properties", toOptionalLiteralMap(meta.properties, literal));
+  if (meta.specialAttributes.styleAttr) {
+    hostMetadata.set("styleAttribute", literal(meta.specialAttributes.styleAttr));
+  }
+  if (meta.specialAttributes.classAttr) {
+    hostMetadata.set("classAttribute", literal(meta.specialAttributes.classAttr));
+  }
+  if (hostMetadata.values.length > 0) {
+    return hostMetadata.toLiteralMap();
+  } else {
+    return null;
+  }
+}
+function createHostDirectives(hostDirectives) {
+  const expressions = hostDirectives.map((current) => {
+    const keys = [
+      {
+        key: "directive",
+        value: current.isForwardReference ? generateForwardRef(current.directive.value) : current.directive.value,
+        quoted: false
+      }
+    ];
+    const inputsLiteral = current.inputs ? createHostDirectivesMappingArray(current.inputs) : null;
+    const outputsLiteral = current.outputs ? createHostDirectivesMappingArray(current.outputs) : null;
+    if (inputsLiteral) {
+      keys.push({ key: "inputs", value: inputsLiteral, quoted: false });
+    }
+    if (outputsLiteral) {
+      keys.push({ key: "outputs", value: outputsLiteral, quoted: false });
+    }
+    return literalMap(keys);
+  });
+  return literalArr(expressions);
+}
+function createInputsPartialMetadata(inputs) {
+  const keys = Object.getOwnPropertyNames(inputs);
+  if (keys.length === 0) {
+    return null;
+  }
+  return literalMap(
+    keys.map((declaredName) => {
+      const value = inputs[declaredName];
+      return {
+        key: declaredName,
+        // put quotes around keys that contain potentially unsafe characters
+        quoted: isUnsafeObjectKey(declaredName),
+        value: literalMap([
+          { key: "classPropertyName", quoted: false, value: asLiteral(value.classPropertyName) },
+          { key: "publicName", quoted: false, value: asLiteral(value.bindingPropertyName) },
+          { key: "isSignal", quoted: false, value: asLiteral(value.isSignal) },
+          { key: "isRequired", quoted: false, value: asLiteral(value.required) },
+          { key: "transformFunction", quoted: false, value: value.transformFunction ?? NULL_EXPR }
+        ])
+      };
+    })
+  );
+}
+function legacyInputsPartialMetadata(inputs) {
+  const keys = Object.getOwnPropertyNames(inputs);
+  if (keys.length === 0) {
+    return null;
+  }
+  return literalMap(
+    keys.map((declaredName) => {
+      const value = inputs[declaredName];
+      const publicName = value.bindingPropertyName;
+      const differentDeclaringName = publicName !== declaredName;
+      let result;
+      if (differentDeclaringName || value.transformFunction !== null) {
+        const values = [asLiteral(publicName), asLiteral(declaredName)];
+        if (value.transformFunction !== null) {
+          values.push(value.transformFunction);
+        }
+        result = literalArr(values);
+      } else {
+        result = asLiteral(publicName);
+      }
+      return {
+        key: declaredName,
+        // put quotes around keys that contain potentially unsafe characters
+        quoted: isUnsafeObjectKey(declaredName),
+        value: result
+      };
+    })
+  );
+}
+
+// packages/compiler/src/render3/partial/component.ts
+function compileDeclareComponentFromMetadata(meta, template2, additionalTemplateInfo) {
+  const definitionMap = createComponentDefinitionMap(meta, template2, additionalTemplateInfo);
+  const expression = importExpr(Identifiers.declareComponent).callFn([definitionMap.toLiteralMap()]);
+  const type = createComponentType(meta);
+  return { expression, type, statements: [] };
+}
+function createComponentDefinitionMap(meta, template2, templateInfo) {
+  const definitionMap = createDirectiveDefinitionMap(meta);
+  const blockVisitor = new BlockPresenceVisitor();
+  visitAll(blockVisitor, template2.nodes);
+  definitionMap.set("template", getTemplateExpression(template2, templateInfo));
+  if (templateInfo.isInline) {
+    definitionMap.set("isInline", literal(true));
+  }
+  if (blockVisitor.hasBlocks) {
+    definitionMap.set("minVersion", literal("17.0.0"));
+  }
+  definitionMap.set("styles", toOptionalLiteralArray(meta.styles, literal));
+  definitionMap.set("dependencies", compileUsedDependenciesMetadata(meta));
+  definitionMap.set("viewProviders", meta.viewProviders);
+  definitionMap.set("animations", meta.animations);
+  if (meta.changeDetection !== null) {
+    if (typeof meta.changeDetection === "object") {
+      throw new Error("Impossible state! Change detection flag is not resolved!");
+    }
+    definitionMap.set(
+      "changeDetection",
+      importExpr(Identifiers.ChangeDetectionStrategy).prop(ChangeDetectionStrategy[meta.changeDetection])
+    );
+  }
+  if (meta.encapsulation !== 0 /* Emulated */) {
+    definitionMap.set(
+      "encapsulation",
+      importExpr(Identifiers.ViewEncapsulation).prop(ViewEncapsulation[meta.encapsulation])
+    );
+  }
+  if (template2.preserveWhitespaces === true) {
+    definitionMap.set("preserveWhitespaces", literal(true));
+  }
+  if (meta.defer.mode === 0 /* PerBlock */) {
+    const resolvers = [];
+    let hasResolvers = false;
+    for (const deps of meta.defer.blocks.values()) {
+      if (deps === null) {
+        resolvers.push(literal(null));
+      } else {
+        resolvers.push(deps);
+        hasResolvers = true;
+      }
+    }
+    if (hasResolvers) {
+      definitionMap.set("deferBlockDependencies", literalArr(resolvers));
+    }
+  } else {
+    throw new Error("Unsupported defer function emit mode in partial compilation");
+  }
+  return definitionMap;
+}
+function getTemplateExpression(template2, templateInfo) {
+  if (templateInfo.inlineTemplateLiteralExpression !== null) {
+    return templateInfo.inlineTemplateLiteralExpression;
+  }
+  if (templateInfo.isInline) {
+    return literal(templateInfo.content, null, null);
+  }
+  const contents = templateInfo.content;
+  const file = new ParseSourceFile(contents, templateInfo.sourceUrl);
+  const start = new ParseLocation(file, 0, 0, 0);
+  const end = computeEndLocation(file, contents);
+  const span = new ParseSourceSpan(start, end);
+  return literal(contents, null, span);
+}
+function computeEndLocation(file, contents) {
+  const length = contents.length;
+  let lineStart = 0;
+  let lastLineStart = 0;
+  let line = 0;
+  do {
+    lineStart = contents.indexOf("\n", lastLineStart);
+    if (lineStart !== -1) {
+      lastLineStart = lineStart + 1;
+      line++;
+    }
+  } while (lineStart !== -1);
+  return new ParseLocation(file, length, line, length - lastLineStart);
+}
+function compileUsedDependenciesMetadata(meta) {
+  const wrapType = meta.declarationListEmitMode !== 0 /* Direct */ ? generateForwardRef : (expr) => expr;
+  if (meta.declarationListEmitMode === 3 /* RuntimeResolved */) {
+    throw new Error(`Unsupported emit mode`);
+  }
+  return toOptionalLiteralArray(meta.declarations, (decl) => {
+    switch (decl.kind) {
+      case 0 /* Directive */:
+        const dirMeta = new DefinitionMap();
+        dirMeta.set("kind", literal(decl.isComponent ? "component" : "directive"));
+        dirMeta.set("type", wrapType(decl.type));
+        dirMeta.set("selector", literal(decl.selector));
+        dirMeta.set("inputs", toOptionalLiteralArray(decl.inputs, literal));
+        dirMeta.set("outputs", toOptionalLiteralArray(decl.outputs, literal));
+        dirMeta.set("exportAs", toOptionalLiteralArray(decl.exportAs, literal));
+        return dirMeta.toLiteralMap();
+      case 1 /* Pipe */:
+        const pipeMeta = new DefinitionMap();
+        pipeMeta.set("kind", literal("pipe"));
+        pipeMeta.set("type", wrapType(decl.type));
+        pipeMeta.set("name", literal(decl.name));
+        return pipeMeta.toLiteralMap();
+      case 2 /* NgModule */:
+        const ngModuleMeta = new DefinitionMap();
+        ngModuleMeta.set("kind", literal("ngmodule"));
+        ngModuleMeta.set("type", wrapType(decl.type));
+        return ngModuleMeta.toLiteralMap();
+    }
+  });
+}
+var BlockPresenceVisitor = class extends RecursiveVisitor {
+  constructor() {
+    super(...arguments);
+    this.hasBlocks = false;
+  }
+  visitDeferredBlock() {
+    this.hasBlocks = true;
+  }
+  visitDeferredBlockPlaceholder() {
+    this.hasBlocks = true;
+  }
+  visitDeferredBlockLoading() {
+    this.hasBlocks = true;
+  }
+  visitDeferredBlockError() {
+    this.hasBlocks = true;
+  }
+  visitIfBlock() {
+    this.hasBlocks = true;
+  }
+  visitIfBlockBranch() {
+    this.hasBlocks = true;
+  }
+  visitForLoopBlock() {
+    this.hasBlocks = true;
+  }
+  visitForLoopBlockEmpty() {
+    this.hasBlocks = true;
+  }
+  visitSwitchBlock() {
+    this.hasBlocks = true;
+  }
+  visitSwitchBlockCase() {
+    this.hasBlocks = true;
+  }
+  visitSwitchBlockCaseGroup() {
+    this.hasBlocks = true;
+  }
+};
+
+// packages/compiler/src/render3/partial/factory.ts
+var MINIMUM_PARTIAL_LINKER_VERSION2 = "12.0.0";
+function compileDeclareFactoryFunction(meta) {
+  const definitionMap = new DefinitionMap();
+  definitionMap.set("minVersion", literal(MINIMUM_PARTIAL_LINKER_VERSION2));
+  definitionMap.set("version", literal("0.0.0-PLACEHOLDER"));
+  definitionMap.set("ngImport", importExpr(Identifiers.core));
+  definitionMap.set("type", meta.type.value);
+  definitionMap.set("deps", compileDependencies(meta.deps));
+  definitionMap.set("target", importExpr(Identifiers.FactoryTarget).prop(FactoryTarget[meta.target]));
+  return {
+    expression: importExpr(Identifiers.declareFactory).callFn([definitionMap.toLiteralMap()]),
+    statements: [],
+    type: createFactoryType(meta)
+  };
+}
+
+// packages/compiler/src/render3/partial/injectable.ts
+var MINIMUM_PARTIAL_LINKER_VERSION3 = "12.0.0";
+function compileDeclareInjectableFromMetadata(meta) {
+  const definitionMap = createInjectableDefinitionMap(meta);
+  const expression = importExpr(Identifiers.declareInjectable).callFn([definitionMap.toLiteralMap()]);
+  const type = createInjectableType(meta.type.type, meta.typeArgumentCount);
+  return { expression, type, statements: [] };
+}
+function createInjectableDefinitionMap(meta) {
+  const definitionMap = new DefinitionMap();
+  definitionMap.set("minVersion", literal(MINIMUM_PARTIAL_LINKER_VERSION3));
+  definitionMap.set("version", literal("0.0.0-PLACEHOLDER"));
+  definitionMap.set("ngImport", importExpr(Identifiers.core));
+  definitionMap.set("type", meta.type.value);
+  if (meta.providedIn !== void 0) {
+    const providedIn = convertFromMaybeForwardRefExpression(meta.providedIn);
+    if (providedIn.value !== null) {
+      definitionMap.set("providedIn", providedIn);
+    }
+  }
+  if (meta.useClass !== void 0) {
+    definitionMap.set("useClass", convertFromMaybeForwardRefExpression(meta.useClass));
+  }
+  if (meta.useExisting !== void 0) {
+    definitionMap.set("useExisting", convertFromMaybeForwardRefExpression(meta.useExisting));
+  }
+  if (meta.useValue !== void 0) {
+    definitionMap.set("useValue", convertFromMaybeForwardRefExpression(meta.useValue));
+  }
+  if (meta.useFactory !== void 0) {
+    definitionMap.set("useFactory", meta.useFactory);
+  }
+  if (meta.deps !== void 0) {
+    definitionMap.set("deps", literalArr(meta.deps.map(compileDependency)));
+  }
+  return definitionMap;
+}
+
+// packages/compiler/src/render3/partial/service.ts
+var MINIMUM_PARTIAL_LINKER_VERSION4 = "22.0.0";
+function compileDeclareServiceFromMetadata(meta) {
+  const definitionMap = createServiceDefinitionMap(meta);
+  const expression = importExpr(Identifiers.declareService).callFn([definitionMap.toLiteralMap()]);
+  const type = createInjectableType(meta.type.type, meta.typeArgumentCount);
+  return { expression, type, statements: [] };
+}
+function createServiceDefinitionMap(meta) {
+  const definitionMap = new DefinitionMap();
+  definitionMap.set("minVersion", literal(MINIMUM_PARTIAL_LINKER_VERSION4));
+  definitionMap.set("version", literal("0.0.0-PLACEHOLDER"));
+  definitionMap.set("ngImport", importExpr(Identifiers.core));
+  definitionMap.set("type", meta.type.value);
+  if (meta.autoProvided === false) {
+    definitionMap.set("autoProvided", literal(false));
+  }
+  if (meta.factory !== void 0) {
+    definitionMap.set("factory", meta.factory);
+  }
+  return definitionMap;
+}
+
+// packages/compiler/src/render3/partial/injector.ts
+var MINIMUM_PARTIAL_LINKER_VERSION5 = "12.0.0";
+function compileDeclareInjectorFromMetadata(meta) {
+  const definitionMap = createInjectorDefinitionMap(meta);
+  const expression = importExpr(Identifiers.declareInjector).callFn([definitionMap.toLiteralMap()]);
+  const type = createInjectorType(meta);
+  return { expression, type, statements: [] };
+}
+function createInjectorDefinitionMap(meta) {
+  const definitionMap = new DefinitionMap();
+  definitionMap.set("minVersion", literal(MINIMUM_PARTIAL_LINKER_VERSION5));
+  definitionMap.set("version", literal("0.0.0-PLACEHOLDER"));
+  definitionMap.set("ngImport", importExpr(Identifiers.core));
+  definitionMap.set("type", meta.type.value);
+  definitionMap.set("providers", meta.providers);
+  if (meta.imports.length > 0) {
+    definitionMap.set("imports", literalArr(meta.imports));
+  }
+  return definitionMap;
+}
+
+// packages/compiler/src/render3/partial/ng_module.ts
+var MINIMUM_PARTIAL_LINKER_VERSION6 = "14.0.0";
+function compileDeclareNgModuleFromMetadata(meta) {
+  const definitionMap = createNgModuleDefinitionMap(meta);
+  const expression = importExpr(Identifiers.declareNgModule).callFn([definitionMap.toLiteralMap()]);
+  const type = createNgModuleType(meta);
+  return { expression, type, statements: [] };
+}
+function createNgModuleDefinitionMap(meta) {
+  const definitionMap = new DefinitionMap();
+  if (meta.kind === 1 /* Local */) {
+    throw new Error(
+      "Invalid path! Local compilation mode should not get into the partial compilation path"
+    );
+  }
+  if (meta.kind === 2 /* Isolated */) {
+    throw new Error(
+      "Invalid path! Isolated compilation mode should not get into the partial compilation path"
+    );
+  }
+  definitionMap.set("minVersion", literal(MINIMUM_PARTIAL_LINKER_VERSION6));
+  definitionMap.set("version", literal("0.0.0-PLACEHOLDER"));
+  definitionMap.set("ngImport", importExpr(Identifiers.core));
+  definitionMap.set("type", meta.type.value);
+  if (meta.bootstrap.length > 0) {
+    definitionMap.set("bootstrap", refsToArray(meta.bootstrap, meta.containsForwardDecls));
+  }
+  if (meta.declarations.length > 0) {
+    definitionMap.set("declarations", refsToArray(meta.declarations, meta.containsForwardDecls));
+  }
+  if (meta.imports.length > 0) {
+    definitionMap.set("imports", refsToArray(meta.imports, meta.containsForwardDecls));
+  }
+  if (meta.exports.length > 0) {
+    definitionMap.set("exports", refsToArray(meta.exports, meta.containsForwardDecls));
+  }
+  if (meta.schemas !== null && meta.schemas.length > 0) {
+    definitionMap.set("schemas", literalArr(meta.schemas.map((ref) => ref.value)));
+  }
+  if (meta.id !== null) {
+    definitionMap.set("id", meta.id);
+  }
+  return definitionMap;
+}
+
+// packages/compiler/src/render3/partial/pipe.ts
+var MINIMUM_PARTIAL_LINKER_VERSION7 = "14.0.0";
+function compileDeclarePipeFromMetadata(meta) {
+  const definitionMap = createPipeDefinitionMap(meta);
+  const expression = importExpr(Identifiers.declarePipe).callFn([definitionMap.toLiteralMap()]);
+  const type = createPipeType(meta);
+  return { expression, type, statements: [] };
+}
+function createPipeDefinitionMap(meta) {
+  const definitionMap = new DefinitionMap();
+  definitionMap.set("minVersion", literal(MINIMUM_PARTIAL_LINKER_VERSION7));
+  definitionMap.set("version", literal("0.0.0-PLACEHOLDER"));
+  definitionMap.set("ngImport", importExpr(Identifiers.core));
+  definitionMap.set("type", meta.type.value);
+  if (meta.isStandalone !== void 0) {
+    definitionMap.set("isStandalone", literal(meta.isStandalone));
+  }
+  definitionMap.set("name", literal(meta.pipeName ?? meta.name));
+  if (meta.pure === false) {
+    definitionMap.set("pure", literal(meta.pure));
+  }
+  return definitionMap;
 }
 
 // packages/compiler/src/render3/r3_class_debug_info_compiler.ts
@@ -34354,22 +35361,7 @@ var TcbExprTranslator = class {
   }
   visitArrowFunction(ast) {
     const params = ast.parameters.map((param) => new TcbExpr(param.name).addParseSpanInfo(param.sourceSpan).print()).join(", ");
-    const body = astToTcbExpr(
-      ast.body,
-      (innerAst) => {
-        if (!(innerAst instanceof PropertyRead) || innerAst.receiver instanceof ThisReceiver || !(innerAst.receiver instanceof ImplicitReceiver)) {
-          return this.maybeResolve(innerAst);
-        }
-        const correspondingParam = ast.parameters.find((arg) => arg.name === innerAst.name);
-        if (correspondingParam) {
-          const node = new TcbExpr(innerAst.name);
-          node.addParseSpanInfo(innerAst.sourceSpan);
-          return node;
-        }
-        return this.maybeResolve(innerAst);
-      },
-      this.config
-    );
+    const body = this.translate(ast.body);
     return new TcbExpr(
       `${ast.parameters.length === 1 ? params : `(${params})`} => ${body.print()}`
     );
@@ -34578,7 +35570,7 @@ var TcbExpressionTranslator = class {
         return null;
       }
       const target = this.tcb.boundTarget.getExpressionTarget(read);
-      if (target === null) {
+      if (target === null || target instanceof ArrowFunctionIdentifierParameter) {
         return null;
       }
       const targetExpression = this.getTargetNodeExpression(target, read);
@@ -34670,7 +35662,7 @@ var TcbExpressionTranslator = class {
     }
   }
   getTargetNodeExpression(targetNode, expressionNode) {
-    const expr = this.scope.resolve(targetNode);
+    const expr = targetNode instanceof ArrowFunctionIdentifierParameter ? new TcbExpr(targetNode.name) : this.scope.resolve(targetNode);
     expr.addParseSpanInfo(expressionNode.sourceSpan);
     return expr;
   }
@@ -34923,57 +35915,65 @@ var TcbNativeFieldOp = class extends TcbOp {
       return null;
     }
     checkUnsupportedFieldBindings(this.node, this.unsupportedBindingFields, this.tcb);
-    const rawExpectedType = this.getExpectedTypeFromDomNode(this.node);
-    if (rawExpectedType === null) {
-      const signal = extractFieldValueSignal(fieldBinding.value, this.tcb, this.scope);
-      const id = new TcbExpr(this.tcb.allocateId());
-      const unionType = new TcbExpr(
-        "{ (): string; set: (v: string) => void; } | { (): number | null; set: (v: number | null) => void; }"
-      );
-      const assignment = new TcbExpr(`${id.print()} = ${signal.print()}`);
-      assignment.addParseSpanInfo(fieldBinding.valueSpan ?? fieldBinding.sourceSpan);
-      this.scope.addStatement(declareVariable(id, unionType));
-      this.scope.addStatement(assignment);
-    } else {
-      const expectedType = new TcbExpr(rawExpectedType);
-      const value = extractFieldValue(fieldBinding.value, this.tcb, this.scope);
-      const id = new TcbExpr(this.tcb.allocateId());
-      const assignment = new TcbExpr(`${id.print()} = ${value.print()}`);
-      assignment.addParseSpanInfo(fieldBinding.valueSpan ?? fieldBinding.sourceSpan);
-      this.scope.addStatement(declareVariable(id, expectedType));
-      this.scope.addStatement(assignment);
-    }
+    const expected = this.getExpectedTypeFromDomNode(this.node);
+    const expectedType = new TcbExpr(expected.type);
+    const expr = expected.checkSignal ? extractFieldValueSignal(fieldBinding.value, this.tcb, this.scope) : extractFieldValue(fieldBinding.value, this.tcb, this.scope);
+    const id = new TcbExpr(this.tcb.allocateId());
+    const assignment = new TcbExpr(`${id.print()} = ${expr.print()}`);
+    assignment.addParseSpanInfo(fieldBinding.valueSpan ?? fieldBinding.sourceSpan);
+    this.scope.addStatement(declareVariable(id, expectedType));
+    this.scope.addStatement(assignment);
     return null;
   }
+  /**
+   * Returns the expected TypeScript type for a native control's `[formField]` binding.
+   *
+   * When `checkSignal` is `false`, `type` is checked against the unwrapped field value
+   * (`f().value()`). When `checkSignal` is `true`, `type` is checked against the value signal
+   * itself (`f().value`), which allows either:
+   * - non-distributive covariant checks (e.g. `(() => string) | (() => number | null)` for
+   *   `<select>`, which accepts subtypes of either branch while rejecting mixed unions), or
+   * - invariant checks (e.g. `{ (): string; set: (v: string) => void } | ...` for
+   *   `<input type="text">`).
+   */
   getExpectedTypeFromDomNode(node) {
-    if (node.name === "textarea" || node.name === "select") {
-      return "string";
+    if (node.name === "textarea") {
+      return { type: "string", checkSignal: false };
+    }
+    if (node.name === "select") {
+      return {
+        type: "(() => string) | (() => number | null)",
+        checkSignal: true
+      };
     }
     if (node.name !== "input") {
-      return this.getUnsupportedType();
+      return { type: this.getUnsupportedType(), checkSignal: false };
     }
     switch (this.inputType) {
       case "checkbox":
-        return "boolean";
+        return { type: "boolean", checkSignal: false };
       case "radio":
-        return "string";
+        return { type: "string", checkSignal: false };
       case "number":
       case "range":
       case "datetime-local":
-        return "string | number | null";
+        return { type: "string | number | null", checkSignal: false };
       case "date":
       case "month":
       case "time":
       case "week":
-        return "string | number | Date | null";
+        return { type: "string | number | Date | null", checkSignal: false };
     }
     if (this.hasDynamicType) {
-      return "string | number | boolean | Date | null";
+      return { type: "string | number | boolean | Date | null", checkSignal: false };
     }
     if (this.inputType === "text" || this.inputType === null) {
-      return null;
+      return {
+        type: "{ (): string; set: (v: string) => void; } | { (): number | null; set: (v: number | null) => void; }",
+        checkSignal: true
+      };
     }
-    return "string";
+    return { type: "string", checkSignal: false };
   }
   getUnsupportedType() {
     return "never";
@@ -35823,7 +36823,7 @@ var TcbForLoopTrackTranslator = class extends TcbExpressionTranslator {
   resolve(ast) {
     if (ast instanceof PropertyRead && (ast.receiver instanceof ImplicitReceiver || ast.receiver instanceof ThisReceiver)) {
       const target = this.tcb.boundTarget.getExpressionTarget(ast);
-      if (target !== null && (!(target instanceof Variable) || !this.allowedVariables.has(target))) {
+      if (target !== null && !(target instanceof ArrowFunctionIdentifierParameter) && (!(target instanceof Variable) || !this.allowedVariables.has(target))) {
         this.tcb.oobRecorder.illegalForLoopTrackAccess(this.tcb.id, this.block, ast);
       }
     }
@@ -37436,6 +38436,10 @@ var IndexerVisitor = class extends CombinedRecursiveAstVisitor {
       return;
     }
     const { absoluteOffset, source: expressionStr } = this.currentAstWithSource;
+    const targetAst = this.boundTemplate.getExpressionTarget(ast);
+    if (targetAst instanceof ArrowFunctionIdentifierParameter) {
+      return;
+    }
     let identifierStart = ast.sourceSpan.start - absoluteOffset;
     if (ast instanceof PropertyRead) {
       identifierStart = ast.nameSpan.start - absoluteOffset;
@@ -37450,7 +38454,6 @@ var IndexerVisitor = class extends CombinedRecursiveAstVisitor {
     }
     const absoluteStart = absoluteOffset + identifierStart;
     const span = new AbsoluteSourceSpan(absoluteStart, absoluteStart + ast.name.length);
-    const targetAst = this.boundTemplate.getExpressionTarget(ast);
     const target = targetAst ? this.targetToIdentifier(targetAst) : null;
     const identifier = {
       name: ast.name,
@@ -37465,13 +38468,131 @@ var IndexerVisitor = class extends CombinedRecursiveAstVisitor {
 // packages/compiler/src/compiler.ts
 publishFacade(_global);
 
-// packages/compiler-cli/preprocessor/src/types.ts
-var FileUpdateType = /* @__PURE__ */ ((FileUpdateType2) => {
-  FileUpdateType2[FileUpdateType2["Created"] = 0] = "Created";
-  FileUpdateType2[FileUpdateType2["Deleted"] = 1] = "Deleted";
-  FileUpdateType2[FileUpdateType2["Changed"] = 2] = "Changed";
-  return FileUpdateType2;
-})(FileUpdateType || {});
+// packages/compiler-cli/preprocessor/src/error_code.ts
+var ErrorCode = /* @__PURE__ */ ((ErrorCode2) => {
+  ErrorCode2[ErrorCode2["DECORATOR_ARG_NOT_LITERAL"] = -1001] = "DECORATOR_ARG_NOT_LITERAL";
+  ErrorCode2[ErrorCode2["DECORATOR_ARITY_WRONG"] = 1002] = "DECORATOR_ARITY_WRONG";
+  ErrorCode2[ErrorCode2["DECORATOR_NOT_CALLED"] = 1003] = "DECORATOR_NOT_CALLED";
+  ErrorCode2[ErrorCode2["DECORATOR_UNEXPECTED"] = 1005] = "DECORATOR_UNEXPECTED";
+  ErrorCode2[ErrorCode2["DECORATOR_COLLISION"] = 1006] = "DECORATOR_COLLISION";
+  ErrorCode2[ErrorCode2["VALUE_HAS_WRONG_TYPE"] = 1010] = "VALUE_HAS_WRONG_TYPE";
+  ErrorCode2[ErrorCode2["VALUE_NOT_LITERAL"] = 1011] = "VALUE_NOT_LITERAL";
+  ErrorCode2[ErrorCode2["DUPLICATE_DECORATED_PROPERTIES"] = 1012] = "DUPLICATE_DECORATED_PROPERTIES";
+  ErrorCode2[ErrorCode2["INITIALIZER_API_WITH_DISALLOWED_DECORATOR"] = 1050] = "INITIALIZER_API_WITH_DISALLOWED_DECORATOR";
+  ErrorCode2[ErrorCode2["INITIALIZER_API_DECORATOR_METADATA_COLLISION"] = 1051] = "INITIALIZER_API_DECORATOR_METADATA_COLLISION";
+  ErrorCode2[ErrorCode2["INITIALIZER_API_NO_REQUIRED_FUNCTION"] = 1052] = "INITIALIZER_API_NO_REQUIRED_FUNCTION";
+  ErrorCode2[ErrorCode2["INITIALIZER_API_DISALLOWED_MEMBER_VISIBILITY"] = 1053] = "INITIALIZER_API_DISALLOWED_MEMBER_VISIBILITY";
+  ErrorCode2[ErrorCode2["DUPLICATE_BINDING_NAME"] = 1054] = "DUPLICATE_BINDING_NAME";
+  ErrorCode2[ErrorCode2["INCORRECTLY_DECLARED_ON_STATIC_MEMBER"] = 1100] = "INCORRECTLY_DECLARED_ON_STATIC_MEMBER";
+  ErrorCode2[ErrorCode2["COMPONENT_MISSING_TEMPLATE"] = 2001] = "COMPONENT_MISSING_TEMPLATE";
+  ErrorCode2[ErrorCode2["PIPE_MISSING_NAME"] = 2002] = "PIPE_MISSING_NAME";
+  ErrorCode2[ErrorCode2["PARAM_MISSING_TOKEN"] = -2003] = "PARAM_MISSING_TOKEN";
+  ErrorCode2[ErrorCode2["DIRECTIVE_MISSING_SELECTOR"] = 2004] = "DIRECTIVE_MISSING_SELECTOR";
+  ErrorCode2[ErrorCode2["UNDECORATED_PROVIDER"] = 2005] = "UNDECORATED_PROVIDER";
+  ErrorCode2[ErrorCode2["DIRECTIVE_INHERITS_UNDECORATED_CTOR"] = 2006] = "DIRECTIVE_INHERITS_UNDECORATED_CTOR";
+  ErrorCode2[ErrorCode2["UNDECORATED_CLASS_USING_ANGULAR_FEATURES"] = 2007] = "UNDECORATED_CLASS_USING_ANGULAR_FEATURES";
+  ErrorCode2[ErrorCode2["COMPONENT_RESOURCE_NOT_FOUND"] = 2008] = "COMPONENT_RESOURCE_NOT_FOUND";
+  ErrorCode2[ErrorCode2["COMPONENT_INVALID_SHADOW_DOM_SELECTOR"] = -2009] = "COMPONENT_INVALID_SHADOW_DOM_SELECTOR";
+  ErrorCode2[ErrorCode2["COMPONENT_NOT_STANDALONE"] = 2010] = "COMPONENT_NOT_STANDALONE";
+  ErrorCode2[ErrorCode2["COMPONENT_IMPORT_NOT_STANDALONE"] = 2011] = "COMPONENT_IMPORT_NOT_STANDALONE";
+  ErrorCode2[ErrorCode2["COMPONENT_UNKNOWN_IMPORT"] = 2012] = "COMPONENT_UNKNOWN_IMPORT";
+  ErrorCode2[ErrorCode2["HOST_DIRECTIVE_INVALID"] = 2013] = "HOST_DIRECTIVE_INVALID";
+  ErrorCode2[ErrorCode2["HOST_DIRECTIVE_NOT_STANDALONE"] = 2014] = "HOST_DIRECTIVE_NOT_STANDALONE";
+  ErrorCode2[ErrorCode2["HOST_DIRECTIVE_COMPONENT"] = 2015] = "HOST_DIRECTIVE_COMPONENT";
+  ErrorCode2[ErrorCode2["INJECTABLE_INHERITS_INVALID_CONSTRUCTOR"] = 2016] = "INJECTABLE_INHERITS_INVALID_CONSTRUCTOR";
+  ErrorCode2[ErrorCode2["HOST_DIRECTIVE_UNDEFINED_BINDING"] = 2017] = "HOST_DIRECTIVE_UNDEFINED_BINDING";
+  ErrorCode2[ErrorCode2["HOST_DIRECTIVE_CONFLICTING_ALIAS"] = 2018] = "HOST_DIRECTIVE_CONFLICTING_ALIAS";
+  ErrorCode2[ErrorCode2["HOST_DIRECTIVE_MISSING_REQUIRED_BINDING"] = 2019] = "HOST_DIRECTIVE_MISSING_REQUIRED_BINDING";
+  ErrorCode2[ErrorCode2["CONFLICTING_INPUT_TRANSFORM"] = 2020] = "CONFLICTING_INPUT_TRANSFORM";
+  ErrorCode2[ErrorCode2["COMPONENT_INVALID_STYLE_URLS"] = 2021] = "COMPONENT_INVALID_STYLE_URLS";
+  ErrorCode2[ErrorCode2["COMPONENT_UNKNOWN_DEFERRED_IMPORT"] = 2022] = "COMPONENT_UNKNOWN_DEFERRED_IMPORT";
+  ErrorCode2[ErrorCode2["NON_STANDALONE_NOT_ALLOWED"] = 2023] = "NON_STANDALONE_NOT_ALLOWED";
+  ErrorCode2[ErrorCode2["COMPONENT_ANIMATIONS_CONFLICT"] = 2027] = "COMPONENT_ANIMATIONS_CONFLICT";
+  ErrorCode2[ErrorCode2["SERVICE_CONSTRUCTOR_DI"] = 2028] = "SERVICE_CONSTRUCTOR_DI";
+  ErrorCode2[ErrorCode2["SYMBOL_NOT_EXPORTED"] = 3001] = "SYMBOL_NOT_EXPORTED";
+  ErrorCode2[ErrorCode2["IMPORT_CYCLE_DETECTED"] = -3003] = "IMPORT_CYCLE_DETECTED";
+  ErrorCode2[ErrorCode2["IMPORT_GENERATION_FAILURE"] = 3004] = "IMPORT_GENERATION_FAILURE";
+  ErrorCode2[ErrorCode2["CONFIG_FLAT_MODULE_NO_INDEX"] = 4001] = "CONFIG_FLAT_MODULE_NO_INDEX";
+  ErrorCode2[ErrorCode2["CONFIG_STRICT_TEMPLATES_IMPLIES_FULL_TEMPLATE_TYPECHECK"] = 4002] = "CONFIG_STRICT_TEMPLATES_IMPLIES_FULL_TEMPLATE_TYPECHECK";
+  ErrorCode2[ErrorCode2["CONFIG_EXTENDED_DIAGNOSTICS_IMPLIES_STRICT_TEMPLATES"] = 4003] = "CONFIG_EXTENDED_DIAGNOSTICS_IMPLIES_STRICT_TEMPLATES";
+  ErrorCode2[ErrorCode2["CONFIG_EXTENDED_DIAGNOSTICS_UNKNOWN_CATEGORY_LABEL"] = 4004] = "CONFIG_EXTENDED_DIAGNOSTICS_UNKNOWN_CATEGORY_LABEL";
+  ErrorCode2[ErrorCode2["CONFIG_EXTENDED_DIAGNOSTICS_UNKNOWN_CHECK"] = 4005] = "CONFIG_EXTENDED_DIAGNOSTICS_UNKNOWN_CHECK";
+  ErrorCode2[ErrorCode2["CONFIG_EMIT_DECLARATION_ONLY_UNSUPPORTED"] = 4006] = "CONFIG_EMIT_DECLARATION_ONLY_UNSUPPORTED";
+  ErrorCode2[ErrorCode2["HOST_BINDING_PARSE_ERROR"] = 5001] = "HOST_BINDING_PARSE_ERROR";
+  ErrorCode2[ErrorCode2["TEMPLATE_PARSE_ERROR"] = 5002] = "TEMPLATE_PARSE_ERROR";
+  ErrorCode2[ErrorCode2["NGMODULE_INVALID_DECLARATION"] = 6001] = "NGMODULE_INVALID_DECLARATION";
+  ErrorCode2[ErrorCode2["NGMODULE_INVALID_IMPORT"] = 6002] = "NGMODULE_INVALID_IMPORT";
+  ErrorCode2[ErrorCode2["NGMODULE_INVALID_EXPORT"] = 6003] = "NGMODULE_INVALID_EXPORT";
+  ErrorCode2[ErrorCode2["NGMODULE_INVALID_REEXPORT"] = 6004] = "NGMODULE_INVALID_REEXPORT";
+  ErrorCode2[ErrorCode2["NGMODULE_MODULE_WITH_PROVIDERS_MISSING_GENERIC"] = 6005] = "NGMODULE_MODULE_WITH_PROVIDERS_MISSING_GENERIC";
+  ErrorCode2[ErrorCode2["NGMODULE_REEXPORT_NAME_COLLISION"] = 6006] = "NGMODULE_REEXPORT_NAME_COLLISION";
+  ErrorCode2[ErrorCode2["NGMODULE_DECLARATION_NOT_UNIQUE"] = 6007] = "NGMODULE_DECLARATION_NOT_UNIQUE";
+  ErrorCode2[ErrorCode2["NGMODULE_DECLARATION_IS_STANDALONE"] = 6008] = "NGMODULE_DECLARATION_IS_STANDALONE";
+  ErrorCode2[ErrorCode2["NGMODULE_BOOTSTRAP_IS_STANDALONE"] = 6009] = "NGMODULE_BOOTSTRAP_IS_STANDALONE";
+  ErrorCode2[ErrorCode2["WARN_NGMODULE_ID_UNNECESSARY"] = -6100] = "WARN_NGMODULE_ID_UNNECESSARY";
+  ErrorCode2[ErrorCode2["SCHEMA_INVALID_ELEMENT"] = -8001] = "SCHEMA_INVALID_ELEMENT";
+  ErrorCode2[ErrorCode2["SCHEMA_INVALID_ATTRIBUTE"] = -8002] = "SCHEMA_INVALID_ATTRIBUTE";
+  ErrorCode2[ErrorCode2["MISSING_REFERENCE_TARGET"] = -8003] = "MISSING_REFERENCE_TARGET";
+  ErrorCode2[ErrorCode2["MISSING_PIPE"] = 8004] = "MISSING_PIPE";
+  ErrorCode2[ErrorCode2["WRITE_TO_READ_ONLY_VARIABLE"] = 8005] = "WRITE_TO_READ_ONLY_VARIABLE";
+  ErrorCode2[ErrorCode2["DUPLICATE_VARIABLE_DECLARATION"] = 8006] = "DUPLICATE_VARIABLE_DECLARATION";
+  ErrorCode2[ErrorCode2["SPLIT_TWO_WAY_BINDING"] = 8007] = "SPLIT_TWO_WAY_BINDING";
+  ErrorCode2[ErrorCode2["MISSING_REQUIRED_INPUTS"] = 8008] = "MISSING_REQUIRED_INPUTS";
+  ErrorCode2[ErrorCode2["ILLEGAL_FOR_LOOP_TRACK_ACCESS"] = 8009] = "ILLEGAL_FOR_LOOP_TRACK_ACCESS";
+  ErrorCode2[ErrorCode2["INACCESSIBLE_DEFERRED_TRIGGER_ELEMENT"] = 8010] = "INACCESSIBLE_DEFERRED_TRIGGER_ELEMENT";
+  ErrorCode2[ErrorCode2["CONTROL_FLOW_PREVENTING_CONTENT_PROJECTION"] = -8011] = "CONTROL_FLOW_PREVENTING_CONTENT_PROJECTION";
+  ErrorCode2[ErrorCode2["DEFERRED_PIPE_USED_EAGERLY"] = 8012] = "DEFERRED_PIPE_USED_EAGERLY";
+  ErrorCode2[ErrorCode2["DEFERRED_DIRECTIVE_USED_EAGERLY"] = 8013] = "DEFERRED_DIRECTIVE_USED_EAGERLY";
+  ErrorCode2[ErrorCode2["DEFERRED_DEPENDENCY_IMPORTED_EAGERLY"] = 8014] = "DEFERRED_DEPENDENCY_IMPORTED_EAGERLY";
+  ErrorCode2[ErrorCode2["ILLEGAL_LET_WRITE"] = 8015] = "ILLEGAL_LET_WRITE";
+  ErrorCode2[ErrorCode2["LET_USED_BEFORE_DEFINITION"] = 8016] = "LET_USED_BEFORE_DEFINITION";
+  ErrorCode2[ErrorCode2["CONFLICTING_LET_DECLARATION"] = 8017] = "CONFLICTING_LET_DECLARATION";
+  ErrorCode2[ErrorCode2["DEFER_IMPLICIT_TRIGGER_MISSING_PLACEHOLDER"] = 8019] = "DEFER_IMPLICIT_TRIGGER_MISSING_PLACEHOLDER";
+  ErrorCode2[ErrorCode2["DEFER_IMPLICIT_TRIGGER_INVALID_PLACEHOLDER"] = 8020] = "DEFER_IMPLICIT_TRIGGER_INVALID_PLACEHOLDER";
+  ErrorCode2[ErrorCode2["DEFER_TRIGGER_MISCONFIGURATION"] = 8021] = "DEFER_TRIGGER_MISCONFIGURATION";
+  ErrorCode2[ErrorCode2["FORM_FIELD_UNSUPPORTED_BINDING"] = -8022] = "FORM_FIELD_UNSUPPORTED_BINDING";
+  ErrorCode2[ErrorCode2["MULTIPLE_MATCHING_COMPONENTS"] = -8023] = "MULTIPLE_MATCHING_COMPONENTS";
+  ErrorCode2[ErrorCode2["CONFLICTING_HOST_DIRECTIVE_BINDING"] = -8024] = "CONFLICTING_HOST_DIRECTIVE_BINDING";
+  ErrorCode2[ErrorCode2["FOREIGN_COMPONENT_UNSUPPORTED_BINDING"] = 8025] = "FOREIGN_COMPONENT_UNSUPPORTED_BINDING";
+  ErrorCode2[ErrorCode2["INVALID_CONTENT_PLACEMENT"] = 8026] = "INVALID_CONTENT_PLACEMENT";
+  ErrorCode2[ErrorCode2["FOREIGN_COMPONENT_CONTENT_UNNECESSARY_FOR_CHILDREN"] = 8027] = "FOREIGN_COMPONENT_CONTENT_UNNECESSARY_FOR_CHILDREN";
+  ErrorCode2[ErrorCode2["CONFLICTING_CONTENT_DECLARATION"] = 8028] = "CONFLICTING_CONTENT_DECLARATION";
+  ErrorCode2[ErrorCode2["CONFLICTING_CONTENT_AND_PROPERTY"] = 8029] = "CONFLICTING_CONTENT_AND_PROPERTY";
+  ErrorCode2[ErrorCode2["UNCLAIMED_EVENT_BINDING"] = 8030] = "UNCLAIMED_EVENT_BINDING";
+  ErrorCode2[ErrorCode2["INVALID_BANANA_IN_BOX"] = 8101] = "INVALID_BANANA_IN_BOX";
+  ErrorCode2[ErrorCode2["NULLISH_COALESCING_NOT_NULLABLE"] = 8102] = "NULLISH_COALESCING_NOT_NULLABLE";
+  ErrorCode2[ErrorCode2["MISSING_CONTROL_FLOW_DIRECTIVE"] = 8103] = "MISSING_CONTROL_FLOW_DIRECTIVE";
+  ErrorCode2[ErrorCode2["TEXT_ATTRIBUTE_NOT_BINDING"] = 8104] = "TEXT_ATTRIBUTE_NOT_BINDING";
+  ErrorCode2[ErrorCode2["MISSING_NGFOROF_LET"] = 8105] = "MISSING_NGFOROF_LET";
+  ErrorCode2[ErrorCode2["SUFFIX_NOT_SUPPORTED"] = 8106] = "SUFFIX_NOT_SUPPORTED";
+  ErrorCode2[ErrorCode2["OPTIONAL_CHAIN_NOT_NULLABLE"] = 8107] = "OPTIONAL_CHAIN_NOT_NULLABLE";
+  ErrorCode2[ErrorCode2["SKIP_HYDRATION_NOT_STATIC"] = 8108] = "SKIP_HYDRATION_NOT_STATIC";
+  ErrorCode2[ErrorCode2["INTERPOLATED_SIGNAL_NOT_INVOKED"] = 8109] = "INTERPOLATED_SIGNAL_NOT_INVOKED";
+  ErrorCode2[ErrorCode2["UNSUPPORTED_INITIALIZER_API_USAGE"] = 8110] = "UNSUPPORTED_INITIALIZER_API_USAGE";
+  ErrorCode2[ErrorCode2["UNINVOKED_FUNCTION_IN_EVENT_BINDING"] = 8111] = "UNINVOKED_FUNCTION_IN_EVENT_BINDING";
+  ErrorCode2[ErrorCode2["UNUSED_LET_DECLARATION"] = 8112] = "UNUSED_LET_DECLARATION";
+  ErrorCode2[ErrorCode2["UNUSED_STANDALONE_IMPORTS"] = 8113] = "UNUSED_STANDALONE_IMPORTS";
+  ErrorCode2[ErrorCode2["UNPARENTHESIZED_NULLISH_COALESCING"] = 8114] = "UNPARENTHESIZED_NULLISH_COALESCING";
+  ErrorCode2[ErrorCode2["UNINVOKED_TRACK_FUNCTION"] = 8115] = "UNINVOKED_TRACK_FUNCTION";
+  ErrorCode2[ErrorCode2["MISSING_STRUCTURAL_DIRECTIVE"] = 8116] = "MISSING_STRUCTURAL_DIRECTIVE";
+  ErrorCode2[ErrorCode2["UNINVOKED_FUNCTION_IN_TEXT_INTERPOLATION"] = 8117] = "UNINVOKED_FUNCTION_IN_TEXT_INTERPOLATION";
+  ErrorCode2[ErrorCode2["FORBIDDEN_REQUIRED_INITIALIZER_INVOCATION"] = 8118] = "FORBIDDEN_REQUIRED_INITIALIZER_INVOCATION";
+  ErrorCode2[ErrorCode2["NUMERIC_CSS_PROPERTY_REQUIRES_UNIT"] = 8119] = "NUMERIC_CSS_PROPERTY_REQUIRES_UNIT";
+  ErrorCode2[ErrorCode2["INLINE_TCB_REQUIRED"] = 8900] = "INLINE_TCB_REQUIRED";
+  ErrorCode2[ErrorCode2["INLINE_TYPE_CTOR_REQUIRED"] = 8901] = "INLINE_TYPE_CTOR_REQUIRED";
+  ErrorCode2[ErrorCode2["INJECTABLE_DUPLICATE_PROV"] = 9001] = "INJECTABLE_DUPLICATE_PROV";
+  ErrorCode2[ErrorCode2["SUGGEST_STRICT_TEMPLATES"] = 10001] = "SUGGEST_STRICT_TEMPLATES";
+  ErrorCode2[ErrorCode2["SUGGEST_SUBOPTIMAL_TYPE_INFERENCE"] = 10002] = "SUGGEST_SUBOPTIMAL_TYPE_INFERENCE";
+  ErrorCode2[ErrorCode2["LOCAL_COMPILATION_UNRESOLVED_CONST"] = 11001] = "LOCAL_COMPILATION_UNRESOLVED_CONST";
+  ErrorCode2[ErrorCode2["LOCAL_COMPILATION_UNSUPPORTED_EXPRESSION"] = 11003] = "LOCAL_COMPILATION_UNSUPPORTED_EXPRESSION";
+  ErrorCode2[ErrorCode2["DEFER_BLOCK_MISSING_NAME_PARAMETER"] = 11100] = "DEFER_BLOCK_MISSING_NAME_PARAMETER";
+  ErrorCode2[ErrorCode2["DEFER_BLOCK_UNKNOWN_NAME_PARAMETER"] = 11101] = "DEFER_BLOCK_UNKNOWN_NAME_PARAMETER";
+  ErrorCode2[ErrorCode2["DEFER_BLOCK_INVALID_NAME_PARAMETER"] = 11102] = "DEFER_BLOCK_INVALID_NAME_PARAMETER";
+  return ErrorCode2;
+})(ErrorCode || {});
+
+// packages/compiler-cli/preprocessor/src/compiler-utils.ts
+init_types();
 
 // packages/compiler-cli/preprocessor/src/perf.ts
 var SpanKind = /* @__PURE__ */ ((SpanKind2) => {
@@ -37554,6 +38675,10 @@ var NOOP_TRACER = Object.freeze({
 });
 
 // packages/compiler-cli/preprocessor/src/output_ast_printer.ts
+function isTypeScriptSourcePath(filePath) {
+  const isDeclarationFile = filePath.endsWith(".d.ts") || filePath.endsWith(".d.mts") || filePath.endsWith(".d.cts");
+  return !isDeclarationFile && (filePath.endsWith(".ts") || filePath.endsWith(".tsx") || filePath.endsWith(".mts") || filePath.endsWith(".cts"));
+}
 var CORE_MODULE = "@angular/core";
 var NUMERIC_OPERATORS = /* @__PURE__ */ new Set([
   output_ast_exports.BinaryOperator.Bigger,
@@ -37647,21 +38772,10 @@ function allocateNamespaceAlias(index, conflicts) {
   }
   return name;
 }
+function escapeModuleSpecifier(specifier) {
+  return specifier.replace(/[\\']/g, "\\$&").replace(/\n/g, "\\n").replace(/\r/g, "\\r");
+}
 var ExpressionPrinter = class {
-  /**
-   * @param namespaceAliasConflicts Names bound in the file that a generated namespace alias
-   *     must avoid (`AnalysisResult.namespaceAliasConflicts`).
-   */
-  constructor(filePath, r3SymbolsSpecifier = null, namespaceAliasConflicts = /* @__PURE__ */ new Set()) {
-    this.r3SymbolsSpecifier = r3SymbolsSpecifier;
-    this.namespaceAliasConflicts = namespaceAliasConflicts;
-    this.emitTypes = filePath.endsWith(".ts") || filePath.endsWith(".mts");
-    this.moduleToNamespace.set(CORE_MODULE, this.generateNamespaceAlias());
-    this.exprVisitor = new EmitterVisitor(this);
-    this.typeVisitor = new EmitterVisitor(this, true);
-  }
-  r3SymbolsSpecifier;
-  namespaceAliasConflicts;
   moduleToNamespace = /* @__PURE__ */ new Map();
   /**
    * Modules to emit as bare `import '<specifier>';` statements. Used by local compilation mode
@@ -37671,11 +38785,26 @@ var ExpressionPrinter = class {
   sideEffectImports = /* @__PURE__ */ new Set();
   usedNamespaces = /* @__PURE__ */ new Set();
   generatedNamespaceCount = 0;
+  r3SymbolsSpecifier;
+  namespaceAliasConflicts;
+  /**
+   * Whether TypeScript type syntax (`: Type`, `as []`, generic type arguments, and `// @ts-ignore`
+   * guards) may be emitted. Matches `ModuleFormat::is_ts_source()` in Rust (`'ts'` and `'tsx'`;
+   * neither `ExpressionPrinter` nor `AbstractEmitterVisitor` emits angle-bracket `<T>expr` casts).
+   */
   emitTypes;
   exprVisitor;
   typeVisitor;
   /** Printed snippets that carry source mappings and haven't been claimed by an insertion yet. */
   pendingSnippets = [];
+  constructor(filePath, options = {}) {
+    this.r3SymbolsSpecifier = options.r3SymbolsSpecifier ?? null;
+    this.namespaceAliasConflicts = options.namespaceAliasConflicts ?? /* @__PURE__ */ new Set();
+    this.emitTypes = options.format !== void 0 ? options.format === "ts" || options.format === "tsx" : isTypeScriptSourcePath(filePath);
+    this.moduleToNamespace.set(CORE_MODULE, this.generateNamespaceAlias());
+    this.exprVisitor = new EmitterVisitor(this);
+    this.typeVisitor = new EmitterVisitor(this, true);
+  }
   print(expr) {
     const context = new MappingContext(0);
     expr.visitExpression(this.exprVisitor, context);
@@ -37750,7 +38879,7 @@ var ExpressionPrinter = class {
       if (!this.usedNamespaces.has(moduleName)) {
         continue;
       }
-      const specifier = this.rewriteSpecifier(moduleName);
+      const specifier = escapeModuleSpecifier(this.rewriteSpecifier(moduleName));
       statements.push(`// @ts-ignore
 import * as ${namespace} from '${specifier}';`);
     }
@@ -37758,8 +38887,9 @@ import * as ${namespace} from '${specifier}';`);
       if (this.usedNamespaces.has(moduleName)) {
         continue;
       }
+      const specifier = escapeModuleSpecifier(this.rewriteSpecifier(moduleName));
       statements.push(`// @ts-ignore
-import '${this.rewriteSpecifier(moduleName)}';`);
+import '${specifier}';`);
     }
     return statements.length > 0 ? statements.join("\n") : null;
   }
@@ -38177,7 +39307,7 @@ var EmitterVisitor = class extends AbstractEmitterVisitor {
   }
   visitWrappedNodeExpr(ast, ctx) {
     if (ast.node instanceof RawSource) {
-      ctx.print(ast, ast.node.source);
+      withSpan(ctx, ast.sourceSpan, () => ctx.print(ast, ast.node.source));
     } else {
       throw new Error("Unsupported WrappedNodeExpr");
     }
@@ -38572,9 +39702,14 @@ function refName(ref) {
   }
   return name;
 }
+function rootBindingName(name) {
+  const dot = name.indexOf(".");
+  return dot === -1 ? name : name.slice(0, dot);
+}
 function refToExpression(ref) {
   if (ref.localAlias) {
-    return output_ast_exports.variable(ref.localAlias);
+    const [head, ...rest] = ref.localAlias.split(".");
+    return rest.reduce((expr, prop) => expr.prop(prop), output_ast_exports.variable(head));
   }
   if (ref.consumerImport) {
     return new output_ast_exports.ExternalExpr({
@@ -38622,6 +39757,12 @@ function parseDirectInlineTemplate(sourceText, filePath, contentSpan, options = 
     }
   });
 }
+function usesDirectInlineTemplate(component) {
+  return component.templateUrl == null && component.templateContentSpan != null;
+}
+function isDeclarationFilePath(filePath) {
+  return filePath != null && (filePath.endsWith(".d.ts") || filePath.endsWith(".d.mts") || filePath.endsWith(".d.cts"));
+}
 function parseComponentTemplate(component, filePath, content, options = {}, tracer = NOOP_TRACER) {
   const traced = (parse2) => {
     tracer.count(6 /* TemplatesParsed */);
@@ -38638,8 +39779,9 @@ function parseComponentTemplate(component, filePath, content, options = {}, trac
     preserveSignificantWhitespace: true,
     leadingTriviaChars: []
   };
-  const contentSpan = component.templateContentSpan;
-  const parseWithOptions = component.templateUrl == null && contentSpan != null ? (opts) => traced(() => parseDirectInlineTemplate(content, filePath, contentSpan, opts)) : (opts) => {
+  const parseWithOptions = usesDirectInlineTemplate(component) ? (opts) => traced(
+    () => parseDirectInlineTemplate(content, filePath, component.templateContentSpan, opts)
+  ) : (opts) => {
     const templateStr = component.template || "";
     const templateUrl = component.templateUrl?.resolvedPath ?? filePath;
     return traced(() => parseTemplate(templateStr, templateUrl, opts));
@@ -38837,6 +39979,26 @@ function verifyCompilerOptions(options) {
   }
   return diagnostics;
 }
+function resolveCompilationMode(options, extras) {
+  if (options.emitDeclarationOnly && options._experimentalAllowEmitDeclarationOnly) {
+    return "local";
+  }
+  const isCore = options._isAngularCoreCompilation ?? extras?.isCore ?? false;
+  if (isCore) {
+    return "full";
+  }
+  switch (options.compilationMode) {
+    case "partial":
+      return "partial";
+    case "experimental-local":
+    case "local":
+      return "local";
+    case "full":
+      return "full";
+    default:
+      return extras?.optimize === false ? "local" : "full";
+  }
+}
 
 // packages/compiler-cli/preprocessor/src/file_analysis.ts
 function getOrCreateFileAnalysis(cache, filePath) {
@@ -38849,134 +40011,126 @@ function getOrCreateFileAnalysis(cache, filePath) {
 }
 
 // packages/compiler-cli/preprocessor/src/dependency_templates.ts
-var DependencyTemplates = class {
-  /**
-   * @param knownMetadata Metadata already at hand (e.g. the files of the chunk being
-   *     processed), preferred to a round trip to the analyzer.
-   */
-  constructor(analyzer, fileCache, templateParseOptions, knownMetadata, tracer = NOOP_TRACER) {
-    this.analyzer = analyzer;
-    this.fileCache = fileCache;
-    this.templateParseOptions = templateParseOptions;
-    this.knownMetadata = knownMetadata;
-    this.tracer = tracer;
+async function resolveNgContentSelectors(options) {
+  const {
+    analyzer,
+    fileCache,
+    knownMetadata,
+    onMetadata,
+    filePath,
+    content,
+    classes,
+    components,
+    templatesByClass,
+    templateParseOptions,
+    tracer = NOOP_TRACER
+  } = options;
+  const missing = /* @__PURE__ */ new Map();
+  for (const cls of components) {
+    for (const decl of cls.component?.resolvedDeclarations ?? []) {
+      const depFilePath = decl.filePath ?? filePath;
+      if (!needsNgContentSelectors(decl) || depFilePath === filePath) {
+        continue;
+      }
+      const id = classIdOf(decl);
+      const cached = fileCache.get(depFilePath)?.parsedTemplates;
+      if (cached !== void 0 && findParsedTemplate(cached, id) !== null) {
+        continue;
+      }
+      let classIds = missing.get(depFilePath);
+      if (classIds === void 0) {
+        classIds = /* @__PURE__ */ new Map();
+        missing.set(depFilePath, classIds);
+      }
+      classIds.set(id.nameStart, id);
+    }
   }
-  analyzer;
-  fileCache;
-  templateParseOptions;
-  knownMetadata;
-  tracer;
-  /**
-   * Returns `declarations` with `ngContentSelectors` filled in for every source-file component
-   * that lacks them. Cross-file dependencies must be pre-fetched via `prefetch` before calling
-   * this method. The input array and its entries are not mutated; it is returned as is when
-   * nothing had to change.
-   */
-  withNgContentSelectors(declarations, consumer) {
-    let result = null;
+  if (missing.size > 0) {
+    await Promise.all(
+      Array.from(missing, async ([depFilePath, classIds]) => {
+        const metadata = knownMetadata?.get(depFilePath) ?? await analyzer.getMetadataForFile(depFilePath);
+        if (metadata == null) {
+          return;
+        }
+        onMetadata?.(metadata);
+        const targetClasses = [];
+        let needsSource = false;
+        for (const id of classIds.values()) {
+          const classMeta = findComponentClass(metadata.classes, id);
+          if (classMeta?.component != null) {
+            targetClasses.push(classMeta);
+            needsSource ||= usesDirectInlineTemplate(classMeta.component);
+          }
+        }
+        if (targetClasses.length === 0) {
+          return;
+        }
+        const fileAnalysis = getOrCreateFileAnalysis(fileCache, depFilePath);
+        let depContent = "";
+        if (needsSource) {
+          depContent = fileAnalysis.sourceContent ?? await analyzer.getFileContent(depFilePath);
+          fileAnalysis.sourceContent = depContent;
+        }
+        for (const classMeta of targetClasses) {
+          getOrParseComponentTemplate(
+            fileAnalysis.parsedTemplates,
+            classMeta,
+            classMeta.component,
+            depFilePath,
+            depContent,
+            templateParseOptions,
+            tracer
+          );
+        }
+      })
+    );
+  }
+  const resolvedByClass = /* @__PURE__ */ new Map();
+  for (const cls of components) {
+    const declarations = cls.component?.resolvedDeclarations ?? [];
+    let enriched = null;
     for (let i = 0; i < declarations.length; i++) {
       const decl = declarations[i];
       if (!needsNgContentSelectors(decl)) {
         continue;
       }
-      const parsed = this.getTemplate(decl, consumer);
+      const depFilePath = decl.filePath ?? filePath;
+      const id = classIdOf(decl);
+      let parsed = null;
+      if (depFilePath === filePath) {
+        const sameFileClass = findComponentClass(classes, id);
+        if (sameFileClass?.component != null) {
+          parsed = getOrParseComponentTemplate(
+            templatesByClass,
+            sameFileClass,
+            sameFileClass.component,
+            filePath,
+            content,
+            templateParseOptions,
+            tracer
+          );
+        }
+      } else {
+        const depTemplates = fileCache.get(depFilePath)?.parsedTemplates;
+        parsed = depTemplates !== void 0 ? findParsedTemplate(depTemplates, id) : null;
+      }
       if (parsed === null) {
         continue;
       }
-      result ??= [...declarations];
-      result[i] = { ...decl, ngContentSelectors: parsed.ngContentSelectors };
+      enriched ??= [...declarations];
+      enriched[i] = { ...decl, ngContentSelectors: parsed.ngContentSelectors };
     }
-    return result ?? declarations;
+    resolvedByClass.set(cls, enriched ?? declarations);
   }
-  /**
-   * Parses and caches the templates of the cross-file component dependencies of every component
-   * in `consumer` so `withNgContentSelectors` can read their `ngContentSelectors` synchronously
-   * during template target binding. The dependency files are read concurrently.
-   */
-  async prefetch(consumer, onMetadata) {
-    const missing = /* @__PURE__ */ new Map();
-    for (const cls of consumer.classes) {
-      this.collectMissing(cls.component?.resolvedDeclarations ?? [], consumer.filePath, missing);
-    }
-    await Promise.all(
-      Array.from(missing, async ([filePath, classIds]) => {
-        const metadata = this.knownMetadata?.get(filePath) ?? await this.analyzer.getMetadataForFile(filePath);
-        if (metadata == null) {
-          return;
-        }
-        onMetadata?.(metadata);
-        const content = await this.analyzer.getFileContent(filePath);
-        this.parseTemplates(filePath, metadata.classes, content, classIds.values());
-      })
-    );
-  }
-  /**
-   * Adds to `missing` the components among `declarations` that are declared in a file other than
-   * `consumerPath` and whose template is not cached yet. Same-file dependencies are parsed from
-   * the consumer's own content, which the caller already has.
-   */
-  collectMissing(declarations, consumerPath, missing) {
-    for (const decl of declarations) {
-      const filePath = decl.filePath ?? consumerPath;
-      if (!needsNgContentSelectors(decl) || filePath === consumerPath) {
-        continue;
-      }
-      const id = classIdOf(decl);
-      if (findParsedTemplate(this.getParsedTemplates(filePath), id) !== null) {
-        continue;
-      }
-      let classIds = missing.get(filePath);
-      if (classIds === void 0) {
-        classIds = /* @__PURE__ */ new Map();
-        missing.set(filePath, classIds);
-      }
-      classIds.set(id.nameStart, id);
-    }
-  }
-  /** Parses the templates of `classIds` into `filePath`'s cache, if not there already. */
-  parseTemplates(filePath, classes, content, classIds) {
-    const templatesByClass = this.getParsedTemplates(filePath);
-    for (const id of classIds) {
-      this.getOrParseTemplate(id, classes, filePath, content, templatesByClass);
-    }
-  }
-  getTemplate(decl, consumer) {
-    const filePath = decl.filePath ?? consumer.filePath;
-    const id = classIdOf(decl);
-    if (filePath === consumer.filePath) {
-      return this.getOrParseTemplate(
-        id,
-        consumer.classes,
-        consumer.filePath,
-        consumer.content,
-        consumer.templatesByClass
-      );
-    }
-    return findParsedTemplate(this.getParsedTemplates(filePath), id);
-  }
-  getParsedTemplates(filePath) {
-    return getOrCreateFileAnalysis(this.fileCache, filePath).parsedTemplates;
-  }
-  getOrParseTemplate(id, classes, filePath, content, templatesByClass) {
-    const classMeta = classes.find(
-      (c) => c.nameSpan?.start === id.nameStart && c.className === id.name && c.component != null
-    );
-    if (classMeta?.component == null) {
-      return null;
-    }
-    return getOrParseComponentTemplate(
-      templatesByClass,
-      classMeta,
-      classMeta.component,
-      filePath,
-      content,
-      this.templateParseOptions,
-      this.tracer
-    );
-  }
-};
+  return resolvedByClass;
+}
+function findComponentClass(classes, id) {
+  return classes.find(
+    (c) => c.nameSpan?.start === id.nameStart && c.className === id.name && c.component != null
+  );
+}
 function needsNgContentSelectors(decl) {
-  return decl.declarationType === "component" && decl.ngContentSelectors == null;
+  return decl.declarationType === "component" && decl.ngContentSelectors == null && !isDeclarationFilePath(decl.filePath);
 }
 function classIdOf(decl) {
   return { name: decl.name, nameStart: decl.nameSpan.start };
@@ -39109,6 +40263,10 @@ function fingerprintOf(pieces) {
 
 // packages/compiler-cli/preprocessor/src/incremental.ts
 var IncrementalEmitTracker = class {
+  constructor(isDeclarationFile = isDeclarationFilePath) {
+    this.isDeclarationFile = isDeclarationFile;
+  }
+  isDeclarationFile;
   /** Semantics of every file as last processed. */
   current = /* @__PURE__ */ new Map();
   /** `current` as of the last successful emit; `null` until then, or after a full invalidation. */
@@ -39133,10 +40291,14 @@ var IncrementalEmitTracker = class {
       this.emitted.delete(path5);
     }
   }
+  /** Drops the incremental emit baseline so all files are re-emitted on the next pass. */
+  invalidateBaseline() {
+    this.baseline = null;
+    this.emitted.clear();
+  }
   recordChange(path5) {
-    if (path5.endsWith(".d.ts")) {
-      this.baseline = null;
-      this.emitted.clear();
+    if (this.isDeclarationFile(path5)) {
+      this.invalidateBaseline();
     }
     this.changedSinceBaseline.add(path5);
   }
@@ -39813,8 +40975,11 @@ var IndexerBoundTemplate = class {
   }
 };
 async function getIndexedComponents(compiler) {
-  const indexedComponents = /* @__PURE__ */ new Map();
-  for (const [filePath, fileAnalysis] of compiler.fileCache.entries()) {
+  const indexedComponents = [];
+  const sortedFiles = Array.from(compiler.fileCache.entries()).sort(
+    ([a], [b]) => a < b ? -1 : a > b ? 1 : 0
+  );
+  for (const [filePath, fileAnalysis] of sortedFiles) {
     const result = await compiler.getCachedMetadata(filePath);
     if (!result) continue;
     const boundAnalysis = fileAnalysis.preparedTcbData !== void 0 ? fileAnalysis : await compiler.ensureBoundWithMetadata(result);
@@ -39887,7 +41052,7 @@ function indexFileComponents(filePath, fileAnalysis, result, indexedComponents) 
       bindingName: m.bindingPropertyName
     }));
     const templatePath = templateUrl?.resolvedPath || filePath;
-    indexedComponents.set(cls.className, {
+    indexedComponents.push({
       name: cls.className,
       selector: cls.component.selector || null,
       fileUrl: filePath,
@@ -40176,6 +41341,7 @@ var ForeignComponentFeatureAnalyzer = class extends RecursiveVisitor {
 };
 
 // packages/compiler-cli/preprocessor/src/hmr.ts
+init_types();
 function extractHmrMetadata(options) {
   const { className, filePath, classMeta, topLevelValueBindings, compiled } = options;
   const dependencies = extractHmrDependenciesFromOutput(
@@ -40255,8 +41421,8 @@ var RawSourceTopLevelReadsVisitor = class extends PotentialTopLevelReadsVisitor 
     }
   }
 };
-function getHmrUpdateDeclaration(compilationResults, constantStatements, meta, filePath) {
-  const printer = new ExpressionPrinter(filePath);
+function getHmrUpdateDeclaration(compilationResults, constantStatements, meta, filePath, format) {
+  const printer = new ExpressionPrinter(filePath, { format });
   for (const dependency of meta.namespaceDependencies) {
     printer.addNamespaceImport(dependency.moduleName, dependency.assignedName);
   }
@@ -40662,6 +41828,10 @@ function formatTimedTrigger(trigger) {
   }
   return trigger.timeout === null ? "idle" : `idle(${trigger.timeout}ms)`;
 }
+function getWhenExpressionSource(trigger) {
+  const value = trigger.value;
+  return value instanceof ASTWithSource && value.source !== null ? value.source.trim() : null;
+}
 var DeferTriggerMisconfiguration = class extends TemplateCheckWithVisitor {
   code = 8021 /* DEFER_TRIGGER_MISCONFIGURATION */;
   visitNode(ctx, _component, node) {
@@ -40732,6 +41902,19 @@ var DeferTriggerMisconfiguration = class extends TemplateCheckWithVisitor {
           if (referencesMatch && optionsMatch) {
             const kindName = isHoverTrigger ? "hover" : isInteractionTrigger ? "interaction" : "viewport";
             const msg = `Prefetch '${kindName}' matches the main trigger and provides no benefit. Remove the prefetch modifier.`;
+            diags.push(
+              ctx.makeTemplateDiagnostic(
+                pre.sourceSpan ?? node.sourceSpan,
+                formatExtendedError(8021 /* DEFER_TRIGGER_MISCONFIGURATION */, msg)
+              )
+            );
+          }
+          continue;
+        }
+        if (main instanceof BoundDeferredTrigger && pre instanceof BoundDeferredTrigger) {
+          const mainSource = getWhenExpressionSource(main);
+          if (mainSource !== null && mainSource === getWhenExpressionSource(pre)) {
+            const msg = `Prefetch 'when' matches the main trigger and provides no benefit. Remove the prefetch modifier.`;
             diags.push(
               ctx.makeTemplateDiagnostic(
                 pre.sourceSpan ?? node.sourceSpan,
@@ -41338,19 +42521,19 @@ var UninvokedFunctionInEventBindingSpec = class extends TemplateCheckWithVisitor
     if (!(node.handler instanceof ASTWithSource)) return [];
     if (node.handler.ast instanceof Chain) {
       return node.handler.ast.expressions.flatMap(
-        (expression) => assertExpressionInvoked(expression, component, node, ctx)
+        (expression) => assertExpressionInvoked(expression, node, ctx)
       );
     }
     if (node.handler.ast instanceof Conditional) {
       const { trueExp, falseExp } = node.handler.ast;
       return [trueExp, falseExp].flatMap(
-        (expression) => assertExpressionInvoked(expression, component, node, ctx)
+        (expression) => assertExpressionInvoked(expression, node, ctx)
       );
     }
-    return assertExpressionInvoked(node.handler.ast, component, node, ctx);
+    return assertExpressionInvoked(node.handler.ast, node, ctx);
   }
 };
-function assertExpressionInvoked(expression, _component, node, ctx) {
+function assertExpressionInvoked(expression, node, ctx) {
   if (expression instanceof Call || expression instanceof SafeCall) {
     return [];
   }
@@ -41658,14 +42841,8 @@ var OutOfBandDiagnosticRecorderImpl = class {
       ...relatedInformation && relatedInformation.length > 0 ? { relatedInformation } : {}
     });
   }
-  error(id, message, span) {
-    this.pushDiagnostic(
-      id,
-      message,
-      span,
-      0 /* Error */,
-      GENERIC_TEMPLATE_ERROR_CODE
-    );
+  error(id, message, span, code = GENERIC_TEMPLATE_ERROR_CODE) {
+    this.pushDiagnostic(id, message, span, 0 /* Error */, code);
   }
   missingReferenceTarget(id, ref) {
     this.pushDiagnostic(
@@ -41780,7 +42957,7 @@ Consider enabling the 'strictTemplates' option in your tsconfig.json for better 
     }
     if (outputConsumer instanceof Element) {
       let message = `The event half of the binding is to a native event called '${input.name}' on the <${outputConsumer.name}> DOM element.`;
-      if (!inputConsumer.ref.nodeFilePath?.endsWith(".d.ts")) {
+      if (!isDeclarationFilePath(inputConsumer.ref.nodeFilePath)) {
         message += `
  
  Are you missing an output declaration called '${output.name}'?`;
@@ -42251,7 +43428,7 @@ var TcbImportManager = class {
   generateImportStatements() {
     let result = "";
     for (const [moduleSpecifier, alias] of this.imports) {
-      result += `import * as ${alias} from '${moduleSpecifier}';
+      result += `import * as ${alias} from '${escapeModuleSpecifier(moduleSpecifier)}';
 `;
     }
     return result;
@@ -42360,6 +43537,8 @@ function generateTypeCtorDeclarationFn(env, meta, nodeTypeRef, typeParams) {
   }
   return new TcbExpr(source);
 }
+var ImportGenerationError = class extends Error {
+};
 var TcbEnvironmentImpl = class {
   constructor(config, importManager, isInline = false) {
     this.config = config;
@@ -42380,7 +43559,9 @@ var TcbEnvironmentImpl = class {
   referenceTcbValue(ref) {
     if (ref.unexportedDiagnostic !== null || ref.isLocal || ref.moduleName === null) {
       if (ref.unexportedDiagnostic !== null) {
-        throw new Error(`Unable to import symbol ${ref.name}: ${ref.unexportedDiagnostic}`);
+        throw new ImportGenerationError(
+          `Unable to import symbol ${ref.name}. ${ref.unexportedDiagnostic}`
+        );
       }
       return new TcbExpr(ref.name);
     }
@@ -42514,11 +43695,23 @@ function generateTcbCode(filePath, preparedData, config, namespaceAliasConflicts
         oobRecorder
       );
     } catch (e) {
-      oobRecorder.error(
-        typeCheckId,
-        `Error generating TCB for ${comp.className}: ${e?.message || e}`,
-        { start: comp.classMeta.span.start, end: comp.classMeta.span.end }
-      );
+      if (e instanceof ImportGenerationError) {
+        oobRecorder.error(
+          typeCheckId,
+          e.message,
+          {
+            start: (comp.classMeta.nameSpan ?? comp.classMeta.span).start,
+            end: (comp.classMeta.nameSpan ?? comp.classMeta.span).end
+          },
+          3004 /* IMPORT_GENERATION_FAILURE */
+        );
+      } else {
+        oobRecorder.error(
+          typeCheckId,
+          `Error generating TCB for ${comp.className}: ${e?.message || e}`,
+          { start: comp.classMeta.span.start, end: comp.classMeta.span.end }
+        );
+      }
       continue;
     }
     if (!config.disabledExtendedDiagnostics) {
@@ -42617,16 +43810,29 @@ function unprocessedFile(s) {
     })
   };
 }
-function buildTcbTargets(filePath, content, classes, templatesByClass, options = {}, tcbConfig, dependencyTemplates, tracer) {
+async function buildTcbTargets(filePath, content, classes, templatesByClass, options = {}, tcbConfig, dependencies, tracer) {
   const tcbTargets = [];
-  const consumer = { filePath, content, classes, templatesByClass };
+  const eligibleComponents = classes.filter(
+    (cls) => Boolean(cls.className) && cls.component !== void 0 && !cls.component.isJit && (!cls.component.isPoisoned || Boolean(tcbConfig.usePoisonedData))
+  );
+  const declarationsByClass = eligibleComponents.length > 0 ? await resolveNgContentSelectors({
+    filePath,
+    content,
+    classes,
+    components: eligibleComponents,
+    templatesByClass,
+    templateParseOptions: options,
+    tracer,
+    ...dependencies
+  }) : void 0;
   for (const cls of classes) {
     const { className, component, directive, hostBindings, hostListeners } = cls;
     if (!className) {
       continue;
     }
     if (component) {
-      if (component.isJit || component.isPoisoned && !tcbConfig.usePoisonedData) {
+      const declarations = declarationsByClass?.get(cls);
+      if (declarations === void 0) {
         continue;
       }
       const parsed = getOrParseComponentTemplate(
@@ -42654,10 +43860,7 @@ function buildTcbTargets(filePath, content, classes, templatesByClass, options =
         className,
         template: component.template || "",
         templateNodes: parsed.diagNodes,
-        declarations: dependencyTemplates.withNgContentSelectors(
-          component.resolvedDeclarations ?? [],
-          consumer
-        ),
+        declarations,
         ownDeclaration: metadataToDeclaration(
           component,
           cls,
@@ -42723,6 +43926,7 @@ async function processFile(rawCtx, filePath, content, metadata, chunkContext, fi
   }
   const { parsedTemplates: templatesByClass } = getOrCreateFileAnalysis(rawCtx.fileCache, filePath);
   const resourceMap = /* @__PURE__ */ new Map();
+  const pendingStyleUrls = /* @__PURE__ */ new Set();
   for (const classMeta of result.classes) {
     if (!classMeta.component || !classMeta.className) continue;
     const parsed = getOrParseComponentTemplate(
@@ -42735,36 +43939,37 @@ async function processFile(rawCtx, filePath, content, metadata, chunkContext, fi
       rawCtx.tracer
     );
     for (const styleUrl of parsed.styleUrls) {
-      if (!resourceMap.has(styleUrl)) {
-        const resource = await rawCtx.analyzer.readResource(filePath, styleUrl);
-        resourceMap.set(styleUrl, resource);
-      }
+      pendingStyleUrls.add(styleUrl);
     }
   }
-  if (rawCtx.optimize && !rawCtx.emitDeclarationOnly) {
-    await new DependencyTemplates(
-      rawCtx.analyzer,
-      rawCtx.fileCache,
-      rawCtx.templateParseOptions,
-      chunkContext?.metadataMap || rawCtx.metadataMap,
-      rawCtx.tracer
-    ).prefetch(result);
+  if (pendingStyleUrls.size > 0) {
+    const styleUrls = [...pendingStyleUrls];
+    const resolved = await Promise.all(
+      styleUrls.map((styleUrl) => rawCtx.analyzer.readResource(filePath, styleUrl))
+    );
+    for (let i = 0; i < styleUrls.length; i++) {
+      resourceMap.set(styleUrls[i], resolved[i]);
+    }
   }
   const ctx = {
     ...rawCtx,
     remoteScopedClasses: chunkContext?.remoteScopedClasses || rawCtx.remoteScopedClasses || /* @__PURE__ */ new Set(),
+    cyclicClasses: chunkContext?.cyclicClasses || rawCtx.cyclicClasses || /* @__PURE__ */ new Set(),
     metadataMap: chunkContext?.metadataMap || rawCtx.metadataMap || /* @__PURE__ */ new Map(),
     eagerlyUsedDeclarations: chunkContext?.eagerlyUsedDeclarations || /* @__PURE__ */ new Map()
   };
   const s = new MagicString3(content);
-  const fileDiagnostics = [];
+  const fileDiagnostics = [
+    ...chunkContext?.cycleDiagnostics?.get(filePath) ?? []
+  ];
   const referencedStyleFiles = [];
+  const referencedVirtualStyleFiles = [];
   const { classes, imports: importDeclarations } = result;
-  const printer = new ExpressionPrinter(
-    filePath,
-    result.r3SymbolsSpecifier ?? null,
-    new Set(result.namespaceAliasConflicts)
-  );
+  const printer = new ExpressionPrinter(filePath, {
+    r3SymbolsSpecifier: result.r3SymbolsSpecifier,
+    namespaceAliasConflicts: new Set(result.namespaceAliasConflicts),
+    format: result.format
+  });
   const out = new OutputSourceMapBuilder(s, printer, filePath, content);
   const generateSourceMap = (options) => out.generateMap(options);
   if (!ctx.emitDeclarationOnly) {
@@ -42807,6 +44012,8 @@ async function processFile(rawCtx, filePath, content, metadata, chunkContext, fi
     fileExplicitlyDeferredNames,
     fileDiagnostics,
     referencedStyleFiles,
+    referencedVirtualStyleFiles,
+    hasUnresolvedStyleLinks: false,
     compiledClasses: [],
     deferredOnlyNames,
     eagerlyBoundNames,
@@ -42822,7 +44029,7 @@ async function processFile(rawCtx, filePath, content, metadata, chunkContext, fi
     return { magicString: s, generateSourceMap, hmrUpdateModule: null };
   }
   ctx.tracer.slice(3 /* SerializeOutput */, () => serializeOutput(file), fileId);
-  const returnTcb = ctx.optimize && !ctx.emitDeclarationOnly ? ctx.tracer.slice(4 /* GenerateTcb */, () => generateTcb(file), fileId) : void 0;
+  const returnTcb = ctx.optimize && !ctx.emitDeclarationOnly ? await generateTcb(file, fileId) : void 0;
   if (file.pipelineError !== void 0 && !fileDiagnostics.some((d) => d.category === 1)) {
     throw file.pipelineError;
   }
@@ -42832,7 +44039,9 @@ async function processFile(rawCtx, filePath, content, metadata, chunkContext, fi
     tcb: returnTcb,
     diagnostics: fileDiagnostics,
     hmrUpdateModule,
-    referencedStyleFiles: referencedStyleFiles.length > 0 ? referencedStyleFiles : void 0
+    referencedStyleFiles: referencedStyleFiles.length > 0 ? referencedStyleFiles : void 0,
+    referencedVirtualStyleFiles: referencedVirtualStyleFiles.length > 0 ? referencedVirtualStyleFiles : void 0,
+    hasUnresolvedStyleLinks: file.hasUnresolvedStyleLinks || void 0
   };
 }
 function compileClasses(file) {
@@ -42851,6 +44060,7 @@ function compileClasses(file) {
     fileExplicitlyDeferredNames,
     fileDiagnostics,
     referencedStyleFiles,
+    referencedVirtualStyleFiles,
     compiledClasses,
     deferredOnlyNames,
     eagerlyBoundNames,
@@ -42895,7 +44105,7 @@ function compileClasses(file) {
           for (const param of constructorParams) {
             const hasNgDecorators = param.decorators.some((d) => d.isAngular);
             if ((param.hasType || hasNgDecorators) && !param.isTypeOnly && param.typeName != null) {
-              eagerlyBoundNames.add(param.typeName.split(".")[0]);
+              eagerlyBoundNames.add(rootBindingName(param.typeName));
             }
           }
           const ctorExpr = buildJitCtorParametersExpr(constructorParams, s);
@@ -42939,7 +44149,7 @@ function compileClasses(file) {
     if (usesCtorDepsInFactory && Array.isArray(deps)) {
       for (const dep of deps) {
         if (dep.token instanceof output_ast_exports.ReadVarExpr) {
-          eagerlyBoundNames.add(dep.token.name.split(".")[0]);
+          eagerlyBoundNames.add(rootBindingName(dep.token.name));
         }
       }
     }
@@ -42958,23 +44168,27 @@ function compileClasses(file) {
     const guards = ctx.complianceMode ? [] : classMeta.laterDeclarationReferences;
     const perComponentDeferredDeps = [];
     const seenDeferredDeps = /* @__PURE__ */ new Set();
+    const compilationMode = ctx.hmrUpdateTarget != null && ctx.compilationMode === "partial" ? "full" : ctx.compilationMode;
     if (pipe2) {
       decoratorsToEmit.push({
         decoratorName: pipe2.decoratorName ?? "Pipe",
         argsSpan: pipe2.argsSpan ?? void 0
       });
       factoryGenerated = true;
-      const factoryRes = compileFactoryFunction({
-        name: className,
-        type: {
-          value: output_ast_exports.variable(className),
-          type: output_ast_exports.variable(className)
+      const factoryRes = compileFactory(
+        {
+          name: className,
+          type: {
+            value: output_ast_exports.variable(className),
+            type: output_ast_exports.variable(className)
+          },
+          typeArgumentCount: classMeta?.typeParameters?.length ?? 0,
+          deps,
+          target: 3 /* Pipe */
         },
-        typeArgumentCount: classMeta?.typeParameters?.length ?? 0,
-        deps,
-        target: 3 /* Pipe */
-      });
-      const def = compilePipeFromMetadata({
+        compilationMode
+      );
+      const pipeMeta = {
         name: className,
         type: {
           value: output_ast_exports.variable(className),
@@ -42985,14 +44199,15 @@ function compileClasses(file) {
         isStandalone: pipe2.standalone ?? true,
         typeArgumentCount: classMeta?.typeParameters?.length ?? 0,
         deps: null
-      });
+      };
+      const def = compilationMode === "partial" ? compileDeclarePipeFromMetadata(pipeMeta) : compilePipeFromMetadata(pipeMeta);
       compiledClass.fields.push({
         factory: factoryRes,
         def: { name: "\u0275pipe", def }
       });
       ctx.tracer.count(9 /* PipesCompiled */);
     }
-    if (component) {
+    if (component && !ctx.cyclicClasses.has(`${filePath}#${className}`)) {
       factoryGenerated = true;
       const {
         selector,
@@ -43005,15 +44220,25 @@ function compileClasses(file) {
         preserveWhitespaces
       } = component;
       const hostMetadata = component.hostMetadata ?? [];
+      for (const hd of hostDirectives ?? []) {
+        if (hd.directive.localAlias !== void 0) {
+          eagerlyBoundNames.add(rootBindingName(hd.directive.localAlias));
+        }
+      }
       const rawImports = component.rawImportsSpan ? rawSlice(s, component.rawImportsSpan, guards) : void 0;
       const importsFactory = component.importsFactorySpan ? rawSlice(s, component.importsFactorySpan, guards) : void 0;
       const encapsulationValue = component.encapsulation ?? 0 /* Emulated */;
-      const changeDetectionValue = component.changeDetection ? new output_ast_exports.WrappedNodeExpr(
-        new RawSource(
-          component.changeDetection,
-          component.changeDetectionSpan ? [component.changeDetectionSpan] : []
-        )
-      ) : null;
+      let changeDetectionValue;
+      if (compilationMode === "local") {
+        changeDetectionValue = component.changeDetection ? new output_ast_exports.WrappedNodeExpr(
+          new RawSource(
+            component.changeDetection,
+            component.changeDetectionSpan ? [component.changeDetectionSpan] : []
+          )
+        ) : null;
+      } else {
+        changeDetectionValue = component.changeDetectionValue ?? null;
+      }
       const externalRuntimeStyles = !!ctx.externalRuntimeStyles;
       const allStyles = [];
       const externalStyles = [];
@@ -43080,6 +44305,9 @@ function compileClasses(file) {
         const resource = readResource.get(styleUrl) ?? null;
         if (resource !== null) {
           referencedStyleFiles.push(resource.resolvedPath);
+          if (resource.idKind === "virtual") {
+            referencedVirtualStyleFiles.push(resource.resolvedPath);
+          }
         }
         if (externalRuntimeStyles && resource !== null) {
           externalStyles.push(resource.resolvedPath);
@@ -43088,6 +44316,7 @@ function compileClasses(file) {
         if (resource?.content != null) {
           allStyles.push(resource.content);
         } else {
+          file.hasUnresolvedStyleLinks = true;
           const span2 = component.templateUrlSpan ?? component.templateSpan;
           fileDiagnostics.push({
             category: 1,
@@ -43313,7 +44542,7 @@ function compileClasses(file) {
         for (const ref of component.imports ?? []) {
           if (ref.localAlias !== void 0) {
             importedHere.add(ref.localAlias);
-            eagerDependencyNames.add(ref.localAlias);
+            eagerDependencyNames.add(rootBindingName(ref.localAlias));
           }
         }
         for (const ref of component.deferredImports ?? []) {
@@ -43328,9 +44557,9 @@ function compileClasses(file) {
           const local = decl.ref.localAlias;
           if (local === void 0) continue;
           if (filteredDeclarations.includes(decl)) {
-            eagerlyBoundNames.add(local);
+            eagerlyBoundNames.add(rootBindingName(local));
             if (!decl.isExplicitlyDeferred) {
-              eagerlyReferencedNames.add(local);
+              eagerlyReferencedNames.add(rootBindingName(local));
             }
             continue;
           }
@@ -43342,7 +44571,7 @@ function compileClasses(file) {
         for (const ref of component?.imports ?? []) {
           const local = ref.localAlias;
           if (local === void 0 || deferredHere.has(local)) continue;
-          eagerDependencyNames.add(local);
+          eagerDependencyNames.add(rootBindingName(local));
         }
       }
       for (const local of deferredHere) {
@@ -43361,7 +44590,7 @@ function compileClasses(file) {
       const deferredImportIfDeferrable = (ref) => canDeferDeps && isRefDeferrable(ref) ? deferredImportOf(ref, importsByBinding) : null;
       const markNotDeferrable = (local) => {
         if (!canDeferDeps || local === void 0) return;
-        eagerlyBoundNames.add(local);
+        eagerlyBoundNames.add(rootBindingName(local));
         deferredOnlyNames.delete(local);
       };
       if (isLocalCompilation && standalone && hasDeferredImportsField) {
@@ -43475,22 +44704,56 @@ function compileClasses(file) {
       );
       const pipeDecls = Array.from(pipeNameToDecl.values()).filter((d) => eagerPipeSet.has(d));
       const orderedDeclarations = [...directivesAndModules, ...pipeDecls];
-      const declarations = !hasUnresolvedImports ? orderedDeclarations.map(
-        (decl) => decl.declarationType === "ngmodule" ? {
-          kind: 2,
-          // R3TemplateDependencyKind.NgModule
-          type: refToExpression(decl.ref)
-        } : {
-          kind: decl.declarationType === "pipe" ? 1 : 0,
-          // 1: Pipe, 0: Directive
-          type: refToExpression(decl.ref),
-          selector: decl.selector || "",
-          inputs: [],
-          outputs: [],
-          exportAs: decl.exportAs || null,
-          isComponent: decl.declarationType === "component"
+      const declarations = [];
+      if (!hasUnresolvedImports || compilationMode === "partial") {
+        for (const decl of orderedDeclarations) {
+          if (!decl.ref.localAlias && !decl.ref.consumerImport) {
+            const reason = decl.ref.invalidReason ?? `The symbol ${decl.name} is not exported from its declaring module.`;
+            fileDiagnostics.push({
+              category: 1,
+              code: 3004 /* IMPORT_GENERATION_FAILURE */,
+              messageText: `Unable to import symbol ${decl.name}. ${reason}`,
+              filePath,
+              span: classMeta.nameSpan ?? classMeta.span
+            });
+            continue;
+          }
+          if (decl.declarationType === "ngmodule") {
+            declarations.push({
+              kind: 2 /* NgModule */,
+              type: refToExpression(decl.ref)
+            });
+            continue;
+          }
+          if (decl.declarationType === "pipe") {
+            declarations.push({
+              kind: 1 /* Pipe */,
+              type: refToExpression(decl.ref),
+              name: decl.pipeName ?? ""
+            });
+            continue;
+          }
+          const declFields = decl.fields ?? [];
+          const declInputs = /* @__PURE__ */ new Set();
+          const declOutputs = /* @__PURE__ */ new Set();
+          for (const f of declFields) {
+            if (f.kind === "input" && f.input) {
+              declInputs.add(f.input.alias || f.input.name);
+            } else if (f.kind === "output" && f.output) {
+              declOutputs.add(f.output.alias || f.output.name);
+            }
+          }
+          declarations.push({
+            kind: 0 /* Directive */,
+            type: refToExpression(decl.ref),
+            selector: decl.selector || "",
+            inputs: Array.from(declInputs),
+            outputs: Array.from(declOutputs),
+            exportAs: decl.exportAs || null,
+            isComponent: decl.declarationType === "component"
+          });
         }
-      ) : [];
+      }
       const isExpressionForwardReference = (d) => {
         if (className && d.name === className && d.ref.localAlias === className && d.ref.consumerImport == null) {
           return false;
@@ -43502,7 +44765,7 @@ function compileClasses(file) {
       const typeSourceSpan = createDummySourceSpan(filePath);
       const localRuntimeResolved = isLocalCompilation && (!standalone || importsFactory !== void 0);
       const depMeta = computeComponentDependencyMetadata(
-        isLocalCompilation,
+        compilationMode,
         localRuntimeResolved,
         ctx.remoteScopedClasses?.has(`${filePath}#${className}`) ?? false,
         hasUnresolvedImports,
@@ -43545,7 +44808,7 @@ function compileClasses(file) {
         inputs: buildInputsMap(inputs, content, (span2) => sliceGuarded(s, span2, guards)),
         outputs: buildOutputsMap(outputs),
         usesInheritance: classMeta.usesInheritance,
-        controlCreate: null,
+        controlCreate: classMeta.controlCreate ? { passThroughInput: classMeta.controlCreate.passThroughInput ?? null } : null,
         exportAs: component.exportAs || null,
         providers: component.providersSpan ? rawSlice(
           s,
@@ -43580,16 +44843,17 @@ function compileClasses(file) {
         encapsulation: encapsulationValue,
         animations: component.animationsSpan ? rawSlice(s, component.animationsSpan, guards) : null,
         changeDetection: changeDetectionValue,
-        relativeContextFilePath: getRelativeContextFilePath(filePath, ctx),
+        relativeContextFilePath: result.idKind === "virtual" ? filePath.replace(/^\/+/, "") : getRelativeContextFilePath(filePath, ctx),
         i18nUseExternalIds: ctx.i18nUseExternalIds ?? true,
         // Project-relative path of the file the template's text lives in: the `templateUrl`
         // resource, or this file for an inline template. Only `ɵɵattachSourceLocations` reads it,
         // and only under `enableTemplateSourceLocations`.
         // https://github.com/angular/angular/blob/e3ac727/packages/compiler-cli/src/ngtsc/annotations/component/src/handler.ts#L812-L822
-        relativeTemplatePath: getProjectRelativePath(
-          component.templateUrl?.resolvedPath || filePath,
+        relativeTemplatePath: component.templateUrl?.resolvedPath ? getProjectRelativeId(
+          component.templateUrl.resolvedPath,
+          component.templateUrl.idKind,
           ctx
-        ),
+        ) : getProjectRelativeId(filePath, result.idKind, ctx),
         enableTemplateSourceLocations: ctx.enableTemplateSourceLocations ?? false,
         foreignImports: component.foreignImports?.map((fi) => ({
           name: fi.name,
@@ -43600,18 +44864,25 @@ function compileClasses(file) {
       const bindingParser = makeBindingParser();
       let compileResult;
       try {
-        compileResult = compileComponentFromMetadata(componentMeta, sharedPool, bindingParser);
+        compileResult = compilationMode === "partial" ? compileDeclareComponentFromMetadata(
+          componentMeta,
+          parsed,
+          buildDeclareComponentTemplateInfo(component, filePath, content)
+        ) : compileComponentFromMetadata(componentMeta, sharedPool, bindingParser);
       } catch (e) {
         file.pipelineError ??= e;
         continue;
       }
-      const factoryRes = compileFactoryFunction({
-        name: className,
-        type: { value: output_ast_exports.variable(className), type: output_ast_exports.variable(className) },
-        typeArgumentCount: classMeta?.typeParameters?.length ?? 0,
-        deps,
-        target: 1 /* Component */
-      });
+      const factoryRes = compileFactory(
+        {
+          name: className,
+          type: { value: output_ast_exports.variable(className), type: output_ast_exports.variable(className) },
+          typeArgumentCount: classMeta?.typeParameters?.length ?? 0,
+          deps,
+          target: 1 /* Component */
+        },
+        compilationMode
+      );
       compiledClass.fields.push({
         factory: factoryRes,
         def: { name: "\u0275cmp", def: compileResult },
@@ -43636,6 +44907,11 @@ function compileClasses(file) {
       factoryGenerated = true;
       const { selector, standalone, hostDirectives } = directive;
       const hostMetadata = directive.hostMetadata ?? [];
+      for (const hd of hostDirectives ?? []) {
+        if (hd.directive.localAlias !== void 0) {
+          eagerlyBoundNames.add(rootBindingName(hd.directive.localAlias));
+        }
+      }
       const hasHostBindings = hostMetadata.length > 0 || hostBindings.length > 0 || hostListeners.length > 0;
       const typeSourceSpan = hasHostBindings ? createDummySourceSpan(filePath) : createEmptySourceSpan();
       const directiveMeta = {
@@ -43661,7 +44937,7 @@ function compileClasses(file) {
         inputs: buildInputsMap(inputs, content, (span2) => sliceGuarded(s, span2, guards)),
         outputs: buildOutputsMap(outputs),
         usesInheritance: classMeta.usesInheritance,
-        controlCreate: null,
+        controlCreate: classMeta.controlCreate ? { passThroughInput: classMeta.controlCreate.passThroughInput ?? null } : null,
         exportAs: directive.exportAs || null,
         providers: directive.providersSpan ? rawSlice(
           s,
@@ -43673,21 +44949,28 @@ function compileClasses(file) {
         hostDirectives: buildHostDirectives(hostDirectives),
         legacyOptionalChaining: ctx.legacyOptionalChaining
       };
-      const bindingParser = makeBindingParser();
       let compileResult;
       try {
-        compileResult = compileDirectiveFromMetadata(directiveMeta, sharedPool, bindingParser);
+        if (compilationMode === "partial") {
+          compileResult = compileDeclareDirectiveFromMetadata(directiveMeta);
+        } else {
+          const bindingParser = makeBindingParser();
+          compileResult = compileDirectiveFromMetadata(directiveMeta, sharedPool, bindingParser);
+        }
       } catch (e) {
         file.pipelineError ??= e;
         continue;
       }
-      const factoryRes = compileFactoryFunction({
-        name: className,
-        type: { value: output_ast_exports.variable(className), type: output_ast_exports.variable(className) },
-        typeArgumentCount: classMeta?.typeParameters?.length ?? 0,
-        deps,
-        target: 0 /* Directive */
-      });
+      const factoryRes = compileFactory(
+        {
+          name: className,
+          type: { value: output_ast_exports.variable(className), type: output_ast_exports.variable(className) },
+          typeArgumentCount: classMeta?.typeParameters?.length ?? 0,
+          deps,
+          target: 0 /* Directive */
+        },
+        compilationMode
+      );
       compiledClass.fields.push({
         factory: factoryRes,
         def: { name: "\u0275dir", def: compileResult },
@@ -43700,17 +44983,20 @@ function compileClasses(file) {
         decoratorName: service.decoratorName ?? "Service",
         argsSpan: service.argsSpan ?? void 0
       });
-      const factoryRes = compileFactoryFunction({
-        name: className,
-        type: {
-          value: output_ast_exports.variable(className),
-          type: output_ast_exports.variable(className)
+      const factoryRes = compileFactory(
+        {
+          name: className,
+          type: {
+            value: output_ast_exports.variable(className),
+            type: output_ast_exports.variable(className)
+          },
+          typeArgumentCount: classMeta?.typeParameters?.length ?? 0,
+          deps: [],
+          // Intentional since services don't allow constructor DI.
+          target: 5 /* Service */
         },
-        typeArgumentCount: classMeta?.typeParameters?.length ?? 0,
-        deps: [],
-        // Intentional since services don't allow constructor DI.
-        target: 5 /* Service */
-      });
+        compilationMode
+      );
       const serviceMeta = {
         name: className,
         type: {
@@ -43721,7 +45007,7 @@ function compileClasses(file) {
         autoProvided: service.autoProvided,
         factory: service.factory ? rawSlice(s, service.factory.span, guards) : void 0
       };
-      const def = compileService(serviceMeta, false);
+      const def = compilationMode === "partial" ? compileDeclareServiceFromMetadata(serviceMeta) : compileService(serviceMeta, false);
       compiledClass.fields.push({
         factory: factoryRes,
         def: { name: "\u0275prov", def }
@@ -43734,16 +45020,19 @@ function compileClasses(file) {
         argsSpan: injectable.argsSpan ?? void 0
       });
       const hasOtherAngularDecorator = !!(pipe2 || component || directive || ngModule || service);
-      const factoryRes = !factoryGenerated && !hasOtherAngularDecorator ? compileFactoryFunction({
-        name: className,
-        type: {
-          value: output_ast_exports.variable(className),
-          type: output_ast_exports.variable(className)
+      const factoryRes = !factoryGenerated && !hasOtherAngularDecorator ? compileFactory(
+        {
+          name: className,
+          type: {
+            value: output_ast_exports.variable(className),
+            type: output_ast_exports.variable(className)
+          },
+          typeArgumentCount: classMeta?.typeParameters?.length ?? 0,
+          deps,
+          target: 2 /* Injectable */
         },
-        typeArgumentCount: classMeta?.typeParameters?.length ?? 0,
-        deps,
-        target: 2 /* Injectable */
-      }) : null;
+        compilationMode
+      ) : null;
       const wrapProviderField = (field) => ({
         expression: rawSlice(s, field.span, guards),
         forwardRef: field.isForwardRef ? ForwardRefHandling2.Unwrapped : ForwardRefHandling2.None
@@ -43771,7 +45060,7 @@ function compileClasses(file) {
       } else if (injectable.useFactory) {
         injectableMeta.useFactory = rawSlice(s, injectable.useFactory.span, guards);
       }
-      const def = compileInjectable(injectableMeta, false);
+      const def = compilationMode === "partial" ? compileDeclareInjectableFromMetadata(injectableMeta) : compileInjectable(injectableMeta, false);
       compiledClass.fields.push({
         factory: factoryRes,
         def: { name: "\u0275prov", def }
@@ -43808,23 +45097,25 @@ function compileClasses(file) {
         s,
         perComponentDeferredDeps,
         ctx.complianceMode ?? false,
-        ctx.isClosureCompilerEnabled ?? false
+        ctx.isClosureCompilerEnabled ?? false,
+        compilationMode
       );
       compiledClass.classMetadataStmt = classMetadataStmt;
       for (const param of constructorParams ?? []) {
         if (!param.isTypeOnly && param.typeName != null) {
-          const rootName = param.typeName.split(".")[0];
+          const rootName = rootBindingName(param.typeName);
           if (!perComponentDeferredDeps.some((d) => d.symbolName === rootName)) {
             eagerlyBoundNames.add(rootName);
           }
         }
       }
     }
+    const isVirtualFile = result.idKind === "virtual";
     let debugInfoStmt = null;
-    if (component) {
+    if (component && compilationMode !== "partial") {
       debugInfoStmt = buildSetClassDebugInfo(
         className,
-        getProjectRelativePath(filePath, ctx),
+        isVirtualFile ? filePath : getProjectRelativePath(filePath, ctx),
         content,
         classMeta.nameSpan?.start ?? span.start,
         ctx.forbidOrphanComponents ?? false
@@ -43832,7 +45123,7 @@ function compileClasses(file) {
       compiledClass.debugInfoStmt = debugInfoStmt;
     }
     if (hmrComponent !== null) {
-      const hmrFilePath = getHmrFilePath(filePath, ctx);
+      const hmrFilePath = isVirtualFile ? filePath : getHmrFilePath(filePath, ctx);
       const hmrMeta = extractHmrMetadata({
         className,
         filePath: hmrFilePath,
@@ -43858,6 +45149,8 @@ function compileClasses(file) {
           className,
           hmrFilePath,
           filePath,
+          idKind: result.idKind,
+          format: result.format,
           classMeta,
           topLevelValueBindings: result.topLevelValueBindings ?? [],
           decorators: decoratorsToEmit,
@@ -43908,7 +45201,8 @@ function serializeOutput(file) {
   );
   const removedDecls = ctx.enableHmr ? /* @__PURE__ */ new Set() : removeDeferredImports(s, content, importDeclarations, deferredOnlyNames, eagerlyBoundNames);
   const hoistedImports = [];
-  if (!filePath.endsWith(".d.ts") && compiledClasses.length > 0) {
+  const isDts = result.format !== void 0 ? result.format === "dts" : isDeclarationFilePath(filePath);
+  if (!isDts && compiledClasses.length > 0) {
     const lateImports = [
       ...importDeclarations.filter((decl) => !removedDecls.has(decl)),
       ...result.importEqualsDeclarations ?? []
@@ -43925,69 +45219,75 @@ function serializeOutput(file) {
     out.appendRight(importsEnd, prefix + topOfFileStatements + "\n");
   }
 }
-function generateTcb(file) {
+async function generateTcb(file, fileId) {
   const { ctx, filePath, content, result, templatesByClass, fileDiagnostics } = file;
   const { classes } = result;
   const analysis = getOrCreateFileAnalysis(ctx.fileCache, filePath);
-  let prepared;
-  if (analysis.preparedTcbData !== void 0 && analysis.sourceContent === content) {
-    prepared = analysis.preparedTcbData;
-  } else {
-    const tcbTargets = buildTcbTargets(
-      filePath,
-      content,
-      classes,
-      templatesByClass,
-      ctx.templateParseOptions,
-      ctx.tcbConfig,
-      new DependencyTemplates(
-        ctx.analyzer,
-        ctx.fileCache,
-        ctx.templateParseOptions,
-        ctx.metadataMap,
-        ctx.tracer
-      ),
-      ctx.tracer
-    );
-    prepared = tcbTargets.length > 0 ? prepareTcbTargets(filePath, tcbTargets, content, ctx.tcbConfig, classes, ctx.tracer) : null;
-    analysis.preparedTcbData = prepared;
-    analysis.sourceContent = content;
-  }
-  const tcb = prepared ? generateTcbCode(filePath, prepared, ctx.tcbConfig, result.namespaceAliasConflicts) ?? void 0 : void 0;
-  const returnTcb = tcb ? { ...tcb, code: combineTcbContent(tcb, filePath, { sourceContent: content, classes }) } : void 0;
-  if (returnTcb) {
-    analysis.tcb = returnTcb.code;
-    ctx.tracer.count(4 /* TcbFilesGenerated */);
-  }
-  if (tcb?.diagnostics && tcb.diagnostics.length > 0) {
-    for (const diag of tcb.diagnostics) {
-      let component;
-      if (prepared?.typeCheckIdMap) {
-        for (const [classKey, id] of prepared.typeCheckIdMap.entries()) {
-          if (id === diag.typeCheckId) {
-            const cls = classes.find((c) => makeClassKey(c.className, c.span.start) === classKey);
-            component = cls?.component ?? void 0;
-            break;
+  const tcbTargets = analysis.preparedTcbData !== void 0 && analysis.sourceContent === content ? void 0 : await buildTcbTargets(
+    filePath,
+    content,
+    classes,
+    templatesByClass,
+    ctx.templateParseOptions,
+    ctx.tcbConfig,
+    {
+      analyzer: ctx.analyzer,
+      fileCache: ctx.fileCache,
+      knownMetadata: ctx.metadataMap
+    },
+    ctx.tracer
+  );
+  return ctx.tracer.slice(
+    4 /* GenerateTcb */,
+    () => {
+      let prepared;
+      if (tcbTargets === void 0) {
+        prepared = analysis.preparedTcbData;
+      } else {
+        prepared = tcbTargets.length > 0 ? prepareTcbTargets(filePath, tcbTargets, content, ctx.tcbConfig, classes, ctx.tracer) : null;
+        analysis.preparedTcbData = prepared;
+        analysis.sourceContent = content;
+      }
+      const tcb = prepared ? generateTcbCode(filePath, prepared, ctx.tcbConfig, result.namespaceAliasConflicts) ?? void 0 : void 0;
+      const returnTcb = tcb ? { ...tcb, code: combineTcbContent(tcb, filePath, { sourceContent: content, classes }) } : void 0;
+      if (returnTcb) {
+        analysis.tcb = returnTcb.code;
+        ctx.tracer.count(4 /* TcbFilesGenerated */);
+      }
+      if (tcb?.diagnostics && tcb.diagnostics.length > 0) {
+        for (const diag of tcb.diagnostics) {
+          let component;
+          if (prepared?.typeCheckIdMap) {
+            for (const [classKey, id] of prepared.typeCheckIdMap.entries()) {
+              if (id === diag.typeCheckId) {
+                const cls = classes.find(
+                  (c) => makeClassKey(c.className, c.span.start) === classKey
+                );
+                component = cls?.component ?? void 0;
+                break;
+              }
+            }
           }
+          fileDiagnostics.push(
+            withTemplateDiagnosticLocation(component, filePath, {
+              category: diag.category === 1 /* Warning */ ? 0 : 1,
+              code: diag.code ?? 8e3,
+              messageText: diag.message,
+              sourceFilePath: diag.sourceFilePath,
+              span: { start: diag.start, end: diag.end },
+              relatedInformation: diag.relatedInformation?.map((rel) => ({
+                messageText: rel.message,
+                sourceFilePath: rel.sourceFilePath,
+                span: { start: rel.start, end: rel.end }
+              }))
+            })
+          );
         }
       }
-      fileDiagnostics.push(
-        withTemplateDiagnosticLocation(component, filePath, {
-          category: diag.category === 1 /* Warning */ ? 0 : 1,
-          code: diag.code ?? 8e3,
-          messageText: diag.message,
-          sourceFilePath: diag.sourceFilePath,
-          span: { start: diag.start, end: diag.end },
-          relatedInformation: diag.relatedInformation?.map((rel) => ({
-            messageText: rel.message,
-            sourceFilePath: rel.sourceFilePath,
-            span: { start: rel.start, end: rel.end }
-          }))
-        })
-      );
-    }
-  }
-  return returnTcb;
+      return returnTcb;
+    },
+    fileId
+  );
 }
 function appendCompiledClass(compiled, out, printer, ctx) {
   const {
@@ -44000,11 +45300,12 @@ function appendCompiledClass(compiled, out, printer, ctx) {
   } = compiled;
   for (const field of fields) {
     const compiledFactory = field.factory ? compileFactoryField(field.factory, printer, ctx) : "";
+    const defIsPure = field.def.def.expression instanceof output_ast_exports.InvokeFunctionExpr && field.def.def.expression.pure;
     const compiledDef = createStaticField(
       field.def.name,
       printer.print(field.def.def.expression),
       printer.emitTypes ? printer.printType(field.def.def.type) : null,
-      true,
+      defIsPure,
       ctx.isClosureCompilerEnabled
     );
     out.appendLeft(span.end - 1, compiledFactory + compiledDef + (field.coercionMembers ?? ""));
@@ -44012,27 +45313,29 @@ function appendCompiledClass(compiled, out, printer, ctx) {
   let ngModuleStatements = "";
   if (ngModule !== null) {
     const compiledFac = compileFactoryField(ngModule.factory, printer, ctx);
+    const modIsPure = ngModule.mod.expression instanceof output_ast_exports.InvokeFunctionExpr && ngModule.mod.expression.pure;
     const compiledMod = createStaticField(
       "\u0275mod",
       printer.print(ngModule.mod.expression),
       printer.emitTypes ? printer.printType(ngModule.mod.type) : null,
-      true,
+      modIsPure,
       ctx.isClosureCompilerEnabled
     );
     if (ngModule.statements.length > 0) {
       ngModuleStatements = ngModule.statements.map((stmt) => printer.printStatement(stmt, 0)).join("\n");
     }
+    const injIsPure = ngModule.inj.expression instanceof output_ast_exports.InvokeFunctionExpr && ngModule.inj.expression.pure;
     const compiledInj = createStaticField(
       "\u0275inj",
       printer.print(ngModule.inj.expression),
       printer.emitTypes ? printer.printType(ngModule.inj.type) : null,
-      true,
+      injIsPure,
       ctx.isClosureCompilerEnabled
     );
     out.appendLeft(span.end - 1, compiledFac + compiledMod + compiledInj);
   }
   if (classMetadataStmt !== null) {
-    const emitOutsideClass = !!ctx.complianceMode || !!compiled.classMeta.hasNonAngularClassDecorators;
+    const emitOutsideClass = ctx.compilationMode === "partial" || !!ctx.complianceMode || !!compiled.classMeta.hasNonAngularClassDecorators;
     const metadata = printSetClassMetadata(classMetadataStmt, printer, emitOutsideClass);
     if (emitOutsideClass) {
       out.appendRight(span.end, "\n" + metadata);
@@ -44053,17 +45356,23 @@ function appendCompiledClass(compiled, out, printer, ctx) {
 function inlineDecoratorResources(preservedProperties, override, s, guards, functionSpans) {
   const props = preservedProperties.map((span) => sliceGuarded(s, span, guards, functionSpans));
   if (override.inlineTemplate !== null) {
-    props.push(`template: ${JSON.stringify(override.inlineTemplate)}`);
+    props.push(`template: ${stringifyAscii(override.inlineTemplate)}`);
   }
   if (override.stripStyleFields) {
     const styles = override.inlineStyles.filter((style) => style.trim().length > 0);
     if (styles.length > 0) {
-      props.push(`styles: [${styles.map((style) => JSON.stringify(style)).join(", ")}]`);
+      props.push(`styles: [${styles.map((style) => stringifyAscii(style)).join(", ")}]`);
     }
   }
   return `{
   ${props.join(",\n  ")}
 }`;
+}
+function stringifyAscii(value) {
+  return JSON.stringify(value).replace(
+    /[\u007f-\uffff]/g,
+    (c) => "\\u" + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")
+  );
 }
 var FORWARD_REFERENCE_GUARD = "// @ts-ignore\n";
 var signalDebugNameInsertionsBySource = /* @__PURE__ */ new WeakMap();
@@ -44285,7 +45594,7 @@ function buildPropDecoratorsExpr(classMeta, s, className, guards, isJit) {
     let predicateExpr = new output_ast_exports.WrappedNodeExpr(
       new RawSource(predicateStr, [query.predicateSpan])
     );
-    if (!query.predicateSelectors) {
+    if (!query.predicateSelectors && (!isJit || query.isForwardRef)) {
       const prefixBeforePredicate = s.original.slice(
         query.propertySpan?.start ?? classMeta.span.start,
         query.predicateSpan.start
@@ -44348,7 +45657,7 @@ function getDecoratorSourceOffset(dec, classMeta, source) {
   }
   return 0;
 }
-function buildSetClassMetadata(className, decorators, classMeta, s, deferredDeps = [], complianceMode = false, isClosureCompilerEnabled = false) {
+function buildSetClassMetadata(className, decorators, classMeta, s, deferredDeps = [], complianceMode = false, isClosureCompilerEnabled = false, compilationMode) {
   const guards = complianceMode ? [] : classMeta.laterDeclarationReferences;
   const functionSpans = isClosureCompilerEnabled ? classMeta.decoratorFunctionSpans : void 0;
   const sortedDecorators = decorators.length > 1 ? [...decorators].sort(
@@ -44384,13 +45693,14 @@ function buildSetClassMetadata(className, decorators, classMeta, s, deferredDeps
       return output_ast_exports.literalMap(props);
     }
   );
+  const ctorParameters = buildCtorParametersExpr(classMeta.constructorParams, s);
   const classMetadata = {
     type: output_ast_exports.variable(className),
     decorators: output_ast_exports.literalArr(decoratorObjs),
-    ctorParameters: buildCtorParametersExpr(classMeta.constructorParams, s),
+    ctorParameters: compilationMode === "partial" && ctorParameters !== null ? compileCtorParameters(ctorParameters, true) : ctorParameters,
     propDecorators: buildPropDecoratorsExpr(classMeta, s, className, guards, false)
   };
-  return compileComponentClassMetadata(classMetadata, deferredDeps).toStmt();
+  return compilationMode === "partial" ? compileComponentDeclareClassMetadata(classMetadata, deferredDeps).toStmt() : compileComponentClassMetadata(classMetadata, deferredDeps).toStmt();
 }
 function printSetClassMetadata(statement, printer, emitOutsideClass = false) {
   if (emitOutsideClass || !(statement instanceof output_ast_exports.ExpressionStatement)) {
@@ -44419,6 +45729,9 @@ function getProjectRelativePath(filePath, ctx) {
     }
   }
   return shortest;
+}
+function getProjectRelativeId(id, idKind, ctx) {
+  return idKind === "virtual" ? id : getProjectRelativePath(id, ctx);
 }
 function getHmrFilePath(filePath, ctx) {
   return getProjectRelativePath(filePath, ctx) ?? filePath;
@@ -44449,11 +45762,12 @@ function compileHmrUpdateModule(options) {
     s,
     [],
     ctx.complianceMode,
-    ctx.isClosureCompilerEnabled
+    ctx.isClosureCompilerEnabled,
+    "full"
   ) : null;
   const debugInfo = buildSetClassDebugInfo(
     className,
-    getProjectRelativePath(filePath, ctx),
+    options.idKind === "virtual" ? filePath : getProjectRelativePath(filePath, ctx),
     content,
     options.nameOffset,
     ctx.forbidOrphanComponents ?? false
@@ -44490,7 +45804,8 @@ function compileHmrUpdateModule(options) {
     ],
     pool.statements,
     hmrMeta,
-    filePath
+    filePath,
+    options.format
   );
 }
 function deferredImportOf(ref, importsByBinding) {
@@ -44514,7 +45829,7 @@ function deferredDepKey(importPath, symbolName) {
   return JSON.stringify([importPath, symbolName]);
 }
 function compileNgModuleDef(className, ngModule, deps, ctx, classes = [], classMeta, content, filePath, diagnostics) {
-  const { optimize, emitDeclarationOnly } = ctx;
+  const { optimize, emitDeclarationOnly, compilationMode } = ctx;
   const { declarations, imports, injectorImports, exports, bootstrap } = ngModule;
   const sourceText = typeof content === "string" ? content : content?.original;
   const mapToVarArr = (names) => names ? output_ast_exports.literalArr(names.map((d) => refToExpression(d))) : null;
@@ -44576,16 +45891,19 @@ function compileNgModuleDef(className, ngModule, deps, ctx, classes = [], classM
     const elementExprs = tuple.elements.map(buildIsolatedTypeElementExpr);
     return tuple.isArrayLiteral ? output_ast_exports.literalArr(elementExprs) : elementExprs[0] ?? null;
   };
-  const factory14 = compileFactoryFunction({
-    name: className,
-    type: {
-      value: output_ast_exports.variable(className),
-      type: output_ast_exports.variable(className)
+  const factory14 = compileFactory(
+    {
+      name: className,
+      type: {
+        value: output_ast_exports.variable(className),
+        type: output_ast_exports.variable(className)
+      },
+      typeArgumentCount: classMeta?.typeParameters?.length ?? 0,
+      deps,
+      target: 4 /* NgModule */
     },
-    typeArgumentCount: classMeta?.typeParameters?.length ?? 0,
-    deps,
-    target: 4 /* NgModule */
-  });
+    compilationMode
+  );
   const sharedMeta = {
     type: {
       value: output_ast_exports.variable(className),
@@ -44603,7 +45921,8 @@ function compileNgModuleDef(className, ngModule, deps, ctx, classes = [], classM
       ...bootstrap || []
     ];
     for (const ref of allRefs) {
-      const localClass = classes.find((c) => c.className === refName(ref));
+      const name = ref.localAlias ?? ref.consumerImport?.symbol ?? ref.typecheckImport?.symbol;
+      const localClass = name ? classes.find((c) => c.className === name) : void 0;
       if (localClass && localClass.span.start > classMeta.span.start) {
         containsForwardDecls = true;
         break;
@@ -44620,7 +45939,7 @@ function compileNgModuleDef(className, ngModule, deps, ctx, classes = [], classM
     selectorScopeMode: R3SelectorScopeMode2.Omit,
     importsExpression: buildIsolatedTypeTupleExpr(ngModule.isolatedImports),
     exportsExpression: buildIsolatedTypeTupleExpr(ngModule.isolatedExports)
-  } : optimize && (hasWireImports || !ngModule.importsSpan) && (hasWireExports || !ngModule.exportsSpan) && (hasWireDeclarations || !ngModule.declarationsSpan) && (hasWireBootstrap || !ngModule.bootstrapSpan) ? {
+  } : compilationMode === "partial" || optimize && (hasWireImports || !ngModule.importsSpan) && (hasWireExports || !ngModule.exportsSpan) && (hasWireDeclarations || !ngModule.declarationsSpan) && (hasWireBootstrap || !ngModule.bootstrapSpan) ? {
     ...sharedMeta,
     kind: R3NgModuleMetadataKind2.Global,
     // In JIT/linker mode scope information is emitted inline into `ɵɵdefineNgModule()`.
@@ -44647,9 +45966,9 @@ function compileNgModuleDef(className, ngModule, deps, ctx, classes = [], classM
     importsExpression: rawExprFromSpan(ngModule.importsSpan) ?? mapToVarArr(imports),
     exportsExpression: rawExprFromSpan(ngModule.exportsSpan) ?? mapToVarArr(exports)
   };
-  const mod = compileNgModule(ngModuleMeta);
+  const mod = compilationMode === "partial" ? compileDeclareNgModuleFromMetadata(ngModuleMeta) : compileNgModule(ngModuleMeta);
   const statements = [...mod.statements || []];
-  if (optimize && !emitDeclarationOnly && classMeta) {
+  if (optimize && !emitDeclarationOnly && compilationMode !== "partial" && classMeta) {
     const scopeTargets = [];
     const metadataMap = ctx.metadataMap || /* @__PURE__ */ new Map();
     for (const [cachedPath, fileMeta] of metadataMap.entries()) {
@@ -44686,8 +46005,9 @@ function compileNgModuleDef(className, ngModule, deps, ctx, classes = [], classM
     });
     const mayRequireCycleProtection = ngModule.remoteScopesMayRequireCycleProtection ?? false;
     const scopeArray = (refs) => {
-      const array = output_ast_exports.literalArr(refs.map((ref) => refToExpression(ref)));
-      return mayRequireCycleProtection && refs.length > 0 ? output_ast_exports.fn([], [new output_ast_exports.ReturnStatement(array)]) : array;
+      const validRefs = refs.filter((ref) => ref.localAlias || ref.consumerImport);
+      const array = output_ast_exports.literalArr(validRefs.map((ref) => refToExpression(ref)));
+      return mayRequireCycleProtection && validRefs.length > 0 ? output_ast_exports.fn([], [new output_ast_exports.ReturnStatement(array)]) : array;
     };
     for (const target of scopeTargets) {
       statements.push(
@@ -44726,7 +46046,7 @@ function compileNgModuleDef(className, ngModule, deps, ctx, classes = [], classM
     ),
     imports: injectorImportsExprs()
   };
-  const inj = compileInjector(injectorMeta);
+  const inj = compilationMode === "partial" ? compileDeclareInjectorFromMetadata(injectorMeta) : compileInjector(injectorMeta);
   return { factory: factory14, mod, inj, statements };
 }
 function buildInjectorImports(ngModule, content, guards = []) {
@@ -44850,6 +46170,34 @@ function createStaticField(name, value, type, pure, isClosureCompilerEnabled) {
     ${pureComment} ${value};
 `;
 }
+function buildDeclareComponentTemplateInfo(component, filePath, content) {
+  const isInline = component.templateUrl == null;
+  let inlineTemplateLiteralExpression = null;
+  if (usesDirectInlineTemplate(component) && component.templateSpan != null) {
+    const { start, end } = component.templateSpan;
+    const parseSourceFile = new ParseSourceFile(content, filePath);
+    const startPos = offsetToPosition(content, start);
+    const endPos = offsetToPosition(content, end);
+    const span = new ParseSourceSpan(
+      new ParseLocation(parseSourceFile, start, startPos.line, startPos.character),
+      new ParseLocation(parseSourceFile, end, endPos.line, endPos.character)
+    );
+    inlineTemplateLiteralExpression = new output_ast_exports.WrappedNodeExpr(
+      new RawSource(content.slice(start, end), [component.templateSpan]),
+      void 0,
+      span
+    );
+  }
+  return {
+    content: component.template ?? "",
+    sourceUrl: component.templateUrl?.resolvedPath ?? filePath,
+    isInline,
+    inlineTemplateLiteralExpression
+  };
+}
+function compileFactory(meta, compilationMode) {
+  return compilationMode === "partial" ? compileDeclareFactoryFunction(meta) : compileFactoryFunction(meta);
+}
 function compileFactoryField(factoryRes, printer, ctx) {
   const factoryIsPure = factoryRes.expression instanceof output_ast_exports.InvokeFunctionExpr && factoryRes.expression.pure;
   return createStaticField(
@@ -44860,8 +46208,8 @@ function compileFactoryField(factoryRes, printer, ctx) {
     ctx.isClosureCompilerEnabled
   );
 }
-function computeComponentDependencyMetadata(isLocalCompilation, localRuntimeResolved, isRemoteScoped, hasUnresolvedImports, hasForwardRef, standalone, declarations, rawImports, importsFactory) {
-  if (isLocalCompilation) {
+function computeComponentDependencyMetadata(compilationMode, localRuntimeResolved, isRemoteScoped, hasUnresolvedImports, hasForwardRef, standalone, declarations, rawImports, importsFactory) {
+  if (compilationMode === "local") {
     return {
       declarations: [],
       declarationListEmitMode: localRuntimeResolved ? DeclarationListEmitMode.RuntimeResolved : DeclarationListEmitMode.Direct,
@@ -44878,7 +46226,7 @@ function computeComponentDependencyMetadata(isLocalCompilation, localRuntimeReso
       rawImports
     };
   }
-  if (!hasUnresolvedImports) {
+  if (!hasUnresolvedImports || compilationMode === "partial") {
     return {
       declarations,
       declarationListEmitMode: hasForwardRef ? DeclarationListEmitMode.Closure : DeclarationListEmitMode.Direct,
@@ -44939,6 +46287,7 @@ function withTemplateDiagnosticLocation(component, filePath, diag) {
 }
 
 // packages/compiler-cli/preprocessor/src/hybrid_compiler.ts
+init_types();
 function getDiagnosticPath(tsconfigPath) {
   if (tsconfigPath.endsWith(".json")) {
     return tsconfigPath.slice(0, -5) + ".ngdiag.json";
@@ -44956,8 +46305,10 @@ function serializeDiagnostics(tsconfigPath, diagnostics, optionDiagnostics = [])
     2
   ) + "\n";
 }
-function targetsDeclarationFile(diag, analyzedPath) {
-  return (diag.filePath ?? analyzedPath).endsWith(".d.ts");
+function targetsDeclarationFile(diag, analyzedPath, knownFormats) {
+  const target = diag.filePath ?? analyzedPath;
+  const format = knownFormats.get(target);
+  return format !== void 0 ? format === "dts" : isDeclarationFilePath(target);
 }
 function isAbsolutePosixOrWindowsPath(p) {
   return p.startsWith("/") || /^[a-zA-Z]:\//.test(p);
@@ -44979,8 +46330,10 @@ function createHybridCompiler(innerAnalyzer, options = {}) {
   const rootDirs = angularCompilerOptions?.rootDirs;
   const enableHmr = angularCompilerOptions?._enableHmr;
   const optimize = options.optimize ?? false;
+  const compilationMode = resolveCompilationMode(angularCompilerOptions ?? {}, { optimize });
   return new HybridCompiler(innerAnalyzer, {
-    optimize,
+    optimize: compilationMode !== "local",
+    compilationMode,
     tcbConfig,
     optionDiagnostics,
     legacyOptionalChaining: angularCompilerOptions?.legacyOptionalChaining,
@@ -45010,7 +46363,7 @@ var HybridCompiler = class {
   /** Bound targets and TCBs per file, keyed by `AnalysisResult.filePath`. */
   fileCache = /* @__PURE__ */ new Map();
   /** Decides which files an incremental build has to re-emit. */
-  incremental = new IncrementalEmitTracker();
+  incremental = new IncrementalEmitTracker((filePath) => this.isDeclarationFile(filePath));
   incrementalEnabled;
   /**
    * Persistent map of the latest `ProcessedFile` for every file in the program across incremental
@@ -45020,6 +46373,7 @@ var HybridCompiler = class {
   /** Errors thrown while processing individual files in the latest `compile()`. */
   currentProcessErrors = /* @__PURE__ */ new Map();
   optimize;
+  compilationMode;
   diagnosticsMap = /* @__PURE__ */ new Map();
   analysisDiagnosticsBySource = /* @__PURE__ */ new Map();
   processedDiagnosticsBySource = /* @__PURE__ */ new Map();
@@ -45048,8 +46402,11 @@ var HybridCompiler = class {
   processedFiles = new ProcessedFileCache();
   pendingVerification = /* @__PURE__ */ new Map();
   knownResources = /* @__PURE__ */ new Set();
+  knownVirtualFiles = /* @__PURE__ */ new Set();
   templateStyleUrlsByFile = /* @__PURE__ */ new Map();
+  unresolvedTemplateStyleFiles = /* @__PURE__ */ new Set();
   metadataByFile = /* @__PURE__ */ new Map();
+  knownFormats = /* @__PURE__ */ new Map();
   lastChunkByFile = /* @__PURE__ */ new Map();
   componentTemplateConsumers = /* @__PURE__ */ new Map();
   ngContentSignatureByFile = /* @__PURE__ */ new Map();
@@ -45060,7 +46417,9 @@ var HybridCompiler = class {
   hasCompiled = false;
   pendingCompilation = Promise.resolve();
   constructor(analyzer, options = {}) {
-    this.optimize = options.optimize ?? true;
+    this.emitDeclarationOnly = options.emitDeclarationOnly ?? false;
+    this.compilationMode = this.emitDeclarationOnly ? "local" : options.compilationMode ?? (options.optimize === false ? "local" : "full");
+    this.optimize = this.compilationMode !== "local";
     this.templateParseOptions = {
       preserveWhitespaces: options.preserveWhitespaces ?? false,
       preserveSignificantWhitespace: options.i18nPreserveWhitespaceForLegacyExtraction ?? true,
@@ -45076,12 +46435,21 @@ var HybridCompiler = class {
     this.tcbConfig = options.tcbConfig ?? buildTypeCheckingConfig({});
     this.legacyOptionalChaining = options.legacyOptionalChaining ?? LEGACY_OPTIONAL_CHAINING_DEFAULT;
     this.isClosureCompilerEnabled = options.isClosureCompilerEnabled ?? false;
-    this.emitDeclarationOnly = options.emitDeclarationOnly ?? false;
     this.externalRuntimeStyles = options.externalRuntimeStyles ?? false;
     this.onlyExplicitDeferDependencyImports = options.onlyExplicitDeferDependencyImports ?? false;
     this.enableTemplateSourceLocations = options.enableTemplateSourceLocations ?? false;
     this.onlyPublishPublicTypingsForNgModules = options.onlyPublishPublicTypingsForNgModules ?? false;
     this.forbidOrphanComponents = options.forbidOrphanComponents ?? false;
+    if (this.compilationMode === "partial" && options.supportTestBed === false) {
+      throw new Error(
+        'TestBed support ("supportTestBed" option) cannot be disabled in partial compilation mode.'
+      );
+    }
+    if (this.compilationMode === "partial" && options.supportJitMode === false) {
+      throw new Error(
+        'JIT mode support ("supportJitMode" option) cannot be disabled in partial compilation mode.'
+      );
+    }
     if (options.supportJitMode === false && this.forbidOrphanComponents) {
       throw new Error(
         'JIT mode support ("supportJitMode" option) cannot be disabled when forbidOrphanComponents is set to true'
@@ -45138,7 +46506,7 @@ var HybridCompiler = class {
     const allDiagnostics = [];
     for (const [analyzedPath, diags] of this.diagnosticsMap) {
       for (const diag of diags) {
-        if (includeDeclarationFiles || !targetsDeclarationFile(diag, analyzedPath)) {
+        if (includeDeclarationFiles || !targetsDeclarationFile(diag, analyzedPath, this.knownFormats)) {
           allDiagnostics.push(diag);
         }
       }
@@ -45173,14 +46541,26 @@ var HybridCompiler = class {
       return this.finalizePreparedChunk(chunk, boundFiles, metadataMap);
     });
   }
+  recordChunkDeclarationFiles(chunk) {
+    if (!chunk.declarationFiles) {
+      return;
+    }
+    for (const filePath of chunk.declarationFiles) {
+      this.knownFormats.set(filePath, "dts");
+    }
+  }
   recordChunkDiagnostics(chunk) {
     this.tracer.count(0 /* FilesAnalyzed */, chunk.files.length);
+    this.recordChunkDeclarationFiles(chunk);
     if (chunk.removedFiles && chunk.removedFiles.length > 0) {
       for (const removed of chunk.removedFiles) {
         this.evictRemovedFile(removed);
       }
       if (this.incrementalEnabled) {
         this.incremental.recordChanges([], chunk.removedFiles);
+      }
+      for (const removed of chunk.removedFiles) {
+        this.knownFormats.delete(removed);
       }
     }
     const skipSourceFileValidator = this.optionDiagnostics.length > 0;
@@ -45239,16 +46619,23 @@ var HybridCompiler = class {
     this.replaceDiagnostics(this.analysisDiagnosticsBySource, filePath, []);
     this.replaceDiagnostics(this.processedDiagnosticsBySource, filePath, []);
   }
-  /** Evicts all cached state for a file that was deleted or left the program closure. */
+  /**
+   * Evicts all cached state for a file that was deleted or left the program closure. Its known
+   * format is kept, as the engine keeps it, until an update or result reports another:
+   * `recordChanges` must still recognize a deleted declaration module whose ID has no `.d.ts`
+   * suffix.
+   */
   evictRemovedFile(filePath) {
     this.forgetDiagnosticsOf(filePath);
     this.fileCache.delete(filePath);
     this.metadataByFile.delete(filePath);
+    this.knownVirtualFiles.delete(filePath);
     this.lastChunkByFile.delete(filePath);
     this.processedFiles.delete(filePath);
     this.currentProcessedFiles.delete(filePath);
     this.currentProcessErrors.delete(filePath);
     this.templateStyleUrlsByFile.delete(filePath);
+    this.unresolvedTemplateStyleFiles.delete(filePath);
     this.ngContentSignatureByFile.delete(filePath);
     this.jsDirtyFiles.delete(filePath);
     this.componentTemplateConsumers.delete(filePath);
@@ -45257,6 +46644,12 @@ var HybridCompiler = class {
     }
   }
   recordMetadata(result) {
+    if (result.idKind === "virtual") {
+      this.knownVirtualFiles.add(result.filePath);
+    }
+    if (result.format !== void 0) {
+      this.knownFormats.set(result.filePath, result.format);
+    }
     if (this.metadataByFile.get(result.filePath) === result) {
       return;
     }
@@ -45265,6 +46658,10 @@ var HybridCompiler = class {
       this.recordComponentTemplateConsumers(result.filePath, result);
     }
   }
+  isDeclarationFile = (filePath) => {
+    const known = this.knownFormats.get(filePath);
+    return known !== void 0 ? known === "dts" : isDeclarationFilePath(filePath);
+  };
   invalidateCachedFile(filePath) {
     this.fileCache.delete(filePath);
     this.metadataByFile.delete(filePath);
@@ -45282,11 +46679,19 @@ var HybridCompiler = class {
       if (cls.className) {
         ngContentParts.push(`${cls.className}:${this.ngContentSignatureOf(component)}`);
       }
-      if (component.templateUrl) {
+      if (component.templateUrl?.resolvedPath) {
         this.knownResources.add(component.templateUrl.resolvedPath);
+        if (component.templateUrl.idKind === "virtual") {
+          this.knownVirtualFiles.add(component.templateUrl.resolvedPath);
+        }
       }
       for (const styleUrl of component.styleUrls ?? []) {
-        this.knownResources.add(styleUrl.resolvedPath);
+        if (styleUrl.resolvedPath) {
+          this.knownResources.add(styleUrl.resolvedPath);
+          if (styleUrl.idKind === "virtual") {
+            this.knownVirtualFiles.add(styleUrl.resolvedPath);
+          }
+        }
       }
       const declarations = [
         ...component.resolvedDeclarations ?? [],
@@ -45294,7 +46699,7 @@ var HybridCompiler = class {
         ...Object.values(component.resolvedDeferredDeclarationsByBlock ?? {}).flat()
       ];
       for (const decl of declarations) {
-        if (decl.declarationType !== "component" || decl.ngContentSelectors != null || !decl.filePath || decl.filePath === filePath) {
+        if (!needsNgContentSelectors(decl) || !decl.filePath || decl.filePath === filePath) {
           continue;
         }
         let consumers = this.componentTemplateConsumers.get(decl.filePath);
@@ -45317,23 +46722,11 @@ var HybridCompiler = class {
   finalizePreparedChunk(chunk, boundFiles, metadataMap) {
     const remoteScopedClasses = /* @__PURE__ */ new Set();
     const eagerlyUsedDeclarations = /* @__PURE__ */ new Map();
+    const cyclicClasses = /* @__PURE__ */ new Set();
+    const cycleDiagnostics = /* @__PURE__ */ new Map();
     const chunkFileIds = new Set(chunk.files.map((f) => f.fileId));
-    const dynamicGraph = /* @__PURE__ */ new Map();
-    if (chunk.staticEdges) {
-      for (const [fromIdStr, targets] of Object.entries(chunk.staticEdges)) {
-        const fromId = Number(fromIdStr);
-        let edges = dynamicGraph.get(fromId);
-        if (!edges) {
-          edges = /* @__PURE__ */ new Set();
-          dynamicGraph.set(fromId, edges);
-        }
-        for (const target of targets) {
-          if (chunkFileIds.has(target) && target !== fromId) {
-            edges.add(target);
-          }
-        }
-      }
-    }
+    const fileIdToPath = new Map(chunk.files.map((f) => [f.fileId, f.filePath]));
+    const dynamicGraph = seedStaticChunkGraph(chunk, chunkFileIds);
     for (const { file, analysis } of boundFiles) {
       if (!analysis) continue;
       for (const classMeta of file.classes) {
@@ -45342,63 +46735,54 @@ var HybridCompiler = class {
         const classKey = makeClassKey(className, classMeta.span.start);
         const boundTarget = analysis.preparedTcbData?.boundTargetMap.get(classKey);
         if (!boundTarget) continue;
-        const eagerDirs = new Set(
-          boundTarget.getEagerlyUsedDirectives().filter((d) => d.matchSource === 0 /* Selector */).map((d) => d.name)
+        const eagerDecls = collectEagerTemplateDeclarations(
+          file.filePath,
+          classMeta.component,
+          boundTarget
         );
-        const eagerPipes = new Set(boundTarget.getEagerlyUsedPipes());
-        const resolvedDecls = classMeta.component.resolvedDeclarations || [];
-        const pipeNameToDecl = /* @__PURE__ */ new Map();
-        for (const decl of resolvedDecls) {
-          if (decl.declarationType === "pipe" && decl.pipeName) {
-            pipeNameToDecl.set(decl.pipeName, decl);
-          }
+        const componentKey = `${file.filePath}#${className}`;
+        if (this.compilationMode !== "partial") {
+          eagerlyUsedDeclarations.set(componentKey, eagerDecls);
         }
-        const eagerDirDecls = resolvedDecls.filter(
-          (d) => d.declarationType !== "pipe" && d.declarationType !== "ngmodule" && eagerDirs.has(d.name)
-        );
-        const eagerPipeDecls = Array.from(pipeNameToDecl.values()).filter(
-          (d) => !!d.pipeName && eagerPipes.has(d.pipeName)
-        );
-        const eagerDecls = [...eagerDirDecls, ...eagerPipeDecls];
-        eagerlyUsedDeclarations.set(`${file.filePath}#${className}`, eagerDecls);
         if (classMeta.component.standalone && !classMeta.component.declaringNgModule) {
           continue;
         }
-        let hasStaticCycle = false;
-        for (const decl of eagerDecls) {
-          if (decl.cycleProne) {
-            hasStaticCycle = true;
-            break;
+        if (this.compilationMode === "partial") {
+          const cycleDiag = buildPartialCycleDiagnostic(
+            file,
+            classMeta,
+            eagerDecls,
+            chunkFileIds,
+            fileIdToPath,
+            dynamicGraph
+          );
+          if (cycleDiag !== null) {
+            cyclicClasses.add(componentKey);
+            let diags = cycleDiagnostics.get(file.filePath);
+            if (!diags) {
+              diags = [];
+              cycleDiagnostics.set(file.filePath, diags);
+            }
+            diags.push(cycleDiag);
+            continue;
           }
-        }
-        if (hasStaticCycle) {
-          remoteScopedClasses.add(`${file.filePath}#${className}`);
+          recordSyntheticImportEdges(dynamicGraph, file.fileId, eagerDecls, chunkFileIds);
           continue;
         }
-        let createsCycle = false;
-        for (const decl of eagerDecls) {
-          if (chunkFileIds.has(decl.fileId) && decl.fileId !== file.fileId && hasGraphPath(dynamicGraph, decl.fileId, file.fileId)) {
-            createsCycle = true;
-            break;
-          }
-        }
-        if (createsCycle) {
-          remoteScopedClasses.add(`${file.filePath}#${className}`);
+        if (hasEagerDependencyCycle(file.fileId, eagerDecls, chunkFileIds, dynamicGraph)) {
+          remoteScopedClasses.add(componentKey);
           continue;
         }
-        let edges = dynamicGraph.get(file.fileId);
-        if (!edges) {
-          edges = /* @__PURE__ */ new Set();
-          dynamicGraph.set(file.fileId, edges);
-        }
-        for (const decl of eagerDecls) {
-          if (chunkFileIds.has(decl.fileId) && decl.fileId !== file.fileId) {
-            edges.add(decl.fileId);
-          }
-        }
+        recordSyntheticImportEdges(dynamicGraph, file.fileId, eagerDecls, chunkFileIds);
       }
     }
-    return { remoteScopedClasses, metadataMap, eagerlyUsedDeclarations };
+    return {
+      remoteScopedClasses,
+      metadataMap,
+      eagerlyUsedDeclarations,
+      cyclicClasses,
+      cycleDiagnostics
+    };
   }
   async init() {
     const iterator = this.optimize ? this.analyzer.analyzeOptimized() : this.analyzer.analyze();
@@ -45421,7 +46805,12 @@ var HybridCompiler = class {
     }
     await this.enqueueUpdate(async () => {
       await this.recordInvalidations(
-        updates.map(({ filePath }) => ({ filePath, updateType: 2 /* Changed */ }))
+        updates.map(({ filePath, idKind, format }) => ({
+          filePath,
+          updateType: 2 /* Changed */,
+          ...idKind !== void 0 ? { idKind } : {},
+          ...format !== void 0 ? { format } : {}
+        }))
       );
       return this.analyzer.updateFileContent(updates);
     });
@@ -45436,6 +46825,19 @@ var HybridCompiler = class {
     });
   }
   /**
+   * Replaces the compilation roots in the underlying analyzer and refreshes stale analyses on the
+   * queued delta pass.
+   */
+  async setEntryPoints(entryPoints) {
+    await this.enqueueUpdate(async () => {
+      const invalidated = await this.analyzer.setEntryPoints(entryPoints);
+      if (this.incrementalEnabled && invalidated.length > 0) {
+        this.incremental.recordChanges(invalidated, []);
+      }
+      return invalidated;
+    });
+  }
+  /**
    * Flushes cached module resolutions in the underlying analyzer and refreshes stale analyses on
    * the queued delta pass.
    */
@@ -45445,7 +46847,11 @@ var HybridCompiler = class {
         throw new Error("Analyzer does not support clearResolutionCache");
       }
       const invalidated = await this.analyzer.clearResolutionCache();
-      const changed = invalidated.filter((filePath) => !filePath.endsWith(".d.ts"));
+      for (const ownerTs of this.unresolvedTemplateStyleFiles) {
+        this.processedFiles.delete(ownerTs);
+        this.jsDirtyFiles.add(ownerTs);
+      }
+      const changed = invalidated.filter((filePath) => !this.isDeclarationFile(filePath));
       if (this.incrementalEnabled && changed.length > 0) {
         this.incremental.recordChanges(changed, []);
       }
@@ -45475,9 +46881,20 @@ var HybridCompiler = class {
   recordCanonicalInvalidations(updates, canonicalPaths) {
     const changed = [];
     const deleted = [];
-    updates.forEach(({ filePath: hostPath, updateType }, i) => {
-      const filePath = canonicalPaths?.[i] ?? hostPath;
-      if (!isSourceOrConfigFile(filePath) && !this.knownResources.has(filePath)) {
+    let resetBaseline = false;
+    updates.forEach(({ filePath: hostPath, updateType, idKind, format }, i) => {
+      const isVirtual = idKind === "virtual" || idKind === void 0 && this.knownVirtualFiles.has(hostPath);
+      if (isVirtual) {
+        this.knownVirtualFiles.add(hostPath);
+      }
+      const filePath = isVirtual ? hostPath : canonicalPaths?.[i] ?? hostPath;
+      if (this.isDeclarationFile(filePath)) {
+        resetBaseline = true;
+      }
+      if (format !== void 0) {
+        this.knownFormats.set(filePath, format);
+      }
+      if (!isVirtual && !isSourceOrConfigFile(filePath) && !this.knownFormats.has(filePath) && !this.lastChunkByFile.has(filePath) && !this.knownResources.has(filePath)) {
         this.processedFiles.clear();
         for (const knownTs of this.lastChunkByFile.keys()) {
           this.jsDirtyFiles.add(knownTs);
@@ -45497,8 +46914,20 @@ var HybridCompiler = class {
         changed.push(filePath);
       }
     });
+    if (changed.length > 0) {
+      for (const ownerTs of this.unresolvedTemplateStyleFiles) {
+        this.processedFiles.delete(ownerTs);
+        this.jsDirtyFiles.add(ownerTs);
+      }
+    }
     if (this.incrementalEnabled) {
+      if (resetBaseline) {
+        this.incremental.invalidateBaseline();
+      }
       this.incremental.recordChanges(changed, deleted);
+    }
+    for (const filePath of deleted) {
+      this.knownFormats.delete(filePath);
     }
   }
   /**
@@ -45523,6 +46952,7 @@ var HybridCompiler = class {
       }
       const iterator = this.optimize ? this.analyzer.analyzeOptimizedDelta() : this.analyzer.analyzeDelta();
       for await (const chunk of iterator) {
+        this.recordChunkDeclarationFiles(chunk);
         if (chunk.files.length > 0 || chunk.removedFiles && chunk.removedFiles.length > 0) {
           for (const file of chunk.files) {
             this.invalidateCachedFile(file.filePath);
@@ -45547,6 +46977,7 @@ var HybridCompiler = class {
     return this.fullAsync(this.analyzer.analyzeOptimized());
   }
   recordFullChunk(chunk) {
+    this.recordChunkDeclarationFiles(chunk);
     for (const file of chunk.files) {
       this.recordMetadata(file);
       this.lastChunkByFile.set(file.filePath, chunk);
@@ -45561,12 +46992,16 @@ var HybridCompiler = class {
     }
   }
   recordDeltaChunk(chunk, yieldedFiles) {
+    this.recordChunkDeclarationFiles(chunk);
     if (chunk.removedFiles && chunk.removedFiles.length > 0) {
       for (const removed of chunk.removedFiles) {
         this.evictRemovedFile(removed);
       }
       if (this.incrementalEnabled) {
         this.incremental.recordChanges([], chunk.removedFiles);
+      }
+      for (const removed of chunk.removedFiles) {
+        this.knownFormats.delete(removed);
       }
     }
     for (const file of chunk.files) {
@@ -45629,6 +47064,7 @@ var HybridCompiler = class {
         this.metadataByFile.clear();
         this.lastChunkByFile.clear();
         this.processedFiles.clear();
+        this.unresolvedTemplateStyleFiles.clear();
         this.analysisDiagnosticsBySource.clear();
         this.processedDiagnosticsBySource.clear();
         this.diagnosticsMap.clear();
@@ -45750,27 +47186,39 @@ var HybridCompiler = class {
     if (reuseExisting) {
       return fileAnalysis;
     }
-    const fileContent = effectiveContent !== void 0 ? effectiveContent : await this.analyzer.getFileContent(result.filePath);
-    const dependencyTemplates = this.dependencyTemplates(knownMetadata);
-    await dependencyTemplates.prefetch(result, (metadata) => this.recordMetadata(metadata));
-    const finalFingerprint = boundFingerprint ?? this.computeBoundFingerprint(result.filePath, fileContent, result, knownMetadata);
-    return this.populateBoundData(
-      result.filePath,
-      fileAnalysis,
-      result,
+    const filePath = result.filePath;
+    const fileContent = effectiveContent !== void 0 ? effectiveContent : await this.analyzer.getFileContent(filePath);
+    const tcbTargets = await buildTcbTargets(
+      filePath,
       fileContent,
-      dependencyTemplates,
-      finalFingerprint
-    );
-  }
-  dependencyTemplates(knownMetadata) {
-    return new DependencyTemplates(
-      this.analyzer,
-      this.fileCache,
+      result.classes,
+      fileAnalysis.parsedTemplates,
       this.templateParseOptions,
-      knownMetadata,
+      this.tcbConfig,
+      {
+        analyzer: this.analyzer,
+        fileCache: this.fileCache,
+        knownMetadata,
+        onMetadata: (metadata) => this.recordMetadata(metadata)
+      },
       this.tracer
     );
+    const finalFingerprint = boundFingerprint ?? this.computeBoundFingerprint(filePath, fileContent, result, knownMetadata);
+    const prepared = this.tracer.slice(
+      1 /* PrepareTcbTargets */,
+      () => prepareTcbTargets(
+        filePath,
+        tcbTargets,
+        fileContent,
+        this.tcbConfig,
+        result.classes,
+        this.tracer
+      )
+    );
+    fileAnalysis.preparedTcbData = prepared ?? null;
+    fileAnalysis.sourceContent = fileContent;
+    fileAnalysis.boundFingerprint = finalFingerprint;
+    return fileAnalysis;
   }
   computeBoundFingerprint(filePath, content, result, knownMetadata) {
     if (content === void 0 || !this.incrementalEnabled) {
@@ -45793,34 +47241,6 @@ var HybridCompiler = class {
       pieces.push(...depInputs);
     }
     return fingerprintOf(pieces);
-  }
-  /**
-   * Helper that populates template parsing options and runs template target binding.
-   */
-  populateBoundData(filePath, fileAnalysis, result, content, dependencyTemplates, boundFingerprint) {
-    const templatesByClass = fileAnalysis.parsedTemplates;
-    const tcbTargets = buildTcbTargets(
-      filePath,
-      content,
-      result.classes,
-      templatesByClass,
-      this.templateParseOptions,
-      this.tcbConfig,
-      dependencyTemplates,
-      this.tracer
-    );
-    const prepared = this.tracer.slice(
-      1 /* PrepareTcbTargets */,
-      () => prepareTcbTargets(filePath, tcbTargets, content, this.tcbConfig, result.classes, this.tracer)
-    );
-    if (prepared) {
-      fileAnalysis.preparedTcbData = prepared;
-    } else {
-      fileAnalysis.preparedTcbData = null;
-    }
-    fileAnalysis.sourceContent = content;
-    fileAnalysis.boundFingerprint = boundFingerprint;
-    return fileAnalysis;
   }
   /** Generates and caches the Type Check Block (TCB) for `filePath` on demand. */
   async ensureTcb(filePath) {
@@ -45870,8 +47290,8 @@ var HybridCompiler = class {
   async getTypeCheckIdMap(filePath) {
     return (await this.ensureBound(filePath)).preparedTcbData?.typeCheckIdMap ?? null;
   }
-  async getClassMetadata(filePath) {
-    return this.analyzer.getMetadataForFile(filePath);
+  async getClassMetadata(file) {
+    return this.analyzer.getMetadataForFile(file);
   }
   /** `fileId` is the file's trace id from `Tracer.newFileId`, or 0 when untraced. */
   async processFile(filePath, content, metadata, chunkContext, fileId = 0) {
@@ -45953,8 +47373,16 @@ var HybridCompiler = class {
       for (const styleFile of processed.referencedStyleFiles) {
         this.knownResources.add(styleFile);
       }
+      for (const virtualStyleFile of processed.referencedVirtualStyleFiles ?? []) {
+        this.knownVirtualFiles.add(virtualStyleFile);
+      }
     } else {
       this.templateStyleUrlsByFile.delete(filePath);
+    }
+    if (processed.hasUnresolvedStyleLinks) {
+      this.unresolvedTemplateStyleFiles.add(filePath);
+    } else {
+      this.unresolvedTemplateStyleFiles.delete(filePath);
     }
     if (fingerprint2 === null) {
       this.processedFiles.delete(filePath);
@@ -45981,23 +47409,32 @@ var HybridCompiler = class {
     if (!this.reuseProcessedFiles || !result || boundFingerprint === void 0) {
       return null;
     }
-    const pieces = [boundFingerprint];
+    const pieces = [boundFingerprint, `mode:${this.compilationMode}`];
     const remoteScoped = chunkContext?.remoteScopedClasses;
+    const cyclic = chunkContext?.cyclicClasses;
     for (const cls of result.classes) {
       if (!cls.className) {
         continue;
       }
       if (cls.component) {
-        pieces.push(`remote:${remoteScoped?.has(`${filePath}#${cls.className}`) ?? false}`);
+        const key = `${filePath}#${cls.className}`;
+        pieces.push(`remote:${remoteScoped?.has(key) ?? false}`);
+        if (cyclic?.has(key)) {
+          pieces.push(`cyclic:true`);
+        }
       }
       if (cls.ngModule) {
         pieces.push(...remoteScopeInputs(filePath, cls, chunkContext));
       }
     }
-    return pieces.length === 1 ? boundFingerprint : fingerprintOf(pieces);
+    const cycleDiags = chunkContext?.cycleDiagnostics?.get(filePath);
+    if (cycleDiags && cycleDiags.length > 0) {
+      pieces.push(`cycleDiags:${JSON.stringify(cycleDiags)}`);
+    }
+    return fingerprintOf(pieces);
   }
   /**
-   * What `DependencyTemplates` would read off the cross-file component dependencies of
+   * What `resolveNgContentSelectors` reads off the cross-file component dependencies of
    * `component` (the `<ng-content>` tags of their templates, see `ngContentSignature`), or `null`
    * if one of them can't be read.
    */
@@ -46009,7 +47446,7 @@ var HybridCompiler = class {
       ...Object.values(component.resolvedDeferredDeclarationsByBlock ?? {}).flat()
     ];
     for (const decl of declarations) {
-      if (decl.declarationType !== "component" || decl.ngContentSelectors != null || !decl.filePath || decl.filePath === filePath) {
+      if (!needsNgContentSelectors(decl) || !decl.filePath || decl.filePath === filePath) {
         continue;
       }
       const metadata = knownMetadata?.get(decl.filePath) ?? this.metadataByFile.get(decl.filePath);
@@ -46119,23 +47556,146 @@ function chunkMetadataMap(chunk) {
 function unanalyzedFile(filePath) {
   return { filePath, parsedTemplates: /* @__PURE__ */ new Map(), preparedTcbData: null };
 }
-function hasGraphPath(graph, start, target) {
-  if (start === target) return true;
-  const visited = /* @__PURE__ */ new Set([start]);
-  const stack = [start];
-  while (stack.length > 0) {
-    const current = stack.pop();
-    const neighbors = graph.get(current);
-    if (!neighbors) continue;
-    for (const neighbor of neighbors) {
-      if (neighbor === target) return true;
-      if (!visited.has(neighbor)) {
-        visited.add(neighbor);
-        stack.push(neighbor);
+function seedStaticChunkGraph(chunk, chunkFileIds) {
+  const dynamicGraph = /* @__PURE__ */ new Map();
+  if (!chunk.staticEdges) {
+    return dynamicGraph;
+  }
+  for (const [fromIdStr, targets] of Object.entries(chunk.staticEdges)) {
+    const fromId = Number(fromIdStr);
+    let edges = dynamicGraph.get(fromId);
+    if (!edges) {
+      edges = /* @__PURE__ */ new Set();
+      dynamicGraph.set(fromId, edges);
+    }
+    for (const target of targets) {
+      if (chunkFileIds.has(target) && target !== fromId) {
+        edges.add(target);
       }
     }
   }
+  return dynamicGraph;
+}
+function getTemplateDirKey(path5, start) {
+  return `${path5}#${start}`;
+}
+function collectEagerTemplateDeclarations(filePath, component, boundTarget) {
+  const eagerDirs = new Set(
+    boundTarget.getEagerlyUsedDirectives().filter((d) => d.matchSource === 0 /* Selector */).map((d) => getTemplateDirKey(d.ref.nodeFilePath || filePath, d.ref.nodeNameSpan?.start))
+  );
+  const eagerPipes = new Set(boundTarget.getEagerlyUsedPipes());
+  const resolvedDecls = component.resolvedDeclarations || [];
+  const pipeNameToDecl = /* @__PURE__ */ new Map();
+  for (const decl of resolvedDecls) {
+    if (decl.declarationType === "pipe" && decl.pipeName) {
+      pipeNameToDecl.set(decl.pipeName, decl);
+    }
+  }
+  const eagerDirDecls = resolvedDecls.filter(
+    (d) => d.declarationType !== "pipe" && d.declarationType !== "ngmodule" && eagerDirs.has(getTemplateDirKey(d.filePath || filePath, d.nameSpan?.start))
+  );
+  const eagerPipeDecls = Array.from(pipeNameToDecl.values()).filter(
+    (d) => !!d.pipeName && eagerPipes.has(d.pipeName)
+  );
+  return [...eagerDirDecls, ...eagerPipeDecls];
+}
+function hasEagerDependencyCycle(fileId, eagerDecls, chunkFileIds, dynamicGraph) {
+  for (const decl of eagerDecls) {
+    if (decl.ref.localAlias !== void 0) {
+      continue;
+    }
+    if (decl.cycleProne) {
+      return true;
+    }
+  }
+  for (const decl of eagerDecls) {
+    if (decl.ref.localAlias !== void 0) {
+      continue;
+    }
+    if (chunkFileIds.has(decl.fileId) && decl.fileId !== fileId && hasGraphPath(dynamicGraph, decl.fileId, fileId)) {
+      return true;
+    }
+  }
   return false;
+}
+function buildPartialCycleDiagnostic(file, classMeta, eagerDecls, chunkFileIds, fileIdToPath, dynamicGraph) {
+  const relatedInformation = [];
+  for (const decl of eagerDecls) {
+    if (decl.fileId === file.fileId || decl.ref.localAlias !== void 0) {
+      continue;
+    }
+    let cyclePath = decl.cyclePath ?? null;
+    if (cyclePath === null && chunkFileIds.has(decl.fileId)) {
+      const idPath = findGraphPath(dynamicGraph, decl.fileId, file.fileId);
+      if (idPath !== null) {
+        cyclePath = [file.filePath, ...idPath.map((id) => fileIdToPath.get(id) ?? String(id))];
+      }
+    }
+    if (cyclePath !== null) {
+      const typeLabel = decl.declarationType === "component" ? "component" : decl.declarationType === "pipe" ? "pipe" : "directive";
+      relatedInformation.push({
+        filePath: decl.filePath ?? file.filePath,
+        span: decl.nameSpan,
+        messageText: `The ${typeLabel} '${decl.name}' is used in the template but importing it would create a cycle: ${cyclePath.join(" -> ")}`
+      });
+    }
+  }
+  if (relatedInformation.length === 0) {
+    return null;
+  }
+  return {
+    category: 1,
+    code: Math.abs(-3003 /* IMPORT_CYCLE_DETECTED */),
+    messageText: "One or more import cycles would need to be created to compile this component, which is not supported by the current compiler configuration.",
+    filePath: file.filePath,
+    span: classMeta.nameSpan ?? classMeta.span,
+    relatedInformation
+  };
+}
+function recordSyntheticImportEdges(dynamicGraph, fromFileId, eagerDecls, chunkFileIds) {
+  let edges = dynamicGraph.get(fromFileId);
+  if (!edges) {
+    edges = /* @__PURE__ */ new Set();
+    dynamicGraph.set(fromFileId, edges);
+  }
+  for (const decl of eagerDecls) {
+    if (decl.ref.localAlias === void 0 && chunkFileIds.has(decl.fileId) && decl.fileId !== fromFileId) {
+      edges.add(decl.fileId);
+    }
+  }
+}
+function hasGraphPath(graph, start, target) {
+  return findGraphPath(graph, start, target) !== null;
+}
+function findGraphPath(graph, start, target) {
+  if (start === target) return [start];
+  const visited = /* @__PURE__ */ new Set([start]);
+  const parent = /* @__PURE__ */ new Map();
+  const queue = [start];
+  for (let head = 0; head < queue.length; head++) {
+    const current = queue[head];
+    const neighbors = graph.get(current);
+    if (!neighbors) continue;
+    for (const neighbor of neighbors) {
+      if (neighbor === target) {
+        const path5 = [target];
+        let node = current;
+        while (node !== start) {
+          path5.push(node);
+          node = parent.get(node);
+        }
+        path5.push(start);
+        path5.reverse();
+        return path5;
+      }
+      if (!visited.has(neighbor)) {
+        visited.add(neighbor);
+        parent.set(neighbor, current);
+        queue.push(neighbor);
+      }
+    }
+  }
+  return null;
 }
 function formatSerializedDiagnostic(d) {
   return {
@@ -46184,7 +47744,216 @@ function assertSameProcessedOutput(filePath, reused, fresh) {
   }
 }
 
+// packages/compiler-cli/preprocessor/ngp.ts
+var reusedSourceMapCache = /* @__PURE__ */ new WeakMap();
+async function run(compiler, options) {
+  const { outDir = null, _overlayDir: overlayDir = null, tsconfigPath } = options;
+  const rootDir = options.rootDir ?? compiler.rootDir ?? "";
+  const tracer = options.tracer ?? compiler.tracer;
+  try {
+    if (overlayDir && (outDir || options.inPlace)) {
+      throw new Error("RunOptions._overlayDir cannot be combined with outDir or inPlace.");
+    }
+    let overlayConfig = null;
+    if (overlayDir) {
+      const rawRoot = path2.resolve(rootDir || ".");
+      const rawOverlay = path2.resolve(overlayDir);
+      const canonical = await compiler.analyzer.canonicalPaths?.([rawRoot, rawOverlay]);
+      overlayConfig = {
+        overlayDir: path2.resolve(canonical?.[1] ?? rawOverlay),
+        rootDir: path2.resolve(canonical?.[0] ?? rawRoot)
+      };
+    }
+    const optimized = compiler.optimize && !compiler.emitDeclarationOnly;
+    const chunks = optimized ? compiler.analyzeOptimized() : compiler.analyze();
+    const results = tracer.enabled ? timeEachNext(tracer, chunks) : chunks;
+    for await (const chunk of results) {
+      const chunkContext = await compiler.prepareChunk(chunk);
+      await Promise.all(
+        chunk.files.map(
+          (file) => processFile2(
+            file,
+            outDir,
+            overlayConfig,
+            compiler,
+            options,
+            chunkContext,
+            rootDir,
+            tracer
+          )
+        )
+      );
+    }
+    await tracer.sliceAsync(
+      7 /* WriteDiagnostics */,
+      () => writeDiagnosticsFile(compiler, tsconfigPath)
+    );
+  } finally {
+    const { analyzer } = compiler;
+    if (tracer.enabled && analyzer.takePerf) {
+      try {
+        tracer.addAnalyzerPerf(
+          await tracer.sliceAsync(13 /* TakePerf */, () => analyzer.takePerf())
+        );
+      } catch {
+      }
+    }
+    if (!options.keepAnalyzerAlive) {
+      tracer.slice(14 /* Close */, () => analyzer.close());
+    }
+  }
+}
+async function* timeEachNext(tracer, source) {
+  const iterator = source[Symbol.asyncIterator]();
+  let done = false;
+  try {
+    while (true) {
+      const next = await tracer.sliceAsync(8 /* AwaitAnalysis */, () => iterator.next());
+      if (next.done) {
+        done = true;
+        return;
+      }
+      yield next.value;
+    }
+  } finally {
+    if (!done) {
+      await iterator.return?.();
+    }
+  }
+}
+async function writeDiagnosticsFile(compiler, tsconfigPath) {
+  if (!tsconfigPath) {
+    return;
+  }
+  const diagPath = getDiagnosticPath(tsconfigPath);
+  const content = serializeDiagnostics(
+    tsconfigPath,
+    compiler.getDiagnostics(),
+    compiler.optionDiagnostics
+  );
+  await fs.writeFile(diagPath, content, "utf-8");
+}
+async function processFile2(file, outDir, overlayConfig, compiler, options, chunkContext, rootDir, tracer) {
+  const { filePath } = file;
+  if (isDeclarationFilePath(filePath)) {
+    return;
+  }
+  const fileId = tracer.newFileId(filePath);
+  try {
+    await emitFile(
+      file,
+      outDir,
+      overlayConfig,
+      compiler,
+      options,
+      chunkContext,
+      rootDir,
+      tracer,
+      fileId
+    );
+  } finally {
+    tracer.asyncEnd(9 /* File */, fileId);
+  }
+}
+async function emitFile(file, outDir, overlayConfig, compiler, options, chunkContext, rootDir, tracer, fileId) {
+  const { filePath } = file;
+  const content = compiler.fileCache.get(filePath)?.sourceContent ?? await fs.readFile(filePath, "utf-8");
+  const processed = await compiler.processFile(filePath, content, file, chunkContext, fileId);
+  const s = processed.magicString;
+  const sparseOverlay = Boolean(overlayConfig) || Boolean(options.inPlace && !outDir);
+  const writeOutput = Boolean(outDir || overlayConfig || options.inPlace);
+  const emitsTcb = compiler.optimize && !compiler.emitDeclarationOnly;
+  if (sparseOverlay && !s.hasChanged() && !processed.tcb?.code) {
+    return;
+  }
+  if (writeOutput) {
+    if (tracer.enabled && !s.hasChanged()) {
+      tracer.count(3 /* UnchangedFilesEmitted */);
+    }
+    let outputPath;
+    let relativeSourcePath;
+    if (overlayConfig) {
+      const resolvedFile = path2.resolve(overlayConfig.rootDir, filePath);
+      const rel = path2.relative(overlayConfig.rootDir, resolvedFile);
+      if (!rel || rel === ".." || rel.startsWith("../")) {
+        throw new Error(
+          `Refusing to emit ${resolvedFile} outside _overlayDir ${overlayConfig.overlayDir} (not under rootDir ${overlayConfig.rootDir}).`
+        );
+      }
+      outputPath = path2.join(overlayConfig.overlayDir, rel.replace(/\.ts$/, ".ng.ts"));
+      relativeSourcePath = path2.relative(path2.dirname(outputPath), resolvedFile);
+    } else if (outDir) {
+      const normalizedRoot = process.platform === "win32" || process.platform === "darwin" ? rootDir.toLowerCase() : rootDir;
+      const normalizedFile = process.platform === "win32" || process.platform === "darwin" ? filePath.toLowerCase() : filePath;
+      const relativePath = path2.relative(normalizedRoot, normalizedFile);
+      outputPath = path2.join(outDir, relativePath);
+      relativeSourcePath = relativePath;
+    } else {
+      outputPath = filePath.replace(/\.ts$/, ".ng.ts");
+      relativeSourcePath = path2.basename(filePath);
+    }
+    const outputDir = path2.dirname(outputPath);
+    const mapPath = outputPath + ".map";
+    if (outDir || overlayConfig) {
+      await fs.mkdir(outputDir, { recursive: true });
+    }
+    const outputBase = path2.basename(outputPath);
+    const mapCacheKey = `${relativeSourcePath}\0${outputBase}`;
+    let mapEntry = reusedSourceMapCache.get(processed);
+    if (!mapEntry || mapEntry.key !== mapCacheKey) {
+      mapEntry = tracer.slice(
+        5 /* SourceMap */,
+        () => {
+          const map = processed.generateSourceMap({
+            source: relativeSourcePath,
+            file: outputBase,
+            includeContent: true
+          });
+          return {
+            key: mapCacheKey,
+            sourceWithMap: s.toString() + `
+//# sourceMappingURL=${path2.basename(mapPath)}
+`,
+            mapString: map.toString()
+          };
+        },
+        fileId
+      );
+      if (compiler.incrementalEnabled) {
+        reusedSourceMapCache.set(processed, mapEntry);
+      }
+    }
+    const { sourceWithMap, mapString } = mapEntry;
+    tracer.asyncBegin(6 /* WriteOutput */, fileId);
+    const writePromises = [
+      fs.writeFile(outputPath, sourceWithMap),
+      fs.writeFile(mapPath, mapString)
+    ];
+    if (emitsTcb && (processed.tcb?.code || outDir)) {
+      const tcbPath = outputPath.replace(/(\.ng)?\.ts$/, ".ngtypecheck.ts");
+      if (tcbPath === outputPath) {
+        throw new Error(
+          `Refusing to overwrite ${outputPath} with its type-check block (unexpected output extension).`
+        );
+      }
+      if (!processed.tcb) {
+        tracer.count(5 /* EmptyTcbFilesWritten */);
+      }
+      const tcbCode = processed.tcb?.code ?? "// Empty TCB\nexport const empty = true;\n";
+      writePromises.push(fs.writeFile(tcbPath, tcbCode));
+    }
+    await Promise.all(writePromises);
+    tracer.asyncEnd(6 /* WriteOutput */, fileId);
+    tracer.count(1 /* FilesEmitted */);
+  } else {
+    console.log(`--- ${filePath} ---`);
+    console.log(s.toString());
+    console.log("-------------------");
+  }
+}
+
 // packages/compiler-cli/preprocessor/src/analyzer_sidecar.ts
+init_types();
 import * as child_process from "child_process";
 var SidecarAnalyzer = class {
   constructor(sidecarPath, tracer = NOOP_TRACER) {
@@ -46326,8 +48095,8 @@ var SidecarAnalyzer = class {
     if (this.sidecarProcess.exitCode !== null) {
       return Promise.resolve();
     }
-    return new Promise((resolve3) => {
-      this.onExit = resolve3;
+    return new Promise((resolve4) => {
+      this.onExit = resolve4;
     });
   }
   close() {
@@ -46344,16 +48113,18 @@ var SidecarAnalyzer = class {
     }
     const id = ++this.requestId;
     const request = { id, method, params };
-    return new Promise((resolve3, reject) => {
-      this.pendingRequests.set(id, { method, resolve: resolve3, reject });
+    return new Promise((resolve4, reject) => {
+      this.pendingRequests.set(id, { method, resolve: resolve4, reject });
       this.sidecarProcess.stdin.write(JSON.stringify(request) + "\n");
     });
   }
   async initialize(tsconfigPath, optimize, virtualFiles, nodeModulesPathOverride, options) {
+    const entryPoints = unwrapPathEntryPoints(options?.entryPoints, "SidecarAnalyzer.initialize");
     const res = await this.tracer.sliceAsync(
       12 /* InitializeRpc */,
       () => this.callRpc("initialize", {
         ...options,
+        ...entryPoints !== void 0 ? { entryPoints } : {},
         tsconfigPath,
         optimize,
         virtualFiles,
@@ -46410,23 +48181,23 @@ var SidecarAnalyzer = class {
     if (!this.isAnalyzing) {
       return null;
     }
-    return new Promise((resolve3, reject) => {
+    return new Promise((resolve4, reject) => {
       this.nextResolve = (chunk) => {
         if (this.activeError) {
           const err = this.activeError;
           this.activeError = null;
           reject(err);
         } else {
-          resolve3(chunk);
+          resolve4(chunk);
         }
       };
     });
   }
   handleAnalysisResult(result) {
     if (this.nextResolve) {
-      const resolve3 = this.nextResolve;
+      const resolve4 = this.nextResolve;
       this.nextResolve = null;
-      resolve3(result);
+      resolve4(result);
     } else {
       this.resultQueue.push(result);
     }
@@ -46434,21 +48205,22 @@ var SidecarAnalyzer = class {
   handleAnalysisComplete() {
     this.isAnalyzing = false;
     if (this.nextResolve) {
-      const resolve3 = this.nextResolve;
+      const resolve4 = this.nextResolve;
       this.nextResolve = null;
-      resolve3(null);
+      resolve4(null);
     }
   }
   handleAnalysisError(errorStr) {
     this.isAnalyzing = false;
     this.activeError = new Error(errorStr);
     if (this.nextResolve) {
-      const resolve3 = this.nextResolve;
+      const resolve4 = this.nextResolve;
       this.nextResolve = null;
-      resolve3(null);
+      resolve4(null);
     }
   }
-  async getMetadataForFile(filePath) {
+  async getMetadataForFile(file) {
+    const filePath = unwrapPathModuleRef(file, "SidecarAnalyzer.getMetadataForFile");
     return this.callRpc("getMetadataForFile", { filePath });
   }
   async updateFileContent(updates) {
@@ -46459,18 +48231,21 @@ var SidecarAnalyzer = class {
       "invalidateFiles",
       updates.map((u) => ({
         filePath: u.filePath,
-        updateType: typeof u.updateType === "number" ? FileUpdateType[u.updateType] : u.updateType
+        updateType: typeof u.updateType === "number" ? FileUpdateType[u.updateType] : u.updateType,
+        ...u.idKind !== void 0 ? { idKind: u.idKind } : {}
       }))
     );
   }
   async setEntryPoints(entryPoints) {
-    return this.callRpc("setEntryPoints", entryPoints);
+    const paths = unwrapPathEntryPoints(entryPoints, "SidecarAnalyzer.setEntryPoints");
+    return this.callRpc("setEntryPoints", paths);
   }
   async clearResolutionCache() {
     return this.callRpc("clearResolutionCache", null);
   }
   async getTsFileForTemplate(templatePath) {
-    return this.callRpc("getTsFileForTemplate", { templatePath });
+    const path5 = unwrapPathModuleRef(templatePath, "SidecarAnalyzer.getTsFileForTemplate");
+    return this.callRpc("getTsFileForTemplate", { templatePath: path5 });
   }
   async getFileContent(filePath) {
     return this.callRpc("getFileContent", { filePath });
@@ -46490,174 +48265,9 @@ var SidecarAnalyzer = class {
   }
 };
 
-// packages/compiler-cli/preprocessor/ngp.ts
-import * as fs from "fs/promises";
-import * as path2 from "path";
-var reusedSourceMapCache = /* @__PURE__ */ new WeakMap();
-async function run(compiler, options) {
-  const { outDir = null, rootDir = "", tsconfigPath } = options;
-  const tracer = options.tracer ?? compiler.tracer;
-  const optimized = compiler.optimize && !compiler.emitDeclarationOnly;
-  const chunks = optimized ? compiler.analyzeOptimized() : compiler.analyze();
-  const results = tracer.enabled ? timeEachNext(tracer, chunks) : chunks;
-  try {
-    for await (const chunk of results) {
-      const chunkContext = await compiler.prepareChunk(chunk);
-      await Promise.all(
-        chunk.files.map(
-          (file) => processFile2(file, outDir, compiler, options, chunkContext, rootDir, tracer)
-        )
-      );
-    }
-    await tracer.sliceAsync(
-      7 /* WriteDiagnostics */,
-      () => writeDiagnosticsFile(compiler, tsconfigPath)
-    );
-  } finally {
-    const { analyzer } = compiler;
-    if (tracer.enabled && analyzer.takePerf) {
-      try {
-        tracer.addAnalyzerPerf(
-          await tracer.sliceAsync(13 /* TakePerf */, () => analyzer.takePerf())
-        );
-      } catch {
-      }
-    }
-    if (!options.keepAnalyzerAlive) {
-      tracer.slice(14 /* Close */, () => analyzer.close());
-    }
-  }
-}
-async function* timeEachNext(tracer, source) {
-  const iterator = source[Symbol.asyncIterator]();
-  let done = false;
-  try {
-    while (true) {
-      const next = await tracer.sliceAsync(8 /* AwaitAnalysis */, () => iterator.next());
-      if (next.done) {
-        done = true;
-        return;
-      }
-      yield next.value;
-    }
-  } finally {
-    if (!done) {
-      await iterator.return?.();
-    }
-  }
-}
-async function writeDiagnosticsFile(compiler, tsconfigPath) {
-  if (!tsconfigPath) {
-    return;
-  }
-  const diagPath = getDiagnosticPath(tsconfigPath);
-  const content = serializeDiagnostics(
-    tsconfigPath,
-    compiler.getDiagnostics(),
-    compiler.optionDiagnostics
-  );
-  await fs.writeFile(diagPath, content, "utf-8");
-}
-async function processFile2(file, outDir, compiler, options, chunkContext, rootDir, tracer) {
-  const { filePath } = file;
-  if (filePath.endsWith(".d.ts")) {
-    return;
-  }
-  const fileId = tracer.newFileId(filePath);
-  try {
-    await emitFile(file, outDir, compiler, options, chunkContext, rootDir, tracer, fileId);
-  } finally {
-    tracer.asyncEnd(9 /* File */, fileId);
-  }
-}
-async function emitFile(file, outDir, compiler, options, chunkContext, rootDir, tracer, fileId) {
-  const { filePath } = file;
-  const content = compiler.fileCache.get(filePath)?.sourceContent ?? await fs.readFile(filePath, "utf-8");
-  const processed = await compiler.processFile(filePath, content, file, chunkContext, fileId);
-  const s = processed.magicString;
-  const writeOutput = outDir || options.inPlace;
-  const emitsTcb = compiler.optimize && !compiler.emitDeclarationOnly;
-  if (options.inPlace && !outDir && !s.hasChanged() && !processed.tcb?.code) {
-    return;
-  }
-  if (writeOutput) {
-    if (tracer.enabled && !s.hasChanged()) {
-      tracer.count(3 /* UnchangedFilesEmitted */);
-    }
-    let outputPath;
-    let relativeSourcePath;
-    if (outDir) {
-      const normalizedRoot = process.platform === "win32" || process.platform === "darwin" ? rootDir.toLowerCase() : rootDir;
-      const normalizedFile = process.platform === "win32" || process.platform === "darwin" ? filePath.toLowerCase() : filePath;
-      const relativePath = path2.relative(normalizedRoot, normalizedFile);
-      outputPath = path2.join(outDir, relativePath);
-      relativeSourcePath = relativePath;
-    } else {
-      outputPath = filePath.replace(/\.ts$/, ".ng.ts");
-      relativeSourcePath = path2.basename(filePath);
-    }
-    const outputDir = path2.dirname(outputPath);
-    const mapPath = outputPath + ".map";
-    if (outDir) {
-      await fs.mkdir(outputDir, { recursive: true });
-    }
-    const outputBase = path2.basename(outputPath);
-    const mapCacheKey = `${relativeSourcePath}\0${outputBase}`;
-    let mapEntry = reusedSourceMapCache.get(processed);
-    if (!mapEntry || mapEntry.key !== mapCacheKey) {
-      mapEntry = tracer.slice(
-        5 /* SourceMap */,
-        () => {
-          const map = processed.generateSourceMap({
-            source: relativeSourcePath,
-            file: outputBase,
-            includeContent: true
-          });
-          return {
-            key: mapCacheKey,
-            sourceWithMap: s.toString() + `
-//# sourceMappingURL=${path2.basename(mapPath)}
-`,
-            mapString: map.toString()
-          };
-        },
-        fileId
-      );
-      if (compiler.incrementalEnabled) {
-        reusedSourceMapCache.set(processed, mapEntry);
-      }
-    }
-    const { sourceWithMap, mapString } = mapEntry;
-    tracer.asyncBegin(6 /* WriteOutput */, fileId);
-    const writePromises = [
-      fs.writeFile(outputPath, sourceWithMap),
-      fs.writeFile(mapPath, mapString)
-    ];
-    if (emitsTcb && (processed.tcb?.code || outDir)) {
-      const tcbPath = outputPath.replace(/(\.ng)?\.ts$/, ".ngtypecheck.ts");
-      if (tcbPath === outputPath) {
-        throw new Error(
-          `Refusing to overwrite ${outputPath} with its type-check block (unexpected output extension).`
-        );
-      }
-      if (!processed.tcb) {
-        tracer.count(5 /* EmptyTcbFilesWritten */);
-      }
-      const tcbCode = processed.tcb?.code ?? "// Empty TCB\nexport const empty = true;\n";
-      writePromises.push(fs.writeFile(tcbPath, tcbCode));
-    }
-    await Promise.all(writePromises);
-    tracer.asyncEnd(6 /* WriteOutput */, fileId);
-    tracer.count(1 /* FilesEmitted */);
-  } else {
-    console.log(`--- ${filePath} ---`);
-    console.log(s.toString());
-    console.log("-------------------");
-  }
-}
-
 // packages/compiler-cli/preprocessor/api.ts
 init_analyzer_wasm();
+init_types();
 
 // packages/compiler-cli/preprocessor/src/workspace.ts
 import * as fs2 from "node:fs/promises";
@@ -46758,6 +48368,9 @@ async function resolveWorkspaceConfig(targetPath) {
 }
 
 // packages/compiler-cli/preprocessor/api.ts
+function run2(compiler, options) {
+  return run(compiler, options);
+}
 async function createAnalyzer(tsconfigPathOrOptions, options) {
   const { loadAnalyzer: loadAnalyzer2, toLoadAnalyzerOptions: toLoadAnalyzerOptions2 } = await Promise.resolve().then(() => (init_analyzer_loader(), analyzer_loader_exports));
   return loadAnalyzer2(toLoadAnalyzerOptions2(tsconfigPathOrOptions, options));
@@ -46778,8 +48391,9 @@ export {
   createAnalyzer,
   createAnalyzerWithInfo,
   createHybridCompiler,
+  resolveCompilationMode,
   resolveWorkspaceConfig,
-  run,
+  run2 as run,
   verifyCompilerOptions
 };
 /**

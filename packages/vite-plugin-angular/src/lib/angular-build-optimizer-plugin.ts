@@ -5,6 +5,10 @@ import {
 } from './angular-build-context.js';
 import { JavaScriptTransformer } from './utils/devkit.js';
 import { isProdMode, isServerEnvironment } from './utils/plugin-config.js';
+import { annotatePureInjectionTokens } from './utils/pure-injection-tokens.js';
+
+const TS_MODULE_RE = /\.[cm]?ts$/;
+const NON_CODE_QUERY_RE = /(?:^|&)(?:raw|url|inline|worker)(?:=|&|$)/;
 
 export interface BuildOptimizerPluginOptions {
   jit?: boolean;
@@ -92,6 +96,7 @@ export function buildOptimizerPlugin(
       isWatch = config.command === 'serve' || !!config.build?.watch;
     },
     transform: {
+      order: 'post',
       filter: {
         // Allow an optional `?query` after the extension. Some environments
         // (e.g. Cloudflare's `workerd`, used by Astro's Cloudflare integration)
@@ -99,24 +104,42 @@ export function buildOptimizerPlugin(
         // `.../fesm2022/_platform_location-chunk.mjs?v=a786a9ff`. A `$`-anchored
         // extension match skips those, so the Angular linker never runs and the
         // partially-compiled package falls back to the JIT compiler at runtime.
-        id: /\.[cm]?js(?:\?|$)/,
+        id: /\.[cm]?[jt]s(?:\?|$)/,
       },
       async handler(code, id) {
         // Strip the `?query` so the fesm check and the transformer see a real
         // filename rather than `foo.mjs?v=<hash>`.
-        const cleanId = id.split('?')[0];
+        const queryIndex = id.indexOf('?');
+        const cleanId = queryIndex === -1 ? id : id.slice(0, queryIndex);
+        const query = queryIndex === -1 ? '' : id.slice(queryIndex + 1);
+        const isNonCodeQuery = query !== '' && NON_CODE_QUERY_RE.test(query);
+
+        if (TS_MODULE_RE.test(cleanId)) {
+          if (!isProd || isNonCodeQuery) {
+            return null;
+          }
+          return annotatePureInjectionTokens(code, cleanId, preserveVendorMaps);
+        }
+
         const angularPackage = /fesm20/.test(cleanId);
 
         if (!angularPackage) {
+          const annotated =
+            isProd && !isNonCodeQuery
+              ? annotatePureInjectionTokens(code, cleanId, preserveVendorMaps)
+              : null;
+          const outputCode = annotated ? annotated.code : code;
           // `{ mappings: '' }` declares zero segments, dropping the module's own
           // map from the chain; `null` keeps it. Removing `sourceMappingURL` is
           // what makes that map unreachable, so it only runs when discarding.
           return {
             code:
               isProd && !preserveVendorMaps
-                ? code.replace(/^\/\/# sourceMappingURL=[^\r\n]*/gm, '')
-                : code,
-            map: preserveVendorMaps ? null : { mappings: '' },
+                ? outputCode.replace(/^\/\/# sourceMappingURL=[^\r\n]*/gm, '')
+                : outputCode,
+            map: preserveVendorMaps
+              ? (annotated?.map ?? null)
+              : { mappings: '' },
           };
         }
 

@@ -4,6 +4,7 @@ import { normalizePath, type Logger } from 'vite';
 import * as ts from 'typescript';
 
 import { createHash } from 'node:crypto';
+import { realpathSync } from 'node:fs';
 import path from 'node:path';
 import {
   normalizeStylesheetDependencies,
@@ -30,6 +31,33 @@ export function augmentHostWithModuleResolution(
     host.getCanonicalFileName.bind(host),
     options,
   );
+  const realpathOutsideNodeModules = new Map<string, boolean>();
+  const isOutsideNodeModules = (
+    fileName: string,
+    preserveSymlinks: boolean,
+  ): boolean => {
+    const normalized = normalizePath(fileName);
+    if (!normalized.includes('/node_modules/')) {
+      return true;
+    }
+    if (!preserveSymlinks) {
+      return false;
+    }
+    const cached = realpathOutsideNodeModules.get(normalized);
+    if (cached !== undefined) {
+      return cached;
+    }
+    try {
+      const outside = !normalizePath(realpathSync.native(fileName)).includes(
+        '/node_modules/',
+      );
+      realpathOutsideNodeModules.set(normalized, outside);
+      return outside;
+    } catch {
+      return false;
+    }
+  };
+
   host.getModuleResolutionCache = () => resolutionCache;
   host.resolveModuleNameLiterals = (
     literals,
@@ -54,13 +82,14 @@ export function augmentHostWithModuleResolution(
           ),
         );
       const resolvedModule = resolution.resolvedModule;
+      const preserveSymlinks = Boolean(
+        compilerOptions.preserveSymlinks ?? options.preserveSymlinks,
+      );
       if (
         resolvedModule?.isExternalLibraryImport &&
         TS_EXT_REGEX.test(resolvedModule.resolvedFileName) &&
         !EXCLUDED_TS_EXT_REGEX.test(resolvedModule.resolvedFileName) &&
-        !normalizePath(resolvedModule.resolvedFileName).includes(
-          '/node_modules/',
-        )
+        isOutsideNodeModules(resolvedModule.resolvedFileName, preserveSymlinks)
       ) {
         // A workspace symlink resolves to source outside node_modules.
         // Classify it before program creation so TypeScript emits it.

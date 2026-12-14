@@ -4,13 +4,19 @@ import {
   HttpRequest,
   HttpResponse,
 } from '@angular/common/http';
-import { TransferState, makeStateKey } from '@angular/core';
+import { PLATFORM_ID, TransferState, makeStateKey } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { $fetch } from 'ofetch';
 import { EMPTY, lastValueFrom, of } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { API_PREFIX, BASE_URL, INTERNAL_FETCH } from '../../tokens/src';
+import {
+  API_PREFIX,
+  BASE_URL,
+  INTERNAL_FETCH,
+  REQUEST,
+  type ServerRequest,
+} from '../../tokens/src';
 
 import { makeCacheKey } from './cache-key';
 import { requestContextInterceptor } from './request-context';
@@ -202,5 +208,73 @@ describe('requestContextInterceptor', () => {
 
     expect(next).toHaveBeenCalledOnce();
     expect(response).toMatchObject({ body: { fresh: true } });
+  });
+
+  it('forwards the incoming cookie header to same-origin /_analog/ endpoints during SSR', async () => {
+    let seenCookie: string | null = null;
+    TestBed.overrideProvider(PLATFORM_ID, { useValue: 'server' });
+    TestBed.overrideProvider(REQUEST, {
+      useValue: {
+        headers: { cookie: 'authToken=ok' },
+      } as unknown as ServerRequest,
+    });
+    TestBed.overrideProvider(INTERNAL_FETCH, {
+      useValue: $fetch.create(
+        {},
+        {
+          fetch: async (_url, init) => {
+            seenCookie = new Headers(init?.headers).get('cookie');
+            return Response.json({ secret: true });
+          },
+        },
+      ),
+    });
+
+    const response = await TestBed.runInInjectionContext(() =>
+      lastValueFrom(
+        requestContextInterceptor(
+          new HttpRequest(
+            'GET',
+            'http://localhost:3000/api/_analog/pages/admin/index',
+          ),
+          () => EMPTY,
+        ),
+      ),
+    );
+
+    expect(seenCookie).toBe('authToken=ok');
+    expect(response).toMatchObject({ body: { secret: true } });
+  });
+
+  it('does not forward the incoming cookie header to non-/_analog/ endpoints during SSR', async () => {
+    let seenCookie: string | null = null;
+    TestBed.overrideProvider(PLATFORM_ID, { useValue: 'server' });
+    TestBed.overrideProvider(REQUEST, {
+      useValue: {
+        headers: { cookie: 'authToken=ok' },
+      } as unknown as ServerRequest,
+    });
+    TestBed.overrideProvider(INTERNAL_FETCH, {
+      useValue: $fetch.create(
+        {},
+        {
+          fetch: async (_url, init) => {
+            seenCookie = new Headers(init?.headers).get('cookie');
+            return Response.json({ public: true });
+          },
+        },
+      ),
+    });
+
+    await TestBed.runInInjectionContext(() =>
+      lastValueFrom(
+        requestContextInterceptor(
+          new HttpRequest('GET', '/api/v1/public'),
+          () => EMPTY,
+        ),
+      ),
+    );
+
+    expect(seenCookie).toBeNull();
   });
 });

@@ -281,4 +281,54 @@ describe('streaming render lifetime', () => {
     expect(firstHtml).toContain('<p>first</p>');
     expect(firstHtml).not.toContain('<p>second</p>');
   });
+
+  it('rejects circular re-entrant streaming renders with statusCode 508 before creating a platform', async () => {
+    const render = renderStream(App, { providers: [] });
+    angular.platform.mockImplementation(() => ({ destroy: vi.fn() }));
+    let nestedError: unknown;
+    angular.bootstrap.mockImplementationOnce(async () => {
+      try {
+        await render('/docs', document, context());
+      } catch (error) {
+        nestedError = error;
+      }
+      return { whenStable: async () => undefined };
+    });
+
+    const html = await new Response(
+      await render('/docs', document, context()),
+    ).text();
+
+    expect(html).toContain('authoritative');
+    expect(angular.platform).toHaveBeenCalledTimes(1);
+    expect(nestedError).toMatchObject({
+      statusCode: 508,
+      message: expect.stringContaining('/docs -> /docs'),
+    });
+  });
+
+  it('rejects circular re-entry triggered during streaming platform creation', async () => {
+    const render = renderStream(App, { providers: [] });
+    let nestedError: unknown;
+    angular.platform.mockImplementationOnce(() => {
+      void render('/docs', document, context()).catch((error) => {
+        nestedError = error;
+      });
+      return { destroy: vi.fn() };
+    });
+    angular.bootstrap.mockResolvedValueOnce({
+      whenStable: async () => undefined,
+    });
+
+    const html = await new Response(
+      await render('/docs', document, context()),
+    ).text();
+
+    expect(html).toContain('authoritative');
+    expect(angular.platform).toHaveBeenCalledTimes(1);
+    expect(nestedError).toMatchObject({
+      statusCode: 508,
+      message: expect.stringContaining('/docs -> /docs'),
+    });
+  });
 });

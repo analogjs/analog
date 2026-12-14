@@ -1,3 +1,74 @@
+# [3.2.0-beta.1](https://github.com/analogjs/analog/compare/v3.1.1-beta.10...v3.2.0-beta.1) (2026-12-14)
+
+### Features
+
+- **vite-plugin-angular:** integrate async WasmCompiler support and optimize NGP plugin ([#3010](https://github.com/analogjs/analog/issues/3010)) ([d4a67f9](https://github.com/analogjs/analog/commit/d4a67f91bb32a768b38a58d53c2b99bb2bf081e3))
+
+## [3.1.1-beta.10](https://github.com/analogjs/analog/compare/v3.1.1-beta.9...v3.1.1-beta.10) (2026-12-14)
+
+### Bug Fixes
+
+- **platform:** return 404 for unmatched API routes in Nitro v3 renderer ([#3006](https://github.com/analogjs/analog/issues/3006)) ([131cd98](https://github.com/analogjs/analog/commit/131cd9894dc29d67952650825afb79fdaf2d00a1))
+- **platform:** skip non-source directories in v3 migrations ([#3005](https://github.com/analogjs/analog/issues/3005)) ([29accb0](https://github.com/analogjs/analog/commit/29accb0225f28aca64fd0cc74df03cd7166a5670))
+- **router:** forward request cookies to internal SSR page endpoints ([#3008](https://github.com/analogjs/analog/issues/3008)) ([0c7bd74](https://github.com/analogjs/analog/commit/0c7bd74dbf042c3d71494d9d2e282dbb8e9b62b8))
+- **router:** guard against circular SSR render loops ([#3007](https://github.com/analogjs/analog/issues/3007)) ([79026c0](https://github.com/analogjs/analog/commit/79026c08d3bc1bbb824fe98ae1b9508dcf835453))
+- **vite-plugin-angular:** skip non-source directories in setup-vitest migration ([#3003](https://github.com/analogjs/analog/issues/3003)) ([3348a47](https://github.com/analogjs/analog/commit/3348a47ece7ec4c2e3efb6bc81378cde577fb18b))
+- **vite-plugin-nitro:** return 404 for unmatched API routes in renderers ([#3004](https://github.com/analogjs/analog/issues/3004)) ([4075be2](https://github.com/analogjs/analog/commit/4075be224b1302152721d642f0471fcf6d01601d))
+
+## [3.1.1-beta.9](https://github.com/analogjs/analog/compare/v3.1.1-beta.8...v3.1.1-beta.9) (2026-12-13)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** mark InjectionToken instantiations as pure in prod builds ([#3002](https://github.com/analogjs/analog/issues/3002)) ([21478da](https://github.com/analogjs/analog/commit/21478da4230d324db73635e459c580c6eb7703b1))
+
+## [3.1.1-beta.8](https://github.com/analogjs/analog/compare/v3.1.1-beta.7...v3.1.1-beta.8) (2026-12-13)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** fix implicit any types and leaked compiler-cli types ([#2999](https://github.com/analogjs/analog/issues/2999)) ([ce2e537](https://github.com/analogjs/analog/commit/ce2e5372278d62e10161db1ddc2d3af95219eae2))
+
+## [3.1.1-beta.7](https://github.com/analogjs/analog/compare/v3.1.1-beta.6...v3.1.1-beta.7) (2026-12-12)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** normalize declaration output paths in ngtsc compile plugin ([#3001](https://github.com/analogjs/analog/issues/3001)) ([2d03b90](https://github.com/analogjs/analog/commit/2d03b908ce4c58e341dced39c535652ff5a4c93f))
+
+## [3.1.1-beta.6](https://github.com/analogjs/analog/compare/v3.1.1-beta.5...v3.1.1-beta.6) (2026-12-11)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** omit non-runtime types from fastCompile constructor DI metadata ([#2997](https://github.com/analogjs/analog/issues/2997)) ([e4a9cf4](https://github.com/analogjs/analog/commit/e4a9cf48d863d0cb0cdcaf62594420e7700b6d23))
+
+## [3.1.1-beta.5](https://github.com/analogjs/analog/compare/v3.1.1-beta.4...v3.1.1-beta.5) (2026-12-11)
+
+### Bug Fixes
+
+- **platform:** preserve literal question marks in sitemap queries ([#2989](https://github.com/analogjs/analog/issues/2989)) ([7472d28](https://github.com/analogjs/analog/commit/7472d28a0fdce52016667091fc8a8431cddb4bfc))
+
+## [3.1.1-beta.4](https://github.com/analogjs/analog/compare/v3.1.1-beta.3...v3.1.1-beta.4) (2026-12-10)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** strip TypeScript for non-program files in nitro dev environment ([#2991](https://github.com/analogjs/analog/issues/2991)) ([edd251f](https://github.com/analogjs/analog/commit/edd251fc7bea5ea519cf329cd82c43ec6bb48237))
+
+## [3.1.1-beta.3](https://github.com/analogjs/analog/compare/v3.1.1-beta.2...v3.1.1-beta.3) (2026-12-10)
+
+### Bug Fixes
+
+- **platform:** only exclude Vite JS/TS transform when an Angular compiler plugin is present ([#2992](https://github.com/analogjs/analog/issues/2992)) ([4416ad0](https://github.com/analogjs/analog/commit/4416ad0060000fa49154b49730d40cffa97c6ab5))
+
+## [3.1.1-beta.2](https://github.com/analogjs/analog/compare/v3.1.1-beta.1...v3.1.1-beta.2) (2026-12-10)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** honor preserveSymlinks in ngtsc and Vitest cache keys ([#2988](https://github.com/analogjs/analog/issues/2988)) ([269714a](https://github.com/analogjs/analog/commit/269714a887db35d47b8e55dc74c0e37745771c5d))
+
+## [3.1.1-beta.1](https://github.com/analogjs/analog/compare/v3.1.0...v3.1.1-beta.1) (2026-12-10)
+
+### Bug Fixes
+
+- **vitest-angular:** restore snapshot-serializers subpath export ([#2987](https://github.com/analogjs/analog/issues/2987)) ([0d01e03](https://github.com/analogjs/analog/commit/0d01e030293838e3987952715bdd93d32439d231))
+
 # [3.1.0](https://github.com/analogjs/analog/compare/v3.0.1...v3.1.0) (2026-12-09)
 
 ### Bug Fixes

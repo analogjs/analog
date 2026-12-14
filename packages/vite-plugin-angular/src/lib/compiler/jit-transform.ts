@@ -6,6 +6,10 @@ import {
   buildPropDecorators,
   findConstructor,
 } from './jit-metadata.js';
+import {
+  collectClassRuntimeScopes,
+  EMPTY_RUNTIME_SCOPE,
+} from './runtime-scope.js';
 import { ANGULAR_DECORATORS, FIELD_DECORATORS } from './constants.js';
 
 export interface JitTransformResult {
@@ -156,6 +160,7 @@ export function jitTransform(
   const { program } = parseOxc(fileName, sourceCode);
   const ms = new MagicString(sourceCode, { filename: fileName });
   const typeOnlyImports = detectTypeOnlyImportNames(sourceCode, program);
+  const classScopes = collectClassRuntimeScopes(program);
   let hasAngularClass = false;
 
   const allClasses = findAllClasses(program.body);
@@ -185,6 +190,7 @@ export function jitTransform(
     });
     const className: string | undefined = node.id?.name;
     if (!className) continue;
+    const classScope = classScopes.get(node) ?? EMPTY_RUNTIME_SCOPE;
 
     // A class expression's name is not in scope after it, so only
     // declarations get their @Injectable/@Service applied after the class.
@@ -203,7 +209,7 @@ export function jitTransform(
       const statements: string[] = [];
       const ctorParams =
         needsInjectableCtorParameters(node, selfRegistering) &&
-        buildCtorParameters(node, sourceCode, typeOnlyImports);
+        buildCtorParameters(node, sourceCode, typeOnlyImports, classScope);
       if (ctorParams) {
         for (const dec of ctorParamDecorators(node)) {
           removeDecorator(ms, sourceCode, dec);
@@ -348,7 +354,12 @@ export function jitTransform(
     }
 
     // 3. Emit Class.ctorParameters for constructor DI
-    const ctorParams = buildCtorParameters(node, sourceCode, typeOnlyImports);
+    const ctorParams = buildCtorParameters(
+      node,
+      sourceCode,
+      typeOnlyImports,
+      classScope,
+    );
     if (ctorParams) {
       classStatements.push(
         `${className}.ctorParameters = () => [${ctorParams}];`,

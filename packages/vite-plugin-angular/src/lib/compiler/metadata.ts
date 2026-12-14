@@ -1,4 +1,9 @@
 import * as o from '@angular/compiler';
+import {
+  type ClassRuntimeScope,
+  EMPTY_RUNTIME_SCOPE,
+  resolveCtorParamTypeRef,
+} from './runtime-scope.js';
 import { unwrapConstructorParam, unwrapForwardRefOxc } from './utils.js';
 import { FIELD_DECORATORS, SIGNAL_APIS } from './constants.js';
 
@@ -954,6 +959,7 @@ export function extractConstructorDeps(
   classNode: any,
   sourceCode: string,
   typeOnlyImports: Set<string>,
+  scope: ClassRuntimeScope = EMPTY_RUNTIME_SCOPE,
 ): any[] | 'invalid' | null {
   const heritage: any[] = classNode.superClass ? [classNode.superClass] : [];
   const hasSuper = heritage.length > 0;
@@ -1067,50 +1073,12 @@ export function extractConstructorDeps(
 
     // Extract type annotation as token when no explicit @Inject/@Attribute token was provided
     if (!hasExplicitToken && typeAnn) {
-      if (typeAnn.type === 'TSTypeReference' && typeAnn.typeName) {
-        token =
-          typeAnn.typeName.name ??
-          sourceCode.slice(typeAnn.typeName.start, typeAnn.typeName.end);
-      } else if (typeAnn.type === 'TSUnionType') {
-        // Filter out null/undefined/void arms — `T | null` and
-        // `T | undefined` are common patterns that should resolve to T.
-        // Anything else (multiple TypeReference arms, primitives, etc.)
-        // is ambiguous and ngtsc rejects it. Mark as invalid so the
-        // factory falls through to ɵɵinvalidFactory rather than
-        // silently picking the first arm.
-        const nonNullTypes = (typeAnn.types || []).filter((t: any) => {
-          if (!t) return false;
-          if (t.type === 'TSNullKeyword') return false;
-          if (t.type === 'TSUndefinedKeyword') return false;
-          if (t.type === 'TSVoidKeyword') return false;
-          if (
-            t.type === 'TSLiteralType' &&
-            (t.literal?.type === 'NullLiteral' ||
-              (t.literal?.type === 'Literal' && t.literal.value === null))
-          ) {
-            return false;
-          }
-          return true;
-        });
-        if (
-          nonNullTypes.length === 1 &&
-          nonNullTypes[0].type === 'TSTypeReference' &&
-          nonNullTypes[0].typeName
-        ) {
-          const t = nonNullTypes[0];
-          token =
-            t.typeName.name ??
-            sourceCode.slice(t.typeName.start, t.typeName.end);
-        } else {
-          // Ambiguous union — no suitable injection token.
-          invalid = true;
-          continue;
-        }
-      } else if (typeAnn.type === 'TSIntersectionType') {
-        // Intersection types (`A & B`) have no single injection token.
-        invalid = true;
-        continue;
-      }
+      token = resolveCtorParamTypeRef(
+        typeAnn,
+        sourceCode,
+        scope,
+        typeOnlyImports,
+      );
     }
 
     if (!token && !attributeToken) {

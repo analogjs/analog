@@ -1,5 +1,6 @@
 import MagicString from 'magic-string';
 import type { parseSync } from 'oxc-parser';
+import { getTypeNameRoot } from './runtime-scope.js';
 import { findAllClasses, parseOxc, unwrapConstructorParam } from './utils.js';
 
 // ── Type-only import elision via OXC AST ────────────────────────────────
@@ -213,7 +214,7 @@ function collectTypeReferenceNames(
 ): void {
   if (!typeNode || typeof typeNode !== 'object') return;
   if (typeNode.type === 'TSTypeReference' && typeNode.typeName) {
-    const name = typeNode.typeName.name;
+    const name = getTypeNameRoot(typeNode.typeName);
     if (name && importedNames.has(name)) {
       valueReferenced.add(name);
     }
@@ -225,6 +226,12 @@ function collectTypeReferenceNames(
         valueReferenced,
       );
     }
+  } else if (typeNode.type === 'TSParenthesizedType') {
+    collectTypeReferenceNames(
+      typeNode.typeAnnotation,
+      importedNames,
+      valueReferenced,
+    );
   } else if (
     typeNode.type === 'TSUnionType' ||
     typeNode.type === 'TSIntersectionType'

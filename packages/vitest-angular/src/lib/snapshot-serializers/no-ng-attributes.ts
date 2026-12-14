@@ -2,21 +2,23 @@ import { type SnapshotSerializer } from 'vitest';
 
 const CLEANED_ELEMENT_MARKER = '__analogSnapshotCleaned__';
 
-export const attributesToRemovePatterns = [
+export const attributesToRemovePatterns: string[] = [
   'ng-reflect',
   '_nghost',
   '_ngcontent',
   'ng-version',
 ];
 
+const generatedIdPattern = /^(?:mat|cdk|ng).*-\w*\d+$/;
+
 export const attributesToClean: Record<string, RegExp[]> = {
   class: [/^(?:mat|cdk|ng).*-\w*\d+-\d+$/, /^ng-star-inserted$/],
-  id: [/^(?:mat|cdk|ng).*-\w*\d+$/],
-  for: [/^(?:mat|cdk|ng).*-\d+$/],
-  'aria-owns': [/^(?:mat|cdk|ng).*-\d+$/],
-  'aria-labelledby': [/^(?:mat|cdk|ng).*-\d+$/],
-  'aria-controls': [/^(?:mat|cdk|ng).*-\d+$/],
-  'aria-describedby': [/^(?:mat|cdk|ng).*-\d+$/],
+  id: [generatedIdPattern],
+  for: [generatedIdPattern],
+  'aria-owns': [generatedIdPattern],
+  'aria-labelledby': [generatedIdPattern],
+  'aria-controls': [generatedIdPattern],
+  'aria-describedby': [generatedIdPattern],
 };
 
 const hasAttributesToRemove = (attribute: Attr): boolean =>

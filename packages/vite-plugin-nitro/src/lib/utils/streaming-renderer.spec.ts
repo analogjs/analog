@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
   createApp,
+  createError,
   eventHandler,
   getResponseHeader,
   setResponseHeader,
@@ -11,7 +12,13 @@ import {
 import { describe, expect, it, vi } from 'vitest';
 import { createSsrStreamRenderer } from './renderers';
 
-function createRenderer(prerender = false, noStreaming = false, http = false) {
+function createRenderer(
+  prerender = false,
+  noStreaming = false,
+  http = false,
+  url = '/dashboard',
+  apiPrefix = '/api',
+) {
   const response = Object.assign(new EventEmitter(), { writableEnded: false });
   const headers = new Map<string, string>();
   if (noStreaming) headers.set('x-analog-no-streaming', 'true');
@@ -35,15 +42,17 @@ function createRenderer(prerender = false, noStreaming = false, http = false) {
       }),
   );
   const handler = new Function(
+    'createError',
     'eventHandler',
     'getResponseHeader',
     'setResponseHeader',
     'renderer',
     'template',
-    createSsrStreamRenderer(prerender)
+    createSsrStreamRenderer(prerender, apiPrefix)
       .replace(/import[^;]+;/g, '')
       .replace('export default', 'return'),
   )(
+    createError,
     http ? eventHandler : (handler: unknown) => handler,
     http
       ? getResponseHeader
@@ -56,7 +65,7 @@ function createRenderer(prerender = false, noStreaming = false, http = false) {
     '<app-root></app-root>',
   );
   const request = {
-    url: '/dashboard',
+    url,
     headers: { 'x-analog-no-streaming': 'true', 'x-analog-no-ssr': 'true' },
   };
   return {
