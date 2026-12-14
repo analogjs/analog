@@ -590,7 +590,11 @@ export function analogNitroPlugin(options: Options = {}): Plugin {
           // one. Nitro resolves this virtual when it bundles — the prerender
           // pass and the final server build, both after the client build.
           nitro.options.virtual['#analog/ssr-renderer'] = () =>
-            generateSsrRendererVirtual(readIndexHtml());
+            generateSsrRendererVirtual(
+              readIndexHtml(),
+              apiPrefix,
+              nitro.options.baseURL,
+            );
           nitro.options.renderer ??= {};
           nitro.options.renderer.handler = '#analog/ssr-renderer';
           delete nitro.options.renderer.template;
@@ -623,10 +627,28 @@ export function analogNitroPlugin(options: Options = {}): Plugin {
               }
             }
           });
+        } else if (!nitro.options.dev) {
+          // Guard production client-only fallbacks so unmatched API routes
+          // return 404 instead of index.html. Dev leaves Nitro's Vite HTML
+          // template renderer in place.
+          nitro.options.virtual['#analog/client-renderer'] = () =>
+            generateClientRendererVirtual(
+              readIndexHtml(),
+              apiPrefix,
+              nitro.options.baseURL,
+            );
+          nitro.options.renderer ??= {};
+          nitro.options.renderer.handler = '#analog/client-renderer';
+          delete nitro.options.renderer.template;
+          nitro.hooks.hook('prerender:config', (prerendererConfig) => {
+            prerendererConfig.renderer = false;
+          });
+          nitro.hooks.hook('prerender:init', (prerenderer) => {
+            prerenderer.options.renderer = {
+              handler: '#analog/client-renderer',
+            };
+          });
         }
-        // When ssr === false, Nitro's auto-detected template-serving
-        // renderer is exactly what we want (serve the raw index.html for
-        // every HTML request) — leave it in place.
 
         injectAnalogRouteRuleHeaders(nitro);
 
@@ -736,22 +758,68 @@ function serverFnIdPlugin(projectRoot: string): Plugin {
   };
 }
 
+const SERVER_FN_PREFIX = '/_analog/fn';
+
+function normalizeRoutePrefix(prefix: string, fallback: string): string {
+  const trimmed = prefix.replace(/^\/+|\/+$/g, '');
+  return trimmed ? `/${trimmed}` : fallback;
+}
+
+function normalizeBaseUrl(baseURL?: string): string {
+  if (!baseURL || baseURL === '/') {
+    return '/';
+  }
+  const trimmed = baseURL.replace(/^\/+|\/+$/g, '');
+  return trimmed ? `/${trimmed}/` : '/';
+}
+
+function unmatchedServerRouteGuard(
+  apiPrefix: string,
+  baseURL?: string,
+): string {
+  const normalizedApiPrefix = normalizeRoutePrefix(apiPrefix, '/api');
+  const normalizedBaseUrl = normalizeBaseUrl(baseURL);
+  return `const API_PREFIX = ${JSON.stringify(normalizedApiPrefix)};
+const SERVER_FN_PREFIX = ${JSON.stringify(SERVER_FN_PREFIX)};
+const BASE_URL = ${JSON.stringify(normalizedBaseUrl)};
+
+function isUnmatchedServerRoute(pathname) {
+  const path =
+    BASE_URL !== '/' && pathname.startsWith(BASE_URL)
+      ? pathname.slice(BASE_URL.length - 1)
+      : pathname;
+  return (
+    path === API_PREFIX ||
+    path.startsWith(API_PREFIX + '/') ||
+    path === SERVER_FN_PREFIX ||
+    path.startsWith(SERVER_FN_PREFIX + '/')
+  );
+}`;
+}
+
 /**
- * Builds the h3 handler installed as Nitro's `renderer.handler`. Short-circuits
- * `ssr: false` routes to the raw client template; otherwise dispatches the
- * request to the SSR service env (`fetchService("ssr", req)` works in dev via
- * the env-runner and in prod via the `__nitro_vite_envs__` global set up by
- * nitro/vite's `prodSetup`).
+ * Builds the h3 handler installed as Nitro's `renderer.handler`. Returns 404
+ * for unmatched API and server-function paths, short-circuits `ssr: false`
+ * routes to the raw client template, and dispatches everything else to the SSR
+ * service env (`fetchService("ssr", req)` in dev, `__nitro_vite_envs__` in prod).
  */
-function generateSsrRendererVirtual(template: string): string {
+function generateSsrRendererVirtual(
+  template: string,
+  apiPrefix = 'api',
+  baseURL?: string,
+): string {
   return `
 import { defineHandler } from 'nitro/h3';
 import { getRouteRules } from 'nitro/app';
 import ssr from '#analog/ssr';
 
 const TEMPLATE = ${JSON.stringify(template)};
+${unmatchedServerRouteGuard(apiPrefix, baseURL)}
 
 export default defineHandler(async (event) => {
+  if (isUnmatchedServerRoute(event.url.pathname)) {
+    return new Response('Not Found', { status: 404 });
+  }
   event.res.headers.set('content-type', 'text/html; charset=utf-8');
   // 'x-analog-no-ssr' is stamped on the route rule headers by
   // injectAnalogRouteRuleHeaders. Nitro writes those headers after the
@@ -777,6 +845,27 @@ export default defineHandler(async (event) => {
   });
   request.waitUntil = (task) => event.waitUntil(task);
   return service.fetch(request);
+});
+`;
+}
+
+function generateClientRendererVirtual(
+  template: string,
+  apiPrefix = 'api',
+  baseURL?: string,
+): string {
+  return `
+import { defineHandler } from 'nitro/h3';
+
+const TEMPLATE = ${JSON.stringify(template)};
+${unmatchedServerRouteGuard(apiPrefix, baseURL)}
+
+export default defineHandler(async (event) => {
+  if (isUnmatchedServerRoute(event.url.pathname)) {
+    return new Response('Not Found', { status: 404 });
+  }
+  event.res.headers.set('content-type', 'text/html; charset=utf-8');
+  return TEMPLATE;
 });
 `;
 }
