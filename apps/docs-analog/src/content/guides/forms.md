@@ -160,6 +160,31 @@ export async function action({ event }: PageServerAction) {
 - The `redirect` function returns a redirect response to the client. This should be an absolute path.
 - The `fail` function is used for returning form validation errors.
 
+### Protecting Form Actions
+
+Form actions are invoked over HTTP and can be called directly with non-`GET` requests. Do not rely on page-path middleware alone to protect mutations—always verify authentication and authorization inside `action`:
+
+```ts
+// src/app/pages/admin/index.server.ts
+import {
+  type PageServerAction,
+  fail,
+  json,
+} from '@analogjs/router/server/actions';
+import { getCookie } from 'h3';
+
+export async function action({ event }: PageServerAction) {
+  const token = getCookie(event, 'authToken');
+
+  if (!token) {
+    return fail(401, { message: 'Unauthorized' });
+  }
+
+  // verify the session token and process the form submission
+  return json({ ok: true });
+}
+```
+
 ### Validating a Form Action with a Schema
 
 Use `defineAction` to parse JSON or form data and validate it with a Standard
