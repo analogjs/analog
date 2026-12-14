@@ -54,7 +54,10 @@ export async function buildServer(
       nitro.hooks.hook('prerender:init', (renderer) => {
         renderer.options.virtual = {
           ...renderer.options.virtual,
-          '#ANALOG_SSR_RENDERER': createSsrStreamRenderer(true),
+          '#ANALOG_SSR_RENDERER': createSsrStreamRenderer(
+            true,
+            options.apiPrefix,
+          ),
         };
       });
     }

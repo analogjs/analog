@@ -329,6 +329,8 @@ The deprecated `useAPIMiddleware` option, the generated `/api` proxy middleware 
 
 If your app has a `src/server/routes/api` directory, no change is needed — that is the default scaffold layout and the intended approach. Only apps that removed that directory and relied on `useAPIMiddleware` (or its `routeRules` proxy fallback) are affected: move your API handlers into `src/server/routes/api` and drop the `useAPIMiddleware` option from your config. Page endpoints (`.server.ts` files) for those apps are also now served under the API prefix (`/api/_analog/pages`) instead of `/_analog/pages`.
 
+This includes apps that never set `useAPIMiddleware` explicitly but placed handlers directly in `src/server/routes`, since the `/api` proxy was enabled by default in v2. Those handlers now answer only at their own path, and unmatched requests under the API prefix return `404` instead of falling through to the page renderer.
+
 ### Router
 
 #### Content routes now require `withContentRoutes()`
