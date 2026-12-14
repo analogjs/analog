@@ -628,26 +628,34 @@ export function analogNitroPlugin(options: Options = {}): Plugin {
             }
           });
         } else if (!nitro.options.dev) {
-          // Guard production client-only fallbacks so unmatched API routes
-          // return 404 instead of index.html. Dev leaves Nitro's Vite HTML
-          // template renderer in place.
-          nitro.options.virtual['#analog/client-renderer'] = () =>
-            generateClientRendererVirtual(
-              readIndexHtml(),
-              apiPrefix,
-              nitro.options.baseURL,
+          const existingHandler = nitro.options.renderer?.handler;
+          const isDefaultTemplateRenderer =
+            !existingHandler ||
+            /(?:^|[\\/])internal[\\/]routes[\\/]renderer-template(?:\.dev)?\.mjs$/.test(
+              existingHandler,
             );
-          nitro.options.renderer ??= {};
-          nitro.options.renderer.handler = '#analog/client-renderer';
-          delete nitro.options.renderer.template;
-          nitro.hooks.hook('prerender:config', (prerendererConfig) => {
-            prerendererConfig.renderer = false;
-          });
-          nitro.hooks.hook('prerender:init', (prerenderer) => {
-            prerenderer.options.renderer = {
-              handler: '#analog/client-renderer',
-            };
-          });
+          if (isDefaultTemplateRenderer) {
+            // Guard production client-only fallbacks so unmatched API routes
+            // return 404 instead of index.html. Dev leaves Nitro's Vite HTML
+            // template renderer in place, and explicit custom handlers are kept.
+            nitro.options.virtual['#analog/client-renderer'] = () =>
+              generateClientRendererVirtual(
+                readIndexHtml(),
+                apiPrefix,
+                nitro.options.baseURL,
+              );
+            nitro.options.renderer ??= {};
+            nitro.options.renderer.handler = '#analog/client-renderer';
+            delete nitro.options.renderer.template;
+            nitro.hooks.hook('prerender:config', (prerendererConfig) => {
+              prerendererConfig.renderer = false;
+            });
+            nitro.hooks.hook('prerender:init', (prerenderer) => {
+              prerenderer.options.renderer = {
+                handler: '#analog/client-renderer',
+              };
+            });
+          }
         }
 
         injectAnalogRouteRuleHeaders(nitro);

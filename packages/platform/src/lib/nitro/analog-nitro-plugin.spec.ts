@@ -719,6 +719,38 @@ describe('analogNitroPlugin', () => {
       expect(missingApi.status).toBe(404);
       expect(await call('/services-docs')).toContain('built');
     });
+
+    it('preserves a user-configured custom renderer handler in production ssr: false builds', async () => {
+      const plugin = analogNitroPlugin({ workspaceRoot, ssr: false });
+      callConfig(plugin, projectRoot, 'build');
+      const hookFn = vi.fn();
+      const nitroMock: any = {
+        options: {
+          rootDir: projectRoot,
+          buildDir: join(projectRoot, '.nitro'),
+          handlers: [],
+          scanDirs: [],
+          publicAssets: [],
+          virtual: {},
+          renderer: { handler: './src/server/custom-renderer.ts' },
+          output: { publicDir: join(projectRoot, 'dist/public') },
+          dev: false,
+        },
+        hooks: { hook: hookFn },
+      };
+      await (plugin as any).nitro.setup(nitroMock);
+
+      expect(nitroMock.options.renderer.handler).toBe(
+        './src/server/custom-renderer.ts',
+      );
+      expect(
+        nitroMock.options.virtual['#analog/client-renderer'],
+      ).toBeUndefined();
+      const prerenderHooks = hookFn.mock.calls.filter(
+        ([name]) => name === 'prerender:init',
+      );
+      expect(prerenderHooks).toHaveLength(0);
+    });
   });
 
   describe('SSR entry', () => {
