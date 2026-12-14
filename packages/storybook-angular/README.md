@@ -5,6 +5,8 @@ Integration package for Storybook using Angular & Vite.
 > This is a community integration not maintained by the Storybook team. If you have issues,
 > file an issue in our [GitHub repo](https://github.com/analogjs/analog/issues).
 
+> **Using Angular v21 or later?** Switch to Storybook's official Angular + Vite framework, [`@storybook/angular-vite`](https://storybook.js.org/docs/get-started/frameworks/angular-vite), which is powered by `@analogjs/vite-plugin-angular` under the hood.
+
 ## Setup
 
 If you don't have Storybook setup already, run the following command to initialize Storybook for your project:
