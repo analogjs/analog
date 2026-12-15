@@ -1,3 +1,9 @@
+## [3.2.1-beta.4](https://github.com/analogjs/analog/compare/v3.2.1-beta.3...v3.2.1-beta.4) (2026-12-15)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** recompile inlined stylesheets when liveReload is false ([#3019](https://github.com/analogjs/analog/issues/3019)) ([2c0da8d](https://github.com/analogjs/analog/commit/2c0da8d60ac2e71b680e75c9b250ea8a391bdf43))
+
 ## [3.2.1-beta.3](https://github.com/analogjs/analog/compare/v3.2.1-beta.2...v3.2.1-beta.3) (2026-12-15)
 
 ### Bug Fixes
