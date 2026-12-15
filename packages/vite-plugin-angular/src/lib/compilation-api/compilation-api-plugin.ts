@@ -408,7 +408,7 @@ export function compilationApiPlugin(
       inlinedStylesheets.clear();
       for (const files of resourceDependencies.values()) {
         for (const file of files) {
-          if (!/\.html?$/.test(file)) {
+          if (!/\.html?$/i.test(file)) {
             inlinedStylesheets.add(normalizePath(file));
           }
         }
@@ -721,11 +721,12 @@ export function compilationApiPlugin(
       }
 
       // Inlined component stylesheets are compiled into the component
-      // definition, so an edit is a component update, like a template edit.
+      // definition, so an edit is handled like a template edit (component
+      // update with liveReload, full reload otherwise).
       const isInlinedStylesheet =
-        ctx.shouldEnableLiveReload() &&
+        !ctx.shouldExternalizeStyles() &&
         inlinedStylesheets.has(normalizePath(hmrCtx.file.split('?')[0]));
-      if (/\.(html|htm)$/.test(hmrCtx.file) || isInlinedStylesheet) {
+      if (/\.(html|htm)$/i.test(hmrCtx.file) || isInlinedStylesheet) {
         const [fileId] = hmrCtx.file.split('?');
         debugHmr('template file changed', { file: hmrCtx.file });
         await hotUpdates.schedule(hmrCtx.file, [fileId]);
@@ -974,6 +975,7 @@ export function compilationApiPlugin(
       angularCompilation = undefined;
       outputFiles.clear();
       pendingWatcherChangedFiles.clear();
+      inlinedStylesheets.clear();
       ctx.hmr.clear();
       sourceFileCache.clear();
       ctx.tsconfigResolver.invalidateAll();

@@ -1395,4 +1395,103 @@ describe('angularCompilationPlugin', () => {
 
     await (compiler.closeBundle as any)();
   });
+
+  it('recompiles and triggers full-reload for inlined stylesheet edits when liveReload is false', async () => {
+    const componentFile = join(tempRoot, 'app.component.ts');
+    const styleFile = join(tempRoot, 'app.component.css');
+    const updateMock = vi.fn().mockResolvedValue(undefined);
+    preprocessCSSMock.mockImplementation(async (code: string) => ({ code }));
+    const initializeMock = vi
+      .fn()
+      .mockImplementationOnce(async (_tsconfig, host) => {
+        await host.transformStylesheet(
+          'h1 { color: red; }',
+          componentFile,
+          styleFile,
+          0,
+          'AppComponent',
+        );
+        return {
+          templateUpdates: new Map(),
+          componentResourcesDependencies: new Map([
+            [componentFile, [styleFile]],
+          ]),
+        };
+      })
+      .mockResolvedValue({
+        templateUpdates: new Map(),
+        componentResourcesDependencies: new Map([[componentFile, [styleFile]]]),
+      });
+
+    createAngularCompilationMock.mockResolvedValue({
+      initialize: initializeMock,
+      update: updateMock,
+      diagnoseFiles: vi.fn().mockResolvedValue({ errors: [], warnings: [] }),
+      emitAffectedFiles: vi
+        .fn()
+        .mockResolvedValue([{ filename: componentFile, contents: '' }]),
+      close: vi.fn(),
+    });
+
+    const compiler = getCompilerPlugin({
+      tsconfig: join(tempRoot, 'tsconfig.json'),
+      jit: false,
+      liveReload: false,
+      externalizeStyles: false,
+    });
+    await configure(compiler);
+    await (compiler.buildStart as any)();
+
+    const send = vi.fn();
+    const invalidateModule = vi.fn();
+    const ownerMod = { id: componentFile };
+    const hotUpdate = (file: string, modules: unknown[] = []) =>
+      (compiler.handleHotUpdate as any)({
+        file,
+        modules,
+        server: {
+          moduleGraph: {
+            getModulesByFile: (owner: string) =>
+              owner === componentFile ? new Set([ownerMod]) : undefined,
+            invalidateModule,
+            invalidateAll: vi.fn(),
+          },
+          ws: { send },
+        },
+      });
+
+    await expect(hotUpdate(styleFile)).resolves.toEqual([]);
+    expect(updateMock).toHaveBeenCalledWith(
+      new Set([cachedViteActual.normalizePath(styleFile)]),
+    );
+    expect(invalidateModule).toHaveBeenCalledWith(ownerMod);
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'full-reload' }),
+    );
+
+    send.mockClear();
+    updateMock.mockClear();
+    const globalStyleMod = { id: join(tempRoot, 'styles.css') };
+    await expect(
+      hotUpdate(globalStyleMod.id, [globalStyleMod]),
+    ).resolves.toEqual([globalStyleMod]);
+    expect(updateMock).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+
+    // Uppercase .HTML / .HTM templates still recompile even though excluded from inlinedStylesheets.
+    for (const ext of ['HTML', 'HTM']) {
+      send.mockClear();
+      updateMock.mockClear();
+      const upperTemplate = join(tempRoot, `app.component.${ext}`);
+      await expect(hotUpdate(upperTemplate)).resolves.toEqual([]);
+      expect(updateMock).toHaveBeenCalledWith(
+        new Set([cachedViteActual.normalizePath(upperTemplate)]),
+      );
+      expect(send).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'full-reload' }),
+      );
+    }
+
+    await (compiler.closeBundle as any)();
+  });
 });
