@@ -95,6 +95,19 @@ export interface PluginOptions {
    */
   liveReload?: boolean;
   /**
+   * Serve component styles as separate stylesheets during development/watch
+   * mode, when `liveReload` is enabled or an `analog.setup()` integration calls
+   * `externalizeComponentStyles()`. Defaults to `true`.
+   *
+   * Set to `false` to keep styles inline in each component definition, for
+   * renderers that apply `styles` themselves and cannot load the stylesheet
+   * URLs (for example NativeScript). With `liveReload`, style edits are then
+   * applied as Angular component updates. This takes precedence over
+   * integrations that request externalized styles. Has no effect with
+   * `fastCompile` or `compilation: 'ngp'`.
+   */
+  externalizeStyles?: boolean;
+  /**
    * Skip semantic and Angular template diagnostics during compilation.
    * Defaults to `true`, or `false` with `compilation: 'ngp'`, which requires
    * a TypeScript 7 type checker (see `typeChecker`).
@@ -176,6 +189,7 @@ export interface NormalizedAngularOptions {
   jit: boolean;
   include: string[];
   liveReload: boolean;
+  externalizeStyles: boolean;
   disableTypeChecking: boolean;
   typeChecker?: TypeCheckerOption;
   backgroundTypeChecking: boolean;
@@ -768,6 +782,7 @@ export function createAngularBuildContext(
     jit: typeof options?.jit !== 'undefined' ? options.jit : isTest,
     include: options?.include ?? [],
     liveReload,
+    externalizeStyles: options?.externalizeStyles ?? true,
     disableTypeChecking:
       options?.disableTypeChecking ?? (compilation !== 'ngp' ? true : false),
     typeChecker: options?.typeChecker,
@@ -1078,7 +1093,9 @@ export function createAngularBuildContext(
       const effectiveWatchMode = normalizedOptions.isTest
         ? ctx.testWatchMode
         : ctx.watchMode;
-      if (!effectiveWatchMode) return false;
+      if (!effectiveWatchMode || !normalizedOptions.externalizeStyles) {
+        return false;
+      }
       return !!(ctx.shouldEnableLiveReload() || ctx.externalizeStylesRequested);
     },
 

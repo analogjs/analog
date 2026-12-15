@@ -99,7 +99,8 @@ How the hook behaves:
   Vite modules in dev and watch mode instead of inlining them through
   `preprocessCSS`. Call it when your stylesheet output depends on a Vite CSS
   plugin such as `@tailwindcss/vite` rather than PostCSS. Production builds
-  keep inlining component styles.
+  keep inlining component styles, and `angular({ externalizeStyles: false })`
+  keeps them inline in development too.
 - `configureStylesheetRegistry()` receives the live stylesheet registry each
   time a compilation creates one. The registry maps a component stylesheet
   source to its served ids, request ids, dependencies, diagnostics, and tags.
