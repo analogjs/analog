@@ -1,3 +1,9 @@
+## [3.2.1-beta.2](https://github.com/analogjs/analog/compare/v3.2.1-beta.1...v3.2.1-beta.2) (2026-12-15)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** add externalizeStyles option ([#3015](https://github.com/analogjs/analog/issues/3015)) ([f10a85f](https://github.com/analogjs/analog/commit/f10a85fd0c534a82e71c1a46e64ddc4f4980b56f))
+
 ## [3.2.1-beta.1](https://github.com/analogjs/analog/compare/v3.2.0...v3.2.1-beta.1) (2026-12-14)
 
 ### Bug Fixes
