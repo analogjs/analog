@@ -1478,6 +1478,20 @@ describe('angularCompilationPlugin', () => {
     expect(updateMock).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
 
+    // Uppercase .HTML / .HTM templates still recompile even though excluded from inlinedStylesheets.
+    for (const ext of ['HTML', 'HTM']) {
+      send.mockClear();
+      updateMock.mockClear();
+      const upperTemplate = join(tempRoot, `app.component.${ext}`);
+      await expect(hotUpdate(upperTemplate)).resolves.toEqual([]);
+      expect(updateMock).toHaveBeenCalledWith(
+        new Set([cachedViteActual.normalizePath(upperTemplate)]),
+      );
+      expect(send).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'full-reload' }),
+      );
+    }
+
     await (compiler.closeBundle as any)();
   });
 });

@@ -726,7 +726,7 @@ export function compilationApiPlugin(
       const isInlinedStylesheet =
         !ctx.shouldExternalizeStyles() &&
         inlinedStylesheets.has(normalizePath(hmrCtx.file.split('?')[0]));
-      if (/\.(html|htm)$/.test(hmrCtx.file) || isInlinedStylesheet) {
+      if (/\.(html|htm)$/i.test(hmrCtx.file) || isInlinedStylesheet) {
         const [fileId] = hmrCtx.file.split('?');
         debugHmr('template file changed', { file: hmrCtx.file });
         await hotUpdates.schedule(hmrCtx.file, [fileId]);
