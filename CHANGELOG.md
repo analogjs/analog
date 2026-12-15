@@ -1,3 +1,9 @@
+## [3.2.1-beta.3](https://github.com/analogjs/analog/compare/v3.2.1-beta.2...v3.2.1-beta.3) (2026-12-15)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** clear NGP hostFs cache on incremental updates ([#3018](https://github.com/analogjs/analog/issues/3018)) ([85beed5](https://github.com/analogjs/analog/commit/85beed5d1bc66e3bb925ee257ebecdce3dd7f6a9))
+
 ## [3.2.1-beta.2](https://github.com/analogjs/analog/compare/v3.2.1-beta.1...v3.2.1-beta.2) (2026-12-15)
 
 ### Bug Fixes
