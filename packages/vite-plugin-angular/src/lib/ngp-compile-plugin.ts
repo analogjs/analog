@@ -867,6 +867,7 @@ export function ngpCompilePlugin(
   ): Promise<Set<string>> {
     const affected = new Set<string>();
     if (update) {
+      hostFs?.clearCache?.();
       const invalidated = await update();
       for (const filePath of invalidated) {
         const normPath = fromAnalyzerPath(filePath);

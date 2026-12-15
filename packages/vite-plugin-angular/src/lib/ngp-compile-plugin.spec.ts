@@ -2787,4 +2787,72 @@ export class AppCmp {}
     expect(experimentalLocalCode).toContain('ɵɵgetComponentDepsFactory');
     expect(experimentalLocalCode).toBe(localCode);
   });
+
+  it('compiles a newly added source-format module requested before watchChange', async () => {
+    const projectRoot = createProject({
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: {
+          strict: true,
+          skipLibCheck: true,
+          target: 'ES2022',
+          module: 'ES2022',
+          moduleResolution: 'bundler',
+          types: [],
+        },
+        include: ['src/**/*.ts'],
+      }),
+      'src/initial.custom': `import { Component } from '@angular/core';
+@Component({ selector: 'app-initial', template: '<p>Initial</p>' })
+export class InitialCmp {}
+`,
+    });
+
+    const plugins = angular({
+      compilation: 'ngp',
+      jit: false,
+      disableTypeChecking: true,
+      workspaceRoot: projectRoot,
+      tsconfig: resolve(projectRoot, 'tsconfig.json'),
+    });
+    findNgpCompileApi(plugins)!.registerSourceFormat({
+      name: 'custom',
+      test: (path) => path.endsWith('.custom'),
+      include: '**/*.custom',
+      toScanSource: (code) => code,
+      async lower(code) {
+        return {
+          code,
+          mapToSource: (map) =>
+            typeof map === 'string' ? JSON.parse(map) : map,
+          toSourceLocation: (line, column) => ({ line, column }),
+        };
+      },
+    });
+
+    const devServer = await createServer({
+      configFile: false,
+      root: projectRoot,
+      logLevel: 'silent',
+      server: { middlewareMode: true, ws: false, watch: null },
+      optimizeDeps: { noDiscovery: true },
+      plugins,
+    });
+    try {
+      const initial = await devServer.transformRequest('/src/initial.custom');
+      expect(initial?.code).toContain('ɵɵdefineComponent');
+
+      writeFileSync(
+        resolve(projectRoot, 'src/later.custom'),
+        `import { Component } from '@angular/core';
+@Component({ selector: 'app-later', template: '<p>Later</p>' })
+export class LaterCmp {}
+`,
+      );
+
+      const later = await devServer.transformRequest('/src/later.custom');
+      expect(later?.code).toContain('ɵɵdefineComponent');
+    } finally {
+      await devServer.close();
+    }
+  });
 });
