@@ -1254,33 +1254,42 @@ describe('angularCompilationPlugin', () => {
     await (compiler.closeBundle as any)();
   });
 
-  it('leaves a stylesheet to Vite once its component drops it when externalizeStyles is false', async () => {
-    const componentFile = join(tempRoot, 'app.component.ts');
-    const styleFile = join(tempRoot, 'app.component.css');
+  // Each entry of `compiles` is what one compilation reports: the stylesheets
+  // passed to transformStylesheet, and the component resource dependencies.
+  async function hotUpdateAfterCompiles(
+    compiles: {
+      transformed: [component: string, stylesheet: string][];
+      dependencies?: [component: string, resources: string[]][];
+    }[],
+  ) {
     const updateMock = vi.fn().mockResolvedValue(undefined);
     preprocessCSSMock.mockImplementation(async (code: string) => ({ code }));
     const initializeMock = vi
       .fn()
-      .mockImplementationOnce(async (_tsconfig, host) => {
-        await host.transformStylesheet(
-          'h1 { color: red; }',
-          componentFile,
-          styleFile,
-          0,
-          'AppComponent',
-        );
-        return { templateUpdates: new Map() };
-      })
-      // The component no longer lists the stylesheet in styleUrls.
       .mockResolvedValue({ templateUpdates: new Map() });
+    for (const { transformed, dependencies } of compiles) {
+      initializeMock.mockImplementationOnce(async (_tsconfig, host) => {
+        for (const [component, stylesheet] of transformed) {
+          await host.transformStylesheet(
+            'h1 { color: red; }',
+            component,
+            stylesheet,
+            0,
+            'AppComponent',
+          );
+        }
+        return {
+          templateUpdates: new Map(),
+          componentResourcesDependencies: dependencies && new Map(dependencies),
+        };
+      });
+    }
 
     createAngularCompilationMock.mockResolvedValue({
       initialize: initializeMock,
       update: updateMock,
       diagnoseFiles: vi.fn().mockResolvedValue({ errors: [], warnings: [] }),
-      emitAffectedFiles: vi
-        .fn()
-        .mockResolvedValue([{ filename: componentFile, contents: '' }]),
+      emitAffectedFiles: vi.fn().mockResolvedValue([]),
       close: vi.fn(),
     });
 
@@ -1307,6 +1316,21 @@ describe('angularCompilationPlugin', () => {
           ws: { send },
         },
       });
+    return { compiler, hotUpdate, send, updateMock };
+  }
+
+  it('leaves a stylesheet to Vite once its component drops it when externalizeStyles is false', async () => {
+    const componentFile = join(tempRoot, 'app.component.ts');
+    const styleFile = join(tempRoot, 'app.component.css');
+    const { compiler, hotUpdate, send, updateMock } =
+      await hotUpdateAfterCompiles([
+        {
+          transformed: [[componentFile, styleFile]],
+          dependencies: [[componentFile, [styleFile]]],
+        },
+        // The component no longer lists the stylesheet in styleUrls.
+        { transformed: [], dependencies: [[componentFile, []]] },
+      ]);
 
     await hotUpdate(componentFile, [{ id: componentFile }]);
     updateMock.mockClear();
@@ -1316,6 +1340,58 @@ describe('angularCompilationPlugin', () => {
     await expect(hotUpdate(styleFile, [styleMod])).resolves.toEqual([styleMod]);
     expect(updateMock).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
+
+    await (compiler.closeBundle as any)();
+  });
+
+  it('keeps compiling a shared stylesheet inline while another component still uses it', async () => {
+    const first = join(tempRoot, 'first.component.ts');
+    const second = join(tempRoot, 'second.component.ts');
+    const styleFile = join(tempRoot, 'shared.css');
+    // Angular transforms a shared stylesheet once, for the first component.
+    const { compiler, hotUpdate, updateMock } = await hotUpdateAfterCompiles([
+      {
+        transformed: [[first, styleFile]],
+        dependencies: [
+          [first, [styleFile]],
+          [second, [styleFile]],
+        ],
+      },
+      {
+        transformed: [],
+        dependencies: [
+          [first, []],
+          [second, [styleFile]],
+        ],
+      },
+    ]);
+
+    await hotUpdate(first, [{ id: first }]);
+    updateMock.mockClear();
+
+    await hotUpdate(styleFile, [{ id: styleFile }]);
+    expect(updateMock).toHaveBeenCalledWith(
+      new Set([cachedViteActual.normalizePath(styleFile)]),
+    );
+
+    await (compiler.closeBundle as any)();
+  });
+
+  it('keeps compiling a stylesheet inline when the compilation reports no resource dependencies', async () => {
+    const componentFile = join(tempRoot, 'app.component.ts');
+    const styleFile = join(tempRoot, 'app.component.css');
+    const { compiler, hotUpdate, updateMock } = await hotUpdateAfterCompiles([
+      { transformed: [[componentFile, styleFile]] },
+      { transformed: [] },
+    ]);
+
+    await hotUpdate(componentFile, [{ id: componentFile }]);
+    updateMock.mockClear();
+
+    await hotUpdate(styleFile, [{ id: styleFile }]);
+    expect(updateMock).toHaveBeenCalledWith(
+      new Set([cachedViteActual.normalizePath(styleFile)]),
+    );
 
     await (compiler.closeBundle as any)();
   });
