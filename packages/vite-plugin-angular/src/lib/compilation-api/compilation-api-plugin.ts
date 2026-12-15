@@ -227,7 +227,10 @@ export function compilationApiPlugin(
 
   const lastTemplateUpdates = new Map<string, Map<string, string>>();
   const lastAffectedFiles = new Set<string>();
-  const inlinedStylesheets = new Set<string>();
+  // Component file -> the stylesheets compiled inline into its definition.
+  const inlinedStylesheets = new Map<string, Set<string>>();
+  const hasInlinedStylesheet = (file: string) =>
+    [...inlinedStylesheets.values()].some((sheets) => sheets.has(file));
 
   let outputFile: ((file: string) => void) | undefined;
   const fileEmitter = (file: string): EmitFileResult | undefined => {
@@ -347,6 +350,7 @@ export function compilationApiPlugin(
 
       return tsCompilerOptions;
     };
+    const analyzedStylesheets = new Map<string, Set<string>>();
     const compilationResult = await compilation.initialize(
       compilationApiTsConfigPath,
       {
@@ -365,8 +369,13 @@ export function compilationApiPlugin(
           if (ctx.shouldEnableLiveReload() && className && containingFile) {
             ctx.hmr.addClassName(normalizePath(containingFile), className);
           }
-          if (resourceFile && !ctx.shouldExternalizeStyles()) {
-            inlinedStylesheets.add(normalizePath(resourceFile));
+          if (containingFile && !ctx.shouldExternalizeStyles()) {
+            const owner = normalizePath(containingFile);
+            const sheets = analyzedStylesheets.get(owner) ?? new Set<string>();
+            analyzedStylesheets.set(owner, sheets);
+            if (resourceFile) {
+              sheets.add(normalizePath(resourceFile));
+            }
           }
 
           const result = await ctx.styles.transformStylesheet({
@@ -396,6 +405,23 @@ export function compilationApiPlugin(
             typeof compilation.initialize
           >[2]),
     );
+
+    // Only an edit of the component file can drop one of its stylesheets;
+    // components Angular did not analyze again keep theirs.
+    for (const file of modifiedFiles ?? []) {
+      if (!analyzedStylesheets.has(file)) {
+        inlinedStylesheets.delete(file);
+      }
+    }
+    for (const [owner, sheets] of analyzedStylesheets) {
+      if (modifiedFiles?.has(owner)) {
+        inlinedStylesheets.set(owner, sheets);
+      } else {
+        const known = inlinedStylesheets.get(owner) ?? new Set<string>();
+        sheets.forEach((sheet) => known.add(sheet));
+        inlinedStylesheets.set(owner, known);
+      }
+    }
 
     // Preprocess external stylesheets for Tailwind CSS @reference
     debugStyles('external stylesheets from compilation API', {
@@ -620,6 +646,7 @@ export function compilationApiPlugin(
         ctx.hmr.deletePendingUpdate(id);
         ctx.styles.registry?.removeSource(id);
         inlinedStylesheets.delete(id);
+        inlinedStylesheets.forEach((sheets) => sheets.delete(id));
         return invalidateCompilation();
       });
       server.watcher.on('change', (file) => {
@@ -706,7 +733,7 @@ export function compilationApiPlugin(
       // definition, so an edit is a component update, like a template edit.
       const isInlinedStylesheet =
         ctx.shouldEnableLiveReload() &&
-        inlinedStylesheets.has(normalizePath(hmrCtx.file.split('?')[0]));
+        hasInlinedStylesheet(normalizePath(hmrCtx.file.split('?')[0]));
       if (/\.(html|htm)$/.test(hmrCtx.file) || isInlinedStylesheet) {
         const [fileId] = hmrCtx.file.split('?');
         debugHmr('template file changed', { file: hmrCtx.file });

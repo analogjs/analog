@@ -1253,4 +1253,70 @@ describe('angularCompilationPlugin', () => {
 
     await (compiler.closeBundle as any)();
   });
+
+  it('leaves a stylesheet to Vite once its component drops it when externalizeStyles is false', async () => {
+    const componentFile = join(tempRoot, 'app.component.ts');
+    const styleFile = join(tempRoot, 'app.component.css');
+    const updateMock = vi.fn().mockResolvedValue(undefined);
+    preprocessCSSMock.mockImplementation(async (code: string) => ({ code }));
+    const initializeMock = vi
+      .fn()
+      .mockImplementationOnce(async (_tsconfig, host) => {
+        await host.transformStylesheet(
+          'h1 { color: red; }',
+          componentFile,
+          styleFile,
+          0,
+          'AppComponent',
+        );
+        return { templateUpdates: new Map() };
+      })
+      // The component no longer lists the stylesheet in styleUrls.
+      .mockResolvedValue({ templateUpdates: new Map() });
+
+    createAngularCompilationMock.mockResolvedValue({
+      initialize: initializeMock,
+      update: updateMock,
+      diagnoseFiles: vi.fn().mockResolvedValue({ errors: [], warnings: [] }),
+      emitAffectedFiles: vi
+        .fn()
+        .mockResolvedValue([{ filename: componentFile, contents: '' }]),
+      close: vi.fn(),
+    });
+
+    const compiler = getCompilerPlugin({
+      tsconfig: join(tempRoot, 'tsconfig.json'),
+      jit: false,
+      liveReload: true,
+      externalizeStyles: false,
+    });
+    await configure(compiler);
+    await (compiler.buildStart as any)();
+
+    const send = vi.fn();
+    const hotUpdate = (file: string, modules: unknown[] = []) =>
+      (compiler.handleHotUpdate as any)({
+        file,
+        modules,
+        server: {
+          moduleGraph: {
+            getModulesByFile: () => undefined,
+            invalidateModule: vi.fn(),
+            invalidateAll: vi.fn(),
+          },
+          ws: { send },
+        },
+      });
+
+    await hotUpdate(componentFile, [{ id: componentFile }]);
+    updateMock.mockClear();
+    send.mockClear();
+
+    const styleMod = { id: styleFile };
+    await expect(hotUpdate(styleFile, [styleMod])).resolves.toEqual([styleMod]);
+    expect(updateMock).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+
+    await (compiler.closeBundle as any)();
+  });
 });
