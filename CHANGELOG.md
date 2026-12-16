@@ -1,3 +1,9 @@
+## [3.2.1-beta.5](https://github.com/analogjs/analog/compare/v3.2.1-beta.4...v3.2.1-beta.5) (2026-12-16)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** update oxc-parser to ^0.158.0 ([#3021](https://github.com/analogjs/analog/issues/3021)) ([d0c4cec](https://github.com/analogjs/analog/commit/d0c4cec30f42adefaedec12ee0cc0faa6bbdd888))
+
 ## [3.2.1-beta.4](https://github.com/analogjs/analog/compare/v3.2.1-beta.3...v3.2.1-beta.4) (2026-12-15)
 
 ### Bug Fixes
