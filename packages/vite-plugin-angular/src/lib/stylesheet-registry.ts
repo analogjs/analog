@@ -119,6 +119,12 @@ export class AnalogStylesheetRegistry {
     return [...(this.sourceToRequestIds.get(sourcePath) ?? [])];
   }
 
+  /** Synthetic inline stylesheet sources registered for a component file. */
+  getSourcesForOwner(ownerFile: string): string[] {
+    const normalizedOwner = normalizePath(normalize(ownerFile.split('?')[0]));
+    return [...(this.ownerToSources.get(normalizedOwner) ?? [])];
+  }
+
   getDependenciesForSource(sourcePath: string): StylesheetDependency[] {
     return [...(this.sourceToDependencies.get(sourcePath) ?? [])];
   }

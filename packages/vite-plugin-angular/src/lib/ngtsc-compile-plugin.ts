@@ -1077,6 +1077,19 @@ export function ngtscCompilePlugin(
 
         await scheduleHotUpdate(hmrCtx.file, [fileId]);
 
+        // Every request for an inline stylesheet resolves to one stable
+        // synthetic module per style (`<file>.<Class>-<n>.css?direct&ngcomp=…`),
+        // whatever content hash the component asks for. The recompile above
+        // registered the new content, so drop Vite's cached transform of those
+        // modules; otherwise the dev server keeps serving the old CSS until it
+        // restarts.
+        for (const source of ctx.styles.registry?.getSourcesForOwner(fileId) ??
+          []) {
+          hmrCtx.server.moduleGraph
+            .getModulesByFile(source)
+            ?.forEach((mod) => hmrCtx.server.moduleGraph.invalidateModule(mod));
+        }
+
         if (EXCLUDED_TS_EXT_REGEX.test(fileId)) {
           // Declaration dependencies have no runtime modules for Vite to invalidate.
           hmrCtx.server.moduleGraph.invalidateAll();
