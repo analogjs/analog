@@ -9,6 +9,7 @@ import {
   inject,
   Input,
   signal,
+  type Type,
 } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Meta, Title } from '@angular/platform-browser';
@@ -549,6 +550,29 @@ describe('@analogjs/router/signals', () => {
     await fixture.whenStable();
     expect(onError).toHaveBeenCalledTimes(1);
     expect(router.url()).toBe('/home');
+  });
+
+  it('loads an index page only at its own URL', async () => {
+    const loaded: string[] = [];
+    const page = (name: string, component: Type<unknown>) => () => {
+      loaded.push(name);
+      return Promise.resolve({ default: component });
+    };
+    const routes = createRoutes(
+      {
+        '/src/app/pages/(home).page.ts': page('home', HomePage),
+        '/src/app/pages/about.page.ts': page('about', ChildPage),
+      },
+      (_filename, fileLoader) => fileLoader,
+    );
+
+    const { router } = await setup(routes);
+
+    expect(await router.navigateByUrl('/about')).toBe(true);
+    expect(loaded).toEqual(['about']);
+
+    expect(await router.navigateByUrl('/')).toBe(true);
+    expect(loaded).toEqual(['about', 'home']);
   });
 
   it('builds Analog file-based routes with createRoutes() including groups, params, optional catch-alls, and routeMeta', async () => {

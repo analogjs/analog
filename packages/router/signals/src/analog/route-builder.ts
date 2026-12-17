@@ -361,10 +361,15 @@ function toRoutes<TFile>(
 
     const optCatchAllMatch = rawRoute.filename?.match(/\[\[\.\.\.([^\]]+)\]\]/);
     const optCatchAllParam = optCatchAllMatch ? optCatchAllMatch[1] : null;
+    const isIndexPage =
+      rawRoute.segment === '' && !children && !optCatchAllParam;
 
     const route: Route = module
       ? {
           path: rawRoute.segment,
+          // Without this, the router loads an index page to look for a match
+          // when the URL points to another page.
+          ...(isIndexPage ? { pathMatch: 'full' as const } : {}),
           loadChildren: () =>
             module!().then((m) => {
               const routeConfig = toRouteConfig(m.routeMeta);

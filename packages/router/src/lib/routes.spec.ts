@@ -1,4 +1,13 @@
-import { Route, UrlSegment } from '@angular/router';
+import { Component } from '@angular/core';
+import { TestBed } from '@angular/core/testing';
+import {
+  ActivatedRouteSnapshot,
+  provideRouter,
+  Route,
+  Router,
+  Routes,
+  UrlSegment,
+} from '@angular/router';
 import { of } from 'rxjs';
 import { afterEach, beforeEach, expect, vi } from 'vitest';
 import { ROUTE_JSON_LD_KEY } from './json-ld';
@@ -1153,6 +1162,184 @@ describe('routes', () => {
       expect(await endpointFor('/src/app/pages/(auth)/sign-up.page.ts')).toBe(
         '/pages/-auth-/sign-up',
       );
+    });
+  });
+
+  describe('navigating with index routes', () => {
+    @Component({ template: '' })
+    class HomePage {}
+
+    @Component({ template: '' })
+    class AboutPage {}
+
+    @Component({ template: '' })
+    class ProductsPage {}
+
+    @Component({ template: '' })
+    class ProductPage {}
+
+    @Component({ template: '' })
+    class Layout {}
+
+    @Component({ template: '' })
+    class SignUpPage {}
+
+    @Component({ template: '' })
+    class DocsPage {}
+
+    @Component({ template: '' })
+    class NotFoundPage {}
+
+    @Component({ template: '' })
+    class ModalPage {}
+
+    function setup(
+      pages: Record<string, Partial<RouteExport>>,
+      extraRoutes: Routes = [],
+    ) {
+      const loaded: string[] = [];
+      const files = Object.fromEntries(
+        Object.entries(pages).map(([filename, routeExport]) => [
+          filename,
+          () => {
+            loaded.push(filename);
+            return Promise.resolve(routeExport as RouteExport);
+          },
+        ]),
+      );
+
+      TestBed.configureTestingModule({
+        providers: [provideRouter([...extraRoutes, ...createRoutes(files)])],
+      });
+      const router = TestBed.inject(Router);
+
+      const activeComponents = () => {
+        const components: unknown[] = [];
+        const visit = (route: ActivatedRouteSnapshot) => {
+          if (route.component) components.push(route.component);
+          route.children.forEach(visit);
+        };
+        visit(router.routerState.snapshot.root);
+        return components;
+      };
+
+      return { router, loaded, activeComponents };
+    }
+
+    it.each([
+      '/src/app/pages/index.page.ts',
+      '/src/app/pages/(home).page.ts',
+      '/src/content/index.md',
+    ])('should only load %s at the root URL', async (home) => {
+      const about = '/src/app/pages/about.page.ts';
+      const { router, loaded, activeComponents } = setup({
+        [home]: { default: HomePage },
+        [about]: { default: AboutPage },
+      });
+
+      await router.navigateByUrl('/about');
+      expect(loaded).toEqual([about]);
+      expect(activeComponents()).toEqual([AboutPage]);
+
+      await router.navigateByUrl('/?query=1#fragment');
+      expect(loaded).toEqual([about, home]);
+      expect(activeComponents()).toEqual([HomePage]);
+    });
+
+    it('should only load a nested index page at its own URL', async () => {
+      const index = '/src/app/pages/products/index.page.ts';
+      const product = '/src/app/pages/products/[id].page.ts';
+      const { router, loaded, activeComponents } = setup({
+        [index]: { default: ProductsPage },
+        [product]: { default: ProductPage },
+      });
+
+      await router.navigateByUrl('/products/1');
+      expect(loaded).toEqual([product]);
+      expect(activeComponents()).toEqual([ProductPage]);
+
+      await router.navigateByUrl('/products');
+      expect(activeComponents()).toEqual([ProductsPage]);
+    });
+
+    it('should keep the home page active next to a named outlet', async () => {
+      const { router, activeComponents } = setup(
+        { '/src/app/pages/index.page.ts': { default: HomePage } },
+        [{ path: 'details', outlet: 'modal', component: ModalPage }],
+      );
+
+      await router.navigateByUrl('/(modal:details)');
+      expect(activeComponents()).toEqual([HomePage, ModalPage]);
+    });
+
+    it('should not load the home page for a named outlet on another page', async () => {
+      const about = '/src/app/pages/about.page.ts';
+      const { router, loaded, activeComponents } = setup(
+        {
+          '/src/app/pages/index.page.ts': { default: HomePage },
+          [about]: { default: AboutPage },
+        },
+        [{ path: 'details', outlet: 'modal', component: ModalPage }],
+      );
+
+      await router.navigateByUrl('/about(modal:details)');
+      expect(loaded).toEqual([about]);
+      expect(activeComponents()).toEqual([AboutPage, ModalPage]);
+    });
+
+    it('should match the children of a pathless layout', async () => {
+      const { router, activeComponents } = setup({
+        '/src/app/pages/(auth).page.ts': { default: Layout },
+        '/src/app/pages/(auth)/index.page.ts': { default: HomePage },
+        '/src/app/pages/(auth)/sign-up.page.ts': { default: SignUpPage },
+      });
+
+      await router.navigateByUrl('/sign-up');
+      expect(activeComponents()).toEqual([Layout, SignUpPage]);
+
+      await router.navigateByUrl('/');
+      expect(activeComponents()).toEqual([Layout, HomePage]);
+    });
+
+    it('should follow a redirect from an index page', async () => {
+      const { router, loaded } = setup({
+        '/src/app/pages/index.page.ts': {
+          routeMeta: { redirectTo: '/about', pathMatch: 'full' },
+        },
+        '/src/app/pages/about.page.ts': { default: AboutPage },
+      });
+
+      await router.navigateByUrl('/about');
+      expect(loaded).toEqual(['/src/app/pages/about.page.ts']);
+
+      await router.navigateByUrl('/');
+      expect(router.url).toBe('/about');
+    });
+
+    it('should match a root optional catch-all with and without segments', async () => {
+      const { router, activeComponents } = setup({
+        '/src/app/pages/[[...slug]].page.ts': { default: DocsPage },
+      });
+
+      await router.navigateByUrl('/guides/routing');
+      expect(router.url).toBe('/guides/routing');
+      expect(activeComponents()).toEqual([DocsPage]);
+
+      await router.navigateByUrl('/');
+      expect(router.url).toBe('/');
+      expect(activeComponents()).toEqual([DocsPage]);
+    });
+
+    it('should fall through to a catch-all without loading the index page', async () => {
+      const notFound = '/src/app/pages/[...not-found].page.ts';
+      const { router, loaded, activeComponents } = setup({
+        '/src/app/pages/index.page.ts': { default: HomePage },
+        [notFound]: { default: NotFoundPage },
+      });
+
+      await router.navigateByUrl('/missing/page');
+      expect(loaded).toEqual([notFound]);
+      expect(activeComponents()).toEqual([NotFoundPage]);
     });
   });
 });
