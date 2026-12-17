@@ -1,3 +1,9 @@
+## [3.2.1-beta.7](https://github.com/analogjs/analog/compare/v3.2.1-beta.6...v3.2.1-beta.7) (2026-12-17)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** invalidate inline stylesheet modules on compilation-api HMR ([#3027](https://github.com/analogjs/analog/issues/3027)) ([d9cd766](https://github.com/analogjs/analog/commit/d9cd7663678ff97f0d253b1264a4f0857592db81))
+
 ## [3.2.1-beta.6](https://github.com/analogjs/analog/compare/v3.2.1-beta.5...v3.2.1-beta.6) (2026-12-17)
 
 ### Bug Fixes
