@@ -970,6 +970,7 @@ describe('@analogjs/router/signals', () => {
       fetchSpy.mockRestore();
     }
   });
+
   it('only sets the error input on error components that declare it', async () => {
     @Component({
       standalone: true,
@@ -995,9 +996,9 @@ describe('@analogjs/router/signals', () => {
           path: 'throws',
           component: ThrowsCmp,
           errorComponent: ErrorCmpNoInput,
-        }
+        },
       ],
-      [withErrorBoundaries()]
+      [withErrorBoundaries()],
     );
 
     expect(await router.navigateByUrl('/throws')).toBe(true);

@@ -2,10 +2,10 @@ import {
   EnvironmentInjector,
   ErrorDetails,
   inject,
+  reflectComponentType,
   runInInjectionContext,
   Type,
   untracked,
-  reflectComponentType,
 } from '@angular/core';
 
 import type { RouterOutlet } from '../directives';
@@ -43,8 +43,9 @@ function triggerRedirectIfCommand(error: unknown, router: Router): boolean {
 
 function declaresErrorInput(component: Type<unknown>): boolean {
   return (
-    reflectComponentType(component)?.inputs.some(({templateName}) => templateName === 'error') ??
-    false
+    reflectComponentType(component)?.inputs.some(
+      ({ templateName }) => templateName === 'error',
+    ) ?? false
   );
 }
 
