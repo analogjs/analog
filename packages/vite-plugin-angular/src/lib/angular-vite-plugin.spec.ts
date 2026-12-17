@@ -2569,6 +2569,153 @@ export class AppComponent {}
     }
   }, 60_000);
 
+  it('invalidates cached inline stylesheet modules when the component file changes', async () => {
+    const writeComponent = (color: string) =>
+      realFs.writeFileSync(
+        componentPath,
+        `import { Component } from '@angular/core';
+
+@Component({
+  selector: 'app-root',
+  standalone: true,
+  template: '<h1>hello</h1>',
+  styles: \`h1 { color: ${color}; }\`,
+})
+export class AppComponent {}
+`,
+        'utf-8',
+      );
+    writeComponent('red');
+    const mainPlugin = createAppBuildPlugin({ liveReload: true });
+    await mainPlugin.config({ root: fixtureDir }, { command: 'serve' });
+    const resolvedConfig = await resolveConfig(
+      { configFile: false, root: fixtureDir, mode: 'development' },
+      'serve',
+    );
+    mainPlugin.configResolved(resolvedConfig);
+    const ctx = {
+      environment: { config: resolvedConfig },
+      warn: vi.fn(),
+      error: vi.fn(),
+      addWatchFile: vi.fn(),
+    };
+    // Vite keys the synthetic `<file>.<Class>-<n>.css?direct&ngcomp=…`
+    // module under its query-less path, so getModulesByFile finds it there.
+    const inlineStyleModule = {
+      id: `${componentPath}.AppComponent-0.css?direct&ngcomp=ng-c1&e=0`,
+      file: `${componentPath}.AppComponent-0.css`,
+    };
+    const server = {
+      moduleGraph: {
+        invalidateModule: vi.fn(),
+        getModulesByFile: vi.fn((file: string) =>
+          file === inlineStyleModule.file
+            ? new Set([inlineStyleModule])
+            : undefined,
+        ),
+      },
+      ws: { send: vi.fn() },
+    };
+    try {
+      await mainPlugin.buildStart.call(ctx);
+      await mainPlugin.transform.handler.call(
+        ctx,
+        realFs.readFileSync(componentPath, 'utf8'),
+        componentPath,
+      );
+
+      writeComponent('blue');
+      await mainPlugin.handleHotUpdate({
+        file: componentPath,
+        modules: [{ id: componentPath }],
+        server,
+      });
+
+      expect(server.moduleGraph.invalidateModule).toHaveBeenCalledWith(
+        inlineStyleModule,
+      );
+      expect(server.ws.send).toHaveBeenCalledWith(
+        'angular:component-update',
+        expect.anything(),
+      );
+    } finally {
+      await mainPlugin.buildEnd.call(ctx);
+      await mainPlugin.closeBundle();
+    }
+  }, 60_000);
+
+  it('invalidates cached inline stylesheet modules when the changed file path goes through a symlink', async () => {
+    realFs.writeFileSync(
+      componentPath,
+      `import { Component } from '@angular/core';
+
+@Component({
+  selector: 'app-root',
+  standalone: true,
+  template: '<h1>hello</h1>',
+  styles: \`h1 { color: red; }\`,
+})
+export class AppComponent {}
+`,
+      'utf-8',
+    );
+    // The program registers inline styles under the real path, while the
+    // watcher may report the component under the symlinked one.
+    const linkDir = `${fixtureDir}-link`;
+    realFs.rmSync(linkDir, { recursive: true, force: true });
+    realFs.symlinkSync(fixtureDir, linkDir, 'junction');
+    const linkedComponentPath = normalizePath(
+      path.join(linkDir, 'src', 'app.component.ts'),
+    );
+    const mainPlugin = createAppBuildPlugin({ liveReload: true });
+    await mainPlugin.config({ root: fixtureDir }, { command: 'serve' });
+    const resolvedConfig = await resolveConfig(
+      { configFile: false, root: fixtureDir, mode: 'development' },
+      'serve',
+    );
+    mainPlugin.configResolved(resolvedConfig);
+    const ctx = {
+      environment: { config: resolvedConfig },
+      warn: vi.fn(),
+      error: vi.fn(),
+      addWatchFile: vi.fn(),
+    };
+    const inlineStyleModule = { file: `${componentPath}.AppComponent-0.css` };
+    const server = {
+      moduleGraph: {
+        invalidateModule: vi.fn(),
+        getModulesByFile: vi.fn((file: string) =>
+          file === inlineStyleModule.file
+            ? new Set([inlineStyleModule])
+            : undefined,
+        ),
+      },
+      ws: { send: vi.fn() },
+    };
+    try {
+      await mainPlugin.buildStart.call(ctx);
+      await mainPlugin.transform.handler.call(
+        ctx,
+        realFs.readFileSync(componentPath, 'utf8'),
+        componentPath,
+      );
+
+      await mainPlugin.handleHotUpdate({
+        file: linkedComponentPath,
+        modules: [],
+        server,
+      });
+
+      expect(server.moduleGraph.invalidateModule).toHaveBeenCalledWith(
+        inlineStyleModule,
+      );
+    } finally {
+      await mainPlugin.buildEnd.call(ctx);
+      await mainPlugin.closeBundle();
+      realFs.rmSync(linkDir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
   it('refreshes diagnostics when a declaration changes without restarting', async () => {
     const declaration = path.join(fixtureDir, 'src/routes.d.ts');
     realFs.writeFileSync(declaration, "type RoutePath = '/about';");

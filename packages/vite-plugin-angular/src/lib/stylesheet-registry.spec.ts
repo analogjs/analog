@@ -118,6 +118,36 @@ describe('stylesheet-registry', () => {
     ).toBeUndefined();
   });
 
+  it('lists the inline stylesheet sources owned by a component file', () => {
+    const registry = new AnalogStylesheetRegistry();
+    const containingFile = '/project/src/app/demo.component.ts';
+    for (const order of [0, 1]) {
+      registerStylesheetContent(registry, {
+        code: `.demo-${order} { color: red; }`,
+        containingFile,
+        className: 'DemoComponent',
+        order,
+        inlineStylesExtension: 'css',
+      });
+    }
+    registerStylesheetContent(registry, {
+      code: '.external { color: red; }',
+      containingFile,
+      className: 'DemoComponent',
+      order: 2,
+      inlineStylesExtension: 'css',
+      resourceFile: '/project/src/app/demo.component.css',
+    });
+
+    expect(registry.getSourcesForOwner(`${containingFile}?t=1`)).toEqual([
+      '/project/src/app/demo.component.ts.DemoComponent-0.css',
+      '/project/src/app/demo.component.ts.DemoComponent-1.css',
+    ]);
+    expect(
+      registry.getSourcesForOwner('/project/src/app/other.component.ts'),
+    ).toEqual([]);
+  });
+
   it.each(['external-first', 'inline-first'] as const)(
     'keeps inline and same-named external stylesheets isolated (%s) and across HMR refreshes',
     (registrationOrder) => {
