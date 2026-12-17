@@ -1,3 +1,9 @@
+## [3.2.1-beta.8](https://github.com/analogjs/analog/compare/v3.2.1-beta.7...v3.2.1-beta.8) (2026-12-17)
+
+### Bug Fixes
+
+- **router:** load index pages only at their own URL ([#3026](https://github.com/analogjs/analog/issues/3026)) ([73bded8](https://github.com/analogjs/analog/commit/73bded8bd6cc9fa5bb1157dbaccd6b65924cf0d0))
+
 ## [3.2.1-beta.7](https://github.com/analogjs/analog/compare/v3.2.1-beta.6...v3.2.1-beta.7) (2026-12-17)
 
 ### Bug Fixes
