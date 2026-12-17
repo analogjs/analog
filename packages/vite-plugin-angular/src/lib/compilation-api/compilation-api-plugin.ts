@@ -666,7 +666,11 @@ export function compilationApiPlugin(
         const id = normalizePath(file);
         const programPath = resolveProgramPath(file);
         realPaths.delete(id);
-        for (const key of new Set([id, programPath])) {
+        const keys = new Set([id]);
+        if (programPath !== id && !existsSync(programPath)) {
+          keys.add(programPath);
+        }
+        for (const key of keys) {
           ctx.hmr.classNames.delete(key);
           ctx.hmr.removeComponentPath(key);
           ctx.hmr.deletePendingUpdate(key);
