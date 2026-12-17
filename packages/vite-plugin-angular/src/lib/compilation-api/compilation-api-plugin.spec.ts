@@ -1,5 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseSync } from 'oxc-parser';
@@ -1493,5 +1500,167 @@ describe('angularCompilationPlugin', () => {
     }
 
     await (compiler.closeBundle as any)();
+  });
+
+  it('invalidates cached inline stylesheet modules when a component updates via HMR', async () => {
+    const componentFile = cachedViteActual.normalizePath(
+      join(tempRoot, 'app.component.ts'),
+    );
+    const updateMock = vi.fn().mockResolvedValue(undefined);
+    const initializeMock = vi
+      .fn()
+      .mockImplementationOnce(async (_tsconfig, host) => {
+        await host.transformStylesheet(
+          'h1 { color: red; }',
+          componentFile,
+          null,
+          0,
+          'AppComponent',
+        );
+        return { externalStylesheets: new Map(), templateUpdates: new Map() };
+      })
+      .mockImplementationOnce(async (_tsconfig, host) => {
+        await host.transformStylesheet(
+          'h1 { color: blue; }',
+          componentFile,
+          null,
+          0,
+          'AppComponent',
+        );
+        return {
+          externalStylesheets: new Map(),
+          templateUpdates: new Map([
+            [
+              `${componentFile}@AppComponent`,
+              'export default function AppComponent_UpdateMetadata() {}',
+            ],
+          ]),
+        };
+      });
+
+    createAngularCompilationMock.mockResolvedValue({
+      initialize: initializeMock,
+      update: updateMock,
+      diagnoseFiles: vi.fn().mockResolvedValue({ errors: [], warnings: [] }),
+      emitAffectedFiles: vi
+        .fn()
+        .mockResolvedValue([{ filename: componentFile, contents: '' }]),
+      close: vi.fn(),
+    });
+
+    const compiler = getCompilerPlugin({
+      tsconfig: join(tempRoot, 'tsconfig.json'),
+      jit: false,
+      liveReload: true,
+    });
+    await configure(compiler);
+    await (compiler.buildStart as any)();
+
+    const inlineStyleModule = {
+      id: `${componentFile}.AppComponent-0.css?direct&ngcomp=ng-c1&e=0`,
+      file: `${componentFile}.AppComponent-0.css`,
+    };
+    const invalidateModule = vi.fn();
+    const send = vi.fn();
+
+    try {
+      await (compiler.handleHotUpdate as any)({
+        file: componentFile,
+        modules: [{ id: componentFile }],
+        server: {
+          moduleGraph: {
+            getModulesByFile: (file: string) =>
+              file === inlineStyleModule.file
+                ? new Set([inlineStyleModule])
+                : undefined,
+            invalidateModule,
+            invalidateAll: vi.fn(),
+          },
+          ws: { send },
+        },
+      });
+
+      expect(invalidateModule).toHaveBeenCalledWith(inlineStyleModule);
+      expect(send).toHaveBeenCalledWith(
+        'angular:component-update',
+        expect.anything(),
+      );
+    } finally {
+      await (compiler.closeBundle as any)();
+    }
+  });
+
+  it('invalidates cached inline stylesheet modules when the changed component path goes through a symlink', async () => {
+    const realRoot = cachedViteActual.normalizePath(realpathSync(tempRoot));
+    const componentFile = cachedViteActual.normalizePath(
+      join(realRoot, 'app.component.ts'),
+    );
+    writeFileSync(componentFile, 'export class AppComponent {}', 'utf-8');
+
+    const linkDir = `${realRoot}-link`;
+    rmSync(linkDir, { recursive: true, force: true });
+    symlinkSync(realRoot, linkDir, 'junction');
+    const linkedComponentFile = cachedViteActual.normalizePath(
+      join(linkDir, 'app.component.ts'),
+    );
+
+    const initializeMock = vi
+      .fn()
+      .mockImplementation(async (_tsconfig, host) => {
+        await host.transformStylesheet(
+          'h1 { color: red; }',
+          componentFile,
+          null,
+          0,
+          'AppComponent',
+        );
+        return { externalStylesheets: new Map(), templateUpdates: new Map() };
+      });
+
+    createAngularCompilationMock.mockResolvedValue({
+      initialize: initializeMock,
+      update: vi.fn().mockResolvedValue(undefined),
+      diagnoseFiles: vi.fn().mockResolvedValue({ errors: [], warnings: [] }),
+      emitAffectedFiles: vi
+        .fn()
+        .mockResolvedValue([{ filename: componentFile, contents: '' }]),
+      close: vi.fn(),
+    });
+
+    const compiler = getCompilerPlugin({
+      tsconfig: join(realRoot, 'tsconfig.json'),
+      jit: false,
+      liveReload: true,
+    });
+    await configure(compiler);
+    await (compiler.buildStart as any)();
+
+    const inlineStyleModule = {
+      file: `${componentFile}.AppComponent-0.css`,
+    };
+    const invalidateModule = vi.fn();
+
+    try {
+      await (compiler.handleHotUpdate as any)({
+        file: linkedComponentFile,
+        modules: [],
+        server: {
+          moduleGraph: {
+            getModulesByFile: (file: string) =>
+              file === inlineStyleModule.file
+                ? new Set([inlineStyleModule])
+                : undefined,
+            invalidateModule,
+            invalidateAll: vi.fn(),
+          },
+          ws: { send: vi.fn() },
+        },
+      });
+
+      expect(invalidateModule).toHaveBeenCalledWith(inlineStyleModule);
+    } finally {
+      await (compiler.closeBundle as any)();
+      rmSync(linkDir, { recursive: true, force: true });
+    }
   });
 });

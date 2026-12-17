@@ -1,7 +1,13 @@
 import { type createAngularCompilation as createAngularCompilationType } from '@angular/build/private';
 import { union } from 'es-toolkit';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import {
@@ -215,6 +221,27 @@ export function compilationApiPlugin(
 
     return wrapperPath;
   }
+
+  const realPaths = new Map<string, string>();
+  const resolveProgramPath = (file: string): string => {
+    const normalizedFile = normalizePath(file);
+    if (ctx.resolvedConfig?.resolve?.preserveSymlinks) {
+      return normalizedFile;
+    }
+    const cachedPath = realPaths.get(normalizedFile);
+    if (cachedPath !== undefined) {
+      return cachedPath;
+    }
+
+    let realPath: string;
+    try {
+      realPath = normalizePath(realpathSync.native(normalizedFile));
+    } catch {
+      return normalizedFile;
+    }
+    realPaths.set(normalizedFile, realPath);
+    return realPath;
+  };
 
   const normalizeEmitterLookupId = (file: string): string => {
     const normalizedFile = normalizePath(file);
@@ -613,12 +640,16 @@ export function compilationApiPlugin(
       };
     },
     async configResolved(config) {
+      realPaths.clear();
       await ctx.resolveConfig(config);
       ctx.styles.resetRegistry(true);
       debugStyles('stylesheet registry initialized (Angular Compilation API)');
     },
     configureServer(server) {
       viteServer = server;
+      server.httpServer?.once('close', () => {
+        realPaths.clear();
+      });
       if (ctx.shouldEnableLiveReload() && !ts.sys.useCaseSensitiveFileNames) {
         ctx.hmr.getCanonicalFileName = ts.createCompilerHost(
           {},
@@ -633,11 +664,15 @@ export function compilationApiPlugin(
       server.watcher.on('add', invalidateCompilation);
       server.watcher.on('unlink', (file) => {
         const id = normalizePath(file);
-        ctx.hmr.classNames.delete(id);
-        ctx.hmr.removeComponentPath(id);
-        ctx.hmr.deletePendingUpdate(id);
-        ctx.styles.registry?.removeSource(id);
-        inlinedStylesheets.delete(id);
+        const programPath = resolveProgramPath(file);
+        realPaths.delete(id);
+        for (const key of new Set([id, programPath])) {
+          ctx.hmr.classNames.delete(key);
+          ctx.hmr.removeComponentPath(key);
+          ctx.hmr.deletePendingUpdate(key);
+          ctx.styles.registry?.removeSource(key);
+          inlinedStylesheets.delete(key);
+        }
         return invalidateCompilation();
       });
       server.watcher.on('change', (file) => {
@@ -669,6 +704,31 @@ export function compilationApiPlugin(
         debugHmr('TS file changed', { file: hmrCtx.file, fileId });
 
         await hotUpdates.schedule(hmrCtx.file, [fileId]);
+
+        // Every request for an inline stylesheet resolves to one stable
+        // synthetic module per style (`<file>.<Class>-<n>.css?direct&ngcomp=…`),
+        // whatever content hash the component asks for. The recompile above
+        // registered the new content, so drop Vite's cached transform of those
+        // modules; otherwise the dev server keeps serving the old CSS until it
+        // restarts.
+        const normalizedFileId = normalizeEmitterLookupId(fileId);
+        const ownerKeys = new Set([
+          normalizedFileId,
+          resolveProgramPath(normalizedFileId),
+        ]);
+        const inlineStyleSources = new Set<string>();
+        for (const ownerKey of ownerKeys) {
+          for (const source of ctx.styles.registry?.getSourcesForOwner(
+            ownerKey,
+          ) ?? []) {
+            inlineStyleSources.add(source);
+          }
+        }
+        for (const source of inlineStyleSources) {
+          hmrCtx.server.moduleGraph
+            .getModulesByFile(source)
+            ?.forEach((mod) => hmrCtx.server.moduleGraph.invalidateModule(mod));
+        }
 
         let result: EmitFileResult | undefined;
 
@@ -974,6 +1034,7 @@ export function compilationApiPlugin(
       await angularCompilation?.close?.();
       angularCompilation = undefined;
       outputFiles.clear();
+      realPaths.clear();
       pendingWatcherChangedFiles.clear();
       inlinedStylesheets.clear();
       ctx.hmr.clear();
