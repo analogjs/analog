@@ -1083,8 +1083,9 @@ export function ngtscCompilePlugin(
         // registered the new content, so drop Vite's cached transform of those
         // modules; otherwise the dev server keeps serving the old CSS until it
         // restarts.
-        for (const source of ctx.styles.registry?.getSourcesForOwner(fileId) ??
-          []) {
+        for (const source of ctx.styles.registry?.getSourcesForOwner(
+          programFileId,
+        ) ?? []) {
           hmrCtx.server.moduleGraph
             .getModulesByFile(source)
             ?.forEach((mod) => hmrCtx.server.moduleGraph.invalidateModule(mod));
