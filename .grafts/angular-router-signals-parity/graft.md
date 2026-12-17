@@ -2,7 +2,7 @@
 id: angular-router-signals-parity
 rootstock:
   package: '@angular/router'
-  verified: 22.3.2
+  verified: 22.3.4
 mechanism: watch
 watch:
   upstream: https://github.com/angular/angular.git
@@ -107,3 +107,7 @@ Classify upstream commits as **skip (out of scope)** when they only affect:
   throwing), `7af30a9943` (avoid mutating `Route.resolve`; resolver hook already spreads locally),
   `1002d09994` (docs), and `208806f9a0` (cancel transition on dispose; `dispose()` already aborts
   via `AbortController`).
+- 2026-12-17: - 2026-12-17: Ported `fcf554ce53` (only set error input if declared) and skipped `b2419c3124` (RouteReuseStrategy) and `25c1d7571b` (g3-only). Attempted to port `661d47431e` (let error boundaries catch child errors), but it requires `ɵhandleViewContainerError` which is not exported in the current `@angular/core` version, causing the regression test to fail. Marked as conflicted.
+- 2026-12-17: ...
+- 2026-12-17: Ported fcf554ce53, skipped b2419c3124 and 25c1d7571b. Conflicted on 661d47431e due to missing ɵhandleViewContainerError.
+- 2026-12-17: Re-verified against @angular/router@22.3.4; status set to applied.
