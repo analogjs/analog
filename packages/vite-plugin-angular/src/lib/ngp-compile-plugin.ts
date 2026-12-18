@@ -2,7 +2,7 @@ import * as compilerCli from '@angular/compiler-cli';
 import { normalizeSelectorWhitespace } from './utils/normalize-selector-whitespace.js';
 import { existsSync, promises as fsPromises, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, isAbsolute, posix, resolve } from 'node:path';
+import { dirname, isAbsolute, posix, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { glob } from 'tinyglobby';
 import * as vite from 'vite';
@@ -235,15 +235,24 @@ function rewriteCompiledHmrIds(
   for (const className of classNames) {
     const fromId = encodeURIComponent(`${emittedHmrFile}@${className}`);
     const toId = encodeURIComponent(`${targetHmrFile}@${className}`);
+    const escapedFrom = escapeRegExp(fromId);
+    const singleQuotedFrom = escapeRegExp(fromId.replaceAll("'", "\\'"));
+    const fromPattern =
+      singleQuotedFrom === escapedFrom
+        ? escapedFrom
+        : `(?:${escapedFrom}|${singleQuotedFrom})`;
     // Scope replacement to Angular's generated compileHmrInitializer registration:
     // const id = "<encodedId>";\n  function <ClassName>_HmrLoad(
     const pattern = new RegExp(
-      `(const\\s+id\\s*=\\s*['"])${escapeRegExp(fromId)}(['"];\\s*function\\s+${escapeRegExp(className)}_HmrLoad\\s*\\()`,
+      `(const\\s+id\\s*=\\s*)(['"])${fromPattern}\\2(;\\s*function\\s+${escapeRegExp(className)}_HmrLoad\\s*\\()`,
       'g',
     );
     updated = updated.replace(
       pattern,
-      (_match, prefix: string, suffix: string) => `${prefix}${toId}${suffix}`,
+      (_match, prefix: string, quote: string, suffix: string) => {
+        const encoded = quote === "'" ? toId.replaceAll("'", "\\'") : toId;
+        return `${prefix}${quote}${encoded}${quote}${suffix}`;
+      },
     );
   }
   return updated;
@@ -252,6 +261,7 @@ function rewriteCompiledHmrIds(
 function relativeToRootDirs(
   filePath: string,
   rootDirs: readonly string[],
+  platformRelative = false,
 ): string | undefined {
   if (rootDirs.length === 0) return undefined;
   const normalizedFile = vite.normalizePath(
@@ -259,7 +269,9 @@ function relativeToRootDirs(
   );
   let shortest: string | undefined;
   for (const dir of rootDirs) {
-    const rel = posix.relative(dir, normalizedFile);
+    const rel = platformRelative
+      ? vite.normalizePath(relative(dir, normalizedFile))
+      : posix.relative(dir, normalizedFile);
     if (
       rel &&
       !rel.startsWith('..') &&
@@ -451,6 +463,13 @@ export function ngpCompilePlugin(
       componentUpdates.rootDirs = undefined;
       componentUpdates.rootDir = undefined;
     }
+  }
+
+  function toHmrFile(file: string): string {
+    if (hmrRootDirs.length === 0) return file;
+    return sharedCtx
+      ? sharedCtx.hmr.toComponentUpdateId(file, '').slice(0, -1)
+      : (relativeToRootDirs(file, hmrRootDirs, true) ?? file);
   }
   let pending = Promise.resolve();
   const excluded = [
@@ -1348,12 +1367,7 @@ export function ngpCompilePlugin(
         server.moduleGraph
           .getModulesByFile(moduleFile)
           ?.forEach((mod) => server.moduleGraph.invalidateModule(mod));
-        const updateId =
-          hmrRootDirs.length > 0
-            ? sharedCtx
-              ? sharedCtx.hmr.toComponentUpdateId(moduleFile, className)
-              : `${relativeToRootDirs(moduleFile, hmrRootDirs) ?? moduleFile}@${className}`
-            : `${moduleFile}@${className}`;
+        const updateId = `${toHmrFile(moduleFile)}@${className}`;
         if (sharedCtx) {
           sharedCtx.hmr.sendComponentUpdate(server, updateId);
         } else {
@@ -1783,8 +1797,7 @@ export function ngpCompilePlugin(
               fromAnalyzerPath(analyzerFile),
               compilerRootDirs,
             ) ?? analyzerFile;
-          const targetHmrFile =
-            relativeToRootDirs(filePath, hmrRootDirs) ?? filePath;
+          const targetHmrFile = toHmrFile(filePath);
           if (emittedHmrFile !== targetHmrFile) {
             // Component HMR ids name the analyzer's file; the dev server knows the module
             source = rewriteCompiledHmrIds(

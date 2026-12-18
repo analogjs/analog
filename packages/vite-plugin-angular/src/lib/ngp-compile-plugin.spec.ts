@@ -25,7 +25,9 @@ import type {
   TypeCheckerFactory,
 } from '../index.js';
 import { angular, type PluginOptions } from './angular-vite-plugin';
+import { liveReloadPlugin } from './live-reload-plugin';
 import { findNgpCompileApi, type NgpSourceFormat } from './ngp-compile-api';
+import { ngpCompilePlugin } from './ngp-compile-plugin';
 
 describe('compilation selection', () => {
   it.each<{ options: PluginOptions; name: string }>([
@@ -1854,6 +1856,172 @@ export class Widget {}
     await (plugin.handleHotUpdate as any)({
       file: normalizePath(widgetFile),
       read: () => updatedWidget,
+      server,
+      modules: [],
+      timestamp: Date.now(),
+    });
+
+    expect(send).toHaveBeenCalledWith('angular:component-update', {
+      id,
+      timestamp: expect.any(Number),
+    });
+    expect(send).not.toHaveBeenCalledWith({ type: 'full-reload' });
+    expect(await requestUpdate(id)).toMatch(COMPILED_AFTER);
+  });
+
+  it('preserves valid JS when rewriting HMR ids containing single quotes', async () => {
+    mkdirSync(tmp, { recursive: true });
+    root = normalizePath(mkdtempSync(resolve(tmp, 'ngp-hmr-quote-')));
+    const quotedDir = resolve(root, "bob's");
+    mkdirSync(quotedDir, { recursive: true });
+    const widgetSource = (
+      label: string,
+    ) => `import { Component } from '@angular/core';
+
+@Component({ selector: 'app-widget', template: '<h1>${label}</h1>' })
+export class Widget {}
+`;
+    writeFileSync(
+      resolve(root, 'tsconfig.json'),
+      JSON.stringify({
+        compilerOptions: {
+          rootDir: '.',
+          strict: true,
+          skipLibCheck: true,
+          types: [],
+        },
+        files: ['app.ts'],
+      }),
+    );
+    writeFileSync(
+      resolve(root, 'app.ts'),
+      'export * from "./bob\'s/widget.tsrx";\n',
+    );
+    writeFileSync(resolve(quotedDir, 'widget.tsrx'), widgetSource('Before'));
+
+    vi.stubEnv('VITEST', '');
+    vi.stubEnv('NODE_ENV', 'development');
+    const plugins = angular({
+      compilation: 'ngp',
+      jit: false,
+      disableTypeChecking: true,
+      tsconfig: resolve(root, 'tsconfig.json'),
+      liveReload: true,
+    });
+    findNgpCompileApi(plugins)!.registerSourceFormat({
+      name: 'tsrx',
+      test: (path) => path.endsWith('.tsrx'),
+      include: '**/*.tsrx',
+      toScanSource: (code) => code,
+      async lower(code) {
+        return {
+          code,
+          mapToSource: (map) =>
+            typeof map === 'string' ? JSON.parse(map) : map,
+          toSourceLocation: (line, column) => ({ line, column }),
+        };
+      },
+    });
+    server = await createServer({
+      configFile: false,
+      root,
+      logLevel: 'silent',
+      server: { middlewareMode: true, ws: false, watch: null },
+      optimizeDeps: { noDiscovery: true },
+      plugins,
+    });
+
+    const send = vi.spyOn(server.ws, 'send');
+    const { code } = (await server.transformRequest("/bob's/widget.tsrx"))!;
+    const id = encodeURIComponent("bob's/widget.tsrx@Widget");
+    expect(code).toMatch(
+      /const\s+id\s*=\s*(['"])bob\\?'s%2Fwidget\.tsrx%40Widget\1;\s*function\s+Widget_HmrLoad\s*\(/,
+    );
+
+    const widgetFile = resolve(quotedDir, 'widget.tsrx');
+    const updatedWidget = widgetSource('After');
+    writeFileSync(widgetFile, updatedWidget);
+    await server.environments.client.pluginContainer.watchChange(widgetFile, {
+      event: 'update',
+    });
+    const plugin = server.config.plugins.find(
+      ({ name }) => name === '@analogjs/vite-plugin-angular-ngp',
+    )!;
+    await (plugin.handleHotUpdate as any)({
+      file: normalizePath(widgetFile),
+      read: () => updatedWidget,
+      server,
+      modules: [],
+      timestamp: Date.now(),
+    });
+
+    expect(send).toHaveBeenCalledWith('angular:component-update', {
+      id,
+      timestamp: expect.any(Number),
+    });
+    expect(send).not.toHaveBeenCalledWith({ type: 'full-reload' });
+    expect(await requestUpdate(id)).toMatch(COMPILED_AFTER);
+  });
+
+  it('resolves component HMR ids relative to tsconfig rootDir in standalone plugin mode', async () => {
+    mkdirSync(tmp, { recursive: true });
+    root = normalizePath(mkdtempSync(resolve(tmp, 'ngp-hmr-standalone-')));
+    writeFileSync(
+      resolve(root, 'tsconfig.json'),
+      JSON.stringify({
+        compilerOptions: {
+          rootDir: '.',
+          strict: true,
+          skipLibCheck: true,
+          types: [],
+        },
+        files: ['app.ts'],
+      }),
+    );
+    writeFileSync(resolve(root, 'app.ts'), component());
+    writeFileSync(resolve(root, 'child.ts'), child);
+    writeFileSync(resolve(root, 'app.html'), '<h1>Before</h1><app-child />');
+    writeFileSync(
+      resolve(root, 'app.scss'),
+      "@use './vars'; h1 { color: vars.$color; }",
+    );
+    writeFileSync(resolve(root, '_vars.scss'), '$color: red;');
+
+    vi.stubEnv('VITEST', '');
+    vi.stubEnv('NODE_ENV', 'development');
+    const ngpPlugin = ngpCompilePlugin({
+      tsconfigGetter: () => resolve(root, 'tsconfig.json'),
+      workspaceRoot: root,
+      inlineStylesExtension: 'css',
+      jit: false,
+      include: [],
+      liveReload: true,
+      disableTypeChecking: true,
+      fastCompileMode: 'full',
+      isTest: false,
+      isStackBlitz: false,
+      isAstroIntegration: false,
+      isVitestVscode: false,
+    });
+    server = await createServer({
+      configFile: false,
+      root,
+      logLevel: 'silent',
+      server: { middlewareMode: true, ws: false, watch: null },
+      optimizeDeps: { noDiscovery: true },
+      plugins: [ngpPlugin, liveReloadPlugin(ngpPlugin.api.componentUpdates)],
+    });
+
+    const send = vi.spyOn(server.ws, 'send');
+    const { code } = (await server.transformRequest('/app.ts'))!;
+    const id = encodeURIComponent('app.ts@App');
+    expect(code).toContain(id);
+
+    const updatedHtml = '<h1>After</h1><app-child />';
+    writeFileSync(resolve(root, 'app.html'), updatedHtml);
+    await (ngpPlugin.handleHotUpdate as any)({
+      file: `${root}/app.html`,
+      read: () => updatedHtml,
       server,
       modules: [],
       timestamp: Date.now(),
