@@ -2,7 +2,7 @@ import * as compilerCli from '@angular/compiler-cli';
 import { normalizeSelectorWhitespace } from './utils/normalize-selector-whitespace.js';
 import { existsSync, promises as fsPromises, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, posix, resolve } from 'node:path';
+import { dirname, isAbsolute, posix, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { glob } from 'tinyglobby';
 import * as vite from 'vite';
@@ -14,6 +14,7 @@ import {
 import {
   createAngularBuildContext,
   isAngularBuildContext,
+  resolveHmrRootDirs,
   type AngularBuildContext,
   type AngularBuildContextOptions,
 } from './angular-build-context.js';
@@ -220,6 +221,68 @@ function transpile(
       );
 }
 
+function relativeToRootDirs(
+  filePath: string,
+  rootDirs: readonly string[],
+): string | undefined {
+  if (rootDirs.length === 0) return undefined;
+  const normalizedFile = vite.normalizePath(
+    resolve(vite.normalizePath(filePath)),
+  );
+  for (const dir of rootDirs) {
+    const rel = vite.normalizePath(relative(dir, normalizedFile));
+    if (rel && !rel.startsWith('..') && !isAbsolute(rel)) {
+      return rel;
+    }
+  }
+  return undefined;
+}
+
+function resolveNgpHmrRootDirs(
+  angularOptions: Record<string, unknown>,
+  fallbackRootDir: string,
+): { compilerRootDirs: string[]; hmrRootDirs: string[] } {
+  const rawRootDirs = Array.isArray(angularOptions['rootDirs'])
+    ? angularOptions['rootDirs'].filter(
+        (dir): dir is string => typeof dir === 'string' && dir.length > 0,
+      )
+    : undefined;
+  const rawRootDir =
+    typeof angularOptions['rootDir'] === 'string' &&
+    angularOptions['rootDir'].length > 0
+      ? angularOptions['rootDir']
+      : undefined;
+  if (!rawRootDirs?.length && !rawRootDir) {
+    return { compilerRootDirs: [], hmrRootDirs: [] };
+  }
+
+  const resolved = resolveHmrRootDirs(
+    { rootDirs: rawRootDirs, rootDir: rawRootDir },
+    fallbackRootDir,
+  );
+  // NGP's getProjectRelativePath picks the shortest relative match across rootDirs,
+  // which corresponds to checking the longest (most specific) rootDir first.
+  const compilerRootDirs =
+    resolved.length > 1
+      ? [...resolved].sort((a, b) => b.length - a.length)
+      : resolved;
+
+  const expanded = new Set(compilerRootDirs);
+  for (const dir of compilerRootDirs) {
+    try {
+      expanded.add(vite.normalizePath(realpathSync(dir)));
+    } catch {
+      // Keep the configured path if it does not exist on disk.
+    }
+  }
+  const hmrRootDirs =
+    expanded.size > 1
+      ? [...expanded].sort((a, b) => b.length - a.length)
+      : [...expanded];
+
+  return { compilerRootDirs, hmrRootDirs };
+}
+
 export function ngpCompilePlugin(
   optionsOrCtx?:
     | AngularBuildContext
@@ -329,6 +392,31 @@ export function ngpCompilePlugin(
           hmrUpdateCode.clear();
         },
       };
+  let compilerRootDirs: string[] = [];
+  let hmrRootDirs: string[] = [];
+
+  function configureHmrRootDirs(
+    angularOptions: Record<string, unknown>,
+    tsconfigPath: string,
+  ): void {
+    const resolved = resolveNgpHmrRootDirs(
+      angularOptions,
+      dirname(tsconfigPath),
+    );
+    compilerRootDirs = resolved.compilerRootDirs;
+    hmrRootDirs = resolved.hmrRootDirs;
+    if (hmrRootDirs.length > 0) {
+      if (sharedCtx) {
+        sharedCtx.hmr.setRootDirs(hmrRootDirs);
+      } else {
+        componentUpdates.rootDirs = hmrRootDirs;
+        componentUpdates.rootDir = hmrRootDirs[0];
+      }
+    } else if (!sharedCtx) {
+      componentUpdates.rootDirs = undefined;
+      componentUpdates.rootDir = undefined;
+    }
+  }
   let pending = Promise.resolve();
   const excluded = [
     /node_modules/,
@@ -881,14 +969,26 @@ export function ngpCompilePlugin(
       chunkContexts.clear();
       output.clear();
       if (!compiler) {
-        const angularOptions = compilerCli.readConfiguration(
-          resolveTsConfigPath(),
-        ).options as Record<string, unknown>;
+        const tsconfig = resolveTsConfigPath();
+        const angularOptions = compilerCli.readConfiguration(tsconfig)
+          .options as Record<string, unknown>;
+        configureHmrRootDirs(angularOptions, tsconfig);
         const compilationMode = api.resolveCompilationMode?.(angularOptions, {
           optimize: true,
         });
         compiler = new api.HybridCompiler(analyzer!, {
           ...angularOptions,
+          ...(typeof angularOptions['rootDir'] === 'string' &&
+          angularOptions['rootDir'].length > 0
+            ? { rootDir: toAnalyzerPath(angularOptions['rootDir']) }
+            : {}),
+          ...(Array.isArray(angularOptions['rootDirs'])
+            ? {
+                rootDirs: angularOptions['rootDirs'].map((dir) =>
+                  toAnalyzerPath(String(dir)),
+                ),
+              }
+            : {}),
           ...(compilationMode ? { compilationMode } : {}),
           optimize: compilationMode !== 'local',
           enableHmr: hmr,
@@ -1200,22 +1300,33 @@ export function ngpCompilePlugin(
         const moduleFile = sourceFile ?? file;
         if (sharedCtx) {
           sharedCtx.hmr.setPendingUpdate(moduleFile, className, codes[index]!);
+          sharedCtx.hmr.addClassName(moduleFile, className);
         } else {
           hmrUpdateCode.set(`${moduleFile}@${className}`, codes[index]!);
+          let fileClasses = componentUpdates.classNames.get(moduleFile);
+          if (!fileClasses) {
+            fileClasses = new Set<string>();
+            componentUpdates.classNames.set(moduleFile, fileClasses);
+          }
+          fileClasses.add(className);
         }
-        let fileClasses = componentUpdates.classNames.get(moduleFile);
-        if (!fileClasses) {
-          fileClasses = new Set<string>();
-          componentUpdates.classNames.set(moduleFile, fileClasses);
-        }
-        fileClasses.add(className);
         server.moduleGraph
           .getModulesByFile(moduleFile)
           ?.forEach((mod) => server.moduleGraph.invalidateModule(mod));
-        server.ws.send('angular:component-update', {
-          id: encodeURIComponent(`${moduleFile}@${className}`),
-          timestamp: Date.now(),
-        });
+        const updateId =
+          hmrRootDirs.length > 0
+            ? sharedCtx
+              ? sharedCtx.hmr.toComponentUpdateId(moduleFile, className)
+              : `${relativeToRootDirs(moduleFile, hmrRootDirs) ?? moduleFile}@${className}`
+            : `${moduleFile}@${className}`;
+        if (sharedCtx) {
+          sharedCtx.hmr.sendComponentUpdate(server, updateId);
+        } else {
+          server.ws.send('angular:component-update', {
+            id: encodeURIComponent(updateId),
+            timestamp: Date.now(),
+          });
+        }
       });
       return true;
     } catch {
@@ -1386,6 +1497,7 @@ export function ngpCompilePlugin(
             if (useWasmCompiler) {
               const angularOptions = compilerCli.readConfiguration(tsconfig)
                 .options as Record<string, unknown>;
+              configureHmrRootDirs(angularOptions, tsconfig);
               const compilationMode = api.resolveCompilationMode?.(
                 angularOptions,
                 { optimize: true },
@@ -1631,11 +1743,18 @@ export function ngpCompilePlugin(
         let source = result?.magicString.toString() ?? code;
         if (result) {
           const analyzerFile = filesByPath.get(compiledFile)!.file.filePath;
-          if (analyzerFile !== filePath) {
+          const emittedHmrFile =
+            relativeToRootDirs(
+              fromAnalyzerPath(analyzerFile),
+              compilerRootDirs,
+            ) ?? analyzerFile;
+          const targetHmrFile =
+            relativeToRootDirs(filePath, hmrRootDirs) ?? filePath;
+          if (emittedHmrFile !== targetHmrFile) {
             // Component HMR ids name the analyzer's file; the dev server knows the module
             source = source.replaceAll(
-              encodeURIComponent(`${analyzerFile}@`),
-              encodeURIComponent(`${filePath}@`),
+              encodeURIComponent(`${emittedHmrFile}@`),
+              encodeURIComponent(`${targetHmrFile}@`),
             );
           }
         }
@@ -1840,6 +1959,12 @@ export function ngpCompilePlugin(
         wasmBackend = undefined;
         hostFs?.clearCache?.();
         hostFs = undefined;
+        compilerRootDirs = [];
+        hmrRootDirs = [];
+        if (!sharedCtx) {
+          componentUpdates.rootDirs = undefined;
+          componentUpdates.rootDir = undefined;
+        }
         filesByPath.clear();
         chunkContexts.clear();
         output.clear();

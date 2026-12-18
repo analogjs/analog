@@ -1315,6 +1315,7 @@ export class Child {}
     liveReload?: boolean,
     typeChecker?: TypeCheckerFactory,
     symlinked = false,
+    compilerOptions: Record<string, unknown> = {},
   ) {
     mkdirSync(tmp, { recursive: true });
     if (symlinked) {
@@ -1333,7 +1334,12 @@ export class Child {}
     writeFileSync(
       resolve(root, 'tsconfig.json'),
       JSON.stringify({
-        compilerOptions: { strict: true, skipLibCheck: true, types: [] },
+        compilerOptions: {
+          strict: true,
+          skipLibCheck: true,
+          types: [],
+          ...compilerOptions,
+        },
         files: ['app.ts'],
       }),
     );
@@ -1621,6 +1627,219 @@ export class Child {}
 
     await server!.transformIndexHtml('/', '<html><body></body></html>');
     expect(await requestUpdate(id)).toBe('');
+  });
+
+  it('resolves component HMR ids relative to tsconfig rootDir', async () => {
+    const { code, send, update } = await serve(true, undefined, false, {
+      rootDir: '.',
+    });
+    const id = encodeURIComponent('app.ts@App');
+    expect(code).toContain(id);
+
+    await update('app.html', '<h1>After</h1><app-child />');
+    expect(send).toHaveBeenCalledWith('angular:component-update', {
+      id,
+      timestamp: expect.any(Number),
+    });
+    expect(send).not.toHaveBeenCalledWith({ type: 'full-reload' });
+    expect(await requestUpdate(id)).toMatch(COMPILED_AFTER);
+  });
+
+  it('resolves component HMR ids when tsconfig inherits rootDir from a workspace base tsconfig', async () => {
+    mkdirSync(tmp, { recursive: true });
+    root = normalizePath(mkdtempSync(resolve(tmp, 'ngp-hmr-monorepo-')));
+    const appDir = resolve(root, 'apps/my-app');
+    const srcDir = resolve(appDir, 'src');
+    mkdirSync(srcDir, { recursive: true });
+    writeFileSync(
+      resolve(root, 'tsconfig.base.json'),
+      JSON.stringify({
+        compilerOptions: {
+          rootDir: '.',
+          strict: true,
+          skipLibCheck: true,
+          types: [],
+        },
+      }),
+    );
+    writeFileSync(
+      resolve(appDir, 'tsconfig.json'),
+      JSON.stringify({
+        extends: '../../tsconfig.base.json',
+        files: ['src/app.ts'],
+      }),
+    );
+    writeFileSync(resolve(srcDir, 'app.ts'), component());
+    writeFileSync(resolve(srcDir, 'child.ts'), child);
+    writeFileSync(resolve(srcDir, 'app.html'), '<h1>Before</h1><app-child />');
+    writeFileSync(
+      resolve(srcDir, 'app.scss'),
+      "@use './vars'; h1 { color: vars.$color; }",
+    );
+    writeFileSync(resolve(srcDir, '_vars.scss'), '$color: red;');
+
+    vi.stubEnv('VITEST', '');
+    vi.stubEnv('NODE_ENV', 'development');
+    server = await createServer({
+      configFile: false,
+      root: appDir,
+      logLevel: 'silent',
+      server: { middlewareMode: true, ws: false, watch: null },
+      optimizeDeps: { noDiscovery: true },
+      plugins: angular({
+        compilation: 'ngp',
+        jit: false,
+        disableTypeChecking: true,
+        tsconfig: resolve(appDir, 'tsconfig.json'),
+        workspaceRoot: root,
+        liveReload: true,
+      }),
+    });
+
+    const send = vi.spyOn(server.ws, 'send');
+    const { code } = (await server.transformRequest('/src/app.ts'))!;
+    const id = encodeURIComponent('apps/my-app/src/app.ts@App');
+    expect(code).toContain(id);
+
+    const plugin = server.config.plugins.find(
+      ({ name }) => name === '@analogjs/vite-plugin-angular-ngp',
+    )!;
+    const updatedHtml = '<h1>After</h1><app-child />';
+    writeFileSync(resolve(srcDir, 'app.html'), updatedHtml);
+    await (plugin.handleHotUpdate as any)({
+      file: normalizePath(resolve(srcDir, 'app.html')),
+      read: () => updatedHtml,
+      server,
+      modules: [],
+      timestamp: Date.now(),
+    });
+
+    expect(send).toHaveBeenCalledWith('angular:component-update', {
+      id,
+      timestamp: expect.any(Number),
+    });
+    expect(send).not.toHaveBeenCalledWith({ type: 'full-reload' });
+    expect(await requestUpdate(id)).toMatch(COMPILED_AFTER);
+  });
+
+  it('selects the shortest relative HMR id across overlapping tsconfig rootDirs', async () => {
+    const { code, send, update } = await serve(true, undefined, false, {
+      rootDirs: ['..', '.'],
+    });
+    const id = encodeURIComponent('app.ts@App');
+    expect(code).toContain(id);
+
+    await update('app.html', '<h1>After</h1><app-child />');
+    expect(send).toHaveBeenCalledWith('angular:component-update', {
+      id,
+      timestamp: expect.any(Number),
+    });
+    expect(send).not.toHaveBeenCalledWith({ type: 'full-reload' });
+    expect(await requestUpdate(id)).toMatch(COMPILED_AFTER);
+  });
+
+  it('matches compiled and broadcast HMR ids under a symlinked rootDir', async () => {
+    const { code, send, update } = await serve(true, undefined, true, {
+      rootDir: '.',
+    });
+    const id = encodeURIComponent('app.ts@App');
+    expect(code).toContain(id);
+
+    await update('app.html', '<h1>After</h1><app-child />');
+    expect(send).toHaveBeenCalledWith('angular:component-update', {
+      id,
+      timestamp: expect.any(Number),
+    });
+    expect(send).not.toHaveBeenCalledWith({ type: 'full-reload' });
+    expect(await requestUpdate(id)).toMatch(COMPILED_AFTER);
+  });
+
+  it('rewrites relative HMR ids for custom source formats when rootDir is set', async () => {
+    mkdirSync(tmp, { recursive: true });
+    root = normalizePath(mkdtempSync(resolve(tmp, 'ngp-hmr-format-')));
+    const widgetSource = (
+      label: string,
+    ) => `import { Component } from '@angular/core';
+
+@Component({ selector: 'app-widget', template: '<h1>${label}</h1>' })
+export class Widget {}
+`;
+    writeFileSync(
+      resolve(root, 'tsconfig.json'),
+      JSON.stringify({
+        compilerOptions: {
+          rootDir: '.',
+          strict: true,
+          skipLibCheck: true,
+          types: [],
+        },
+        files: ['app.ts'],
+      }),
+    );
+    writeFileSync(resolve(root, 'app.ts'), "export * from './widget.tsrx';\n");
+    writeFileSync(resolve(root, 'widget.tsrx'), widgetSource('Before'));
+
+    vi.stubEnv('VITEST', '');
+    vi.stubEnv('NODE_ENV', 'development');
+    const plugins = angular({
+      compilation: 'ngp',
+      jit: false,
+      disableTypeChecking: true,
+      tsconfig: resolve(root, 'tsconfig.json'),
+      liveReload: true,
+    });
+    findNgpCompileApi(plugins)!.registerSourceFormat({
+      name: 'tsrx',
+      test: (path) => path.endsWith('.tsrx'),
+      include: '**/*.tsrx',
+      toScanSource: (code) => code,
+      async lower(code) {
+        return {
+          code,
+          mapToSource: (map) =>
+            typeof map === 'string' ? JSON.parse(map) : map,
+          toSourceLocation: (line, column) => ({ line, column }),
+        };
+      },
+    });
+    server = await createServer({
+      configFile: false,
+      root,
+      logLevel: 'silent',
+      server: { middlewareMode: true, ws: false, watch: null },
+      optimizeDeps: { noDiscovery: true },
+      plugins,
+    });
+
+    const send = vi.spyOn(server.ws, 'send');
+    const { code } = (await server.transformRequest('/widget.tsrx'))!;
+    const id = encodeURIComponent('widget.tsrx@Widget');
+    expect(code).toContain(id);
+    expect(code).not.toContain(encodeURIComponent('widget.tsrx.ts@Widget'));
+
+    const widgetFile = resolve(root, 'widget.tsrx');
+    const updatedWidget = widgetSource('After');
+    writeFileSync(widgetFile, updatedWidget);
+    await server.environments.client.pluginContainer.watchChange(widgetFile, {
+      event: 'update',
+    });
+    const plugin = server.config.plugins.find(
+      ({ name }) => name === '@analogjs/vite-plugin-angular-ngp',
+    )!;
+    await (plugin.handleHotUpdate as any)({
+      file: normalizePath(widgetFile),
+      read: () => updatedWidget,
+      server,
+      modules: [],
+      timestamp: Date.now(),
+    });
+
+    expect(send).toHaveBeenCalledWith('angular:component-update', {
+      id,
+      timestamp: expect.any(Number),
+    });
+    expect(send).not.toHaveBeenCalledWith({ type: 'full-reload' });
+    expect(await requestUpdate(id)).toMatch(COMPILED_AFTER);
   });
 });
 
