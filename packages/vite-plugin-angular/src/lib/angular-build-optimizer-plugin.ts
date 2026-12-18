@@ -150,8 +150,11 @@ export function buildOptimizerPlugin(
           };
         }
 
+        // Packages in the Angular Package Format are published as free of side
+        // effects. A module outside it makes no such promise, so its decorator
+        // calls stay.
         const sideEffects =
-          jit && cleanId.includes('@angular/compiler') ? true : false;
+          !angularPackage || (jit && cleanId.includes('@angular/compiler'));
         const envName = this.environment?.name ?? 'default';
         const transformer = getTransformer(envName);
         const result: Uint8Array = await transformer.transformData(

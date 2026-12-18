@@ -374,6 +374,41 @@ describe('buildOptimizerPlugin InjectionToken pure annotations', () => {
     expect(result?.code).toContain('ɵɵdefineDirective');
   });
 
+  it('keeps a decorator call in a linked module outside the Angular Package Format', async () => {
+    const plugin = configure('production', false);
+    const code = [
+      `import { __decorate } from 'tslib';`,
+      `import * as i0 from '@angular/core';`,
+      `import { register } from './registry.js';`,
+      `export class LibDirective {}`,
+      `LibDirective.ɵfac = i0.ɵɵngDeclareFactory({ minVersion: '12.0.0', version: '21.0.0', ngImport: i0, type: LibDirective, deps: [], target: i0.ɵɵFactoryTarget.Directive });`,
+      `LibDirective.ɵdir = i0.ɵɵngDeclareDirective({ minVersion: '14.0.0', version: '21.0.0', type: LibDirective, isStandalone: true, selector: '[lib]', ngImport: i0 });`,
+      `let Registered = class Registered {};`,
+      `Registered = __decorate([register('lib')], Registered);`,
+      `export { Registered };`,
+    ].join('\n');
+
+    const result = await transform(
+      plugin,
+      code,
+      '/x/node_modules/lib/dist/directive.js',
+    );
+    await (plugin.closeBundle as any).call({});
+
+    expect(result?.code).not.toContain('ɵɵngDeclare');
+    // The linked class can still be dropped when nothing imports it.
+    expect(result?.code).toMatch(
+      /LibDirective = \/\*#__PURE__\*\/ \(\(\) => \{/,
+    );
+    // The decorator call is the class's registration: it must run.
+    expect(result?.code).not.toMatch(
+      /Registered = \/\*#__PURE__\*\/ \(\(\) => \{/,
+    );
+    expect(result?.code).toContain(
+      `Registered = __decorate([register('lib')], Registered);`,
+    );
+  });
+
   it('skips non-angular, already-pure, function-scoped, shadowed, dev-mode, and non-code query modules', async () => {
     const prodPlugin = configure('production', false);
 
