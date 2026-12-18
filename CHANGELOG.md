@@ -1,3 +1,9 @@
+## [3.2.1-beta.9](https://github.com/analogjs/analog/compare/v3.2.1-beta.8...v3.2.1-beta.9) (2026-12-18)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** link partial declarations outside fesm20 paths ([#3028](https://github.com/analogjs/analog/issues/3028)) ([dc0429f](https://github.com/analogjs/analog/commit/dc0429f4ff4dcd46666926f90295985918779fec))
+
 ## [3.2.1-beta.8](https://github.com/analogjs/analog/compare/v3.2.1-beta.7...v3.2.1-beta.8) (2026-12-17)
 
 ### Bug Fixes
