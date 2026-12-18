@@ -1,3 +1,9 @@
+## [3.2.1-beta.10](https://github.com/analogjs/analog/compare/v3.2.1-beta.9...v3.2.1-beta.10) (2026-12-18)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** resolve NGP HMR ids relative to rootDirs ([#3029](https://github.com/analogjs/analog/issues/3029)) ([dc78edd](https://github.com/analogjs/analog/commit/dc78edd24d60c79f1e393e320c0b04b9875d507b))
+
 ## [3.2.1-beta.9](https://github.com/analogjs/analog/compare/v3.2.1-beta.8...v3.2.1-beta.9) (2026-12-18)
 
 ### Bug Fixes
