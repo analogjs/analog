@@ -25,7 +25,9 @@ import type {
   TypeCheckerFactory,
 } from '../index.js';
 import { angular, type PluginOptions } from './angular-vite-plugin';
+import { liveReloadPlugin } from './live-reload-plugin';
 import { findNgpCompileApi, type NgpSourceFormat } from './ngp-compile-api';
+import { ngpCompilePlugin } from './ngp-compile-plugin';
 
 describe('compilation selection', () => {
   it.each<{ options: PluginOptions; name: string }>([
@@ -1315,6 +1317,7 @@ export class Child {}
     liveReload?: boolean,
     typeChecker?: TypeCheckerFactory,
     symlinked = false,
+    compilerOptions: Record<string, unknown> = {},
   ) {
     mkdirSync(tmp, { recursive: true });
     if (symlinked) {
@@ -1333,7 +1336,12 @@ export class Child {}
     writeFileSync(
       resolve(root, 'tsconfig.json'),
       JSON.stringify({
-        compilerOptions: { strict: true, skipLibCheck: true, types: [] },
+        compilerOptions: {
+          strict: true,
+          skipLibCheck: true,
+          types: [],
+          ...compilerOptions,
+        },
         files: ['app.ts'],
       }),
     );
@@ -1621,6 +1629,410 @@ export class Child {}
 
     await server!.transformIndexHtml('/', '<html><body></body></html>');
     expect(await requestUpdate(id)).toBe('');
+  });
+
+  it('resolves component HMR ids relative to tsconfig rootDir', async () => {
+    const { code, send, update } = await serve(true, undefined, false, {
+      rootDir: '.',
+    });
+    const id = encodeURIComponent('app.ts@App');
+    expect(code).toContain(id);
+
+    await update('app.html', '<h1>After</h1><app-child />');
+    expect(send).toHaveBeenCalledWith('angular:component-update', {
+      id,
+      timestamp: expect.any(Number),
+    });
+    expect(send).not.toHaveBeenCalledWith({ type: 'full-reload' });
+    expect(await requestUpdate(id)).toMatch(COMPILED_AFTER);
+  });
+
+  it('resolves component HMR ids when tsconfig inherits rootDir from a workspace base tsconfig', async () => {
+    mkdirSync(tmp, { recursive: true });
+    root = normalizePath(mkdtempSync(resolve(tmp, 'ngp-hmr-monorepo-')));
+    const appDir = resolve(root, 'apps/my-app');
+    const srcDir = resolve(appDir, 'src');
+    mkdirSync(srcDir, { recursive: true });
+    writeFileSync(
+      resolve(root, 'tsconfig.base.json'),
+      JSON.stringify({
+        compilerOptions: {
+          rootDir: '.',
+          strict: true,
+          skipLibCheck: true,
+          types: [],
+        },
+      }),
+    );
+    writeFileSync(
+      resolve(appDir, 'tsconfig.json'),
+      JSON.stringify({
+        extends: '../../tsconfig.base.json',
+        files: ['src/app.ts'],
+      }),
+    );
+    writeFileSync(resolve(srcDir, 'app.ts'), component());
+    writeFileSync(resolve(srcDir, 'child.ts'), child);
+    writeFileSync(resolve(srcDir, 'app.html'), '<h1>Before</h1><app-child />');
+    writeFileSync(
+      resolve(srcDir, 'app.scss'),
+      "@use './vars'; h1 { color: vars.$color; }",
+    );
+    writeFileSync(resolve(srcDir, '_vars.scss'), '$color: red;');
+
+    vi.stubEnv('VITEST', '');
+    vi.stubEnv('NODE_ENV', 'development');
+    server = await createServer({
+      configFile: false,
+      root: appDir,
+      logLevel: 'silent',
+      server: { middlewareMode: true, ws: false, watch: null },
+      optimizeDeps: { noDiscovery: true },
+      plugins: angular({
+        compilation: 'ngp',
+        jit: false,
+        disableTypeChecking: true,
+        tsconfig: resolve(appDir, 'tsconfig.json'),
+        workspaceRoot: root,
+        liveReload: true,
+      }),
+    });
+
+    const send = vi.spyOn(server.ws, 'send');
+    const { code } = (await server.transformRequest('/src/app.ts'))!;
+    const id = encodeURIComponent('apps/my-app/src/app.ts@App');
+    expect(code).toContain(id);
+
+    const plugin = server.config.plugins.find(
+      ({ name }) => name === '@analogjs/vite-plugin-angular-ngp',
+    )!;
+    const updatedHtml = '<h1>After</h1><app-child />';
+    writeFileSync(resolve(srcDir, 'app.html'), updatedHtml);
+    await (plugin.handleHotUpdate as any)({
+      file: normalizePath(resolve(srcDir, 'app.html')),
+      read: () => updatedHtml,
+      server,
+      modules: [],
+      timestamp: Date.now(),
+    });
+
+    expect(send).toHaveBeenCalledWith('angular:component-update', {
+      id,
+      timestamp: expect.any(Number),
+    });
+    expect(send).not.toHaveBeenCalledWith({ type: 'full-reload' });
+    expect(await requestUpdate(id)).toMatch(COMPILED_AFTER);
+  });
+
+  it('selects the shortest relative HMR id across overlapping tsconfig rootDirs', async () => {
+    const { code, send, update } = await serve(true, undefined, false, {
+      rootDirs: ['..', '.'],
+    });
+    const id = encodeURIComponent('app.ts@App');
+    expect(code).toContain(id);
+
+    await update('app.html', '<h1>After</h1><app-child />');
+    expect(send).toHaveBeenCalledWith('angular:component-update', {
+      id,
+      timestamp: expect.any(Number),
+    });
+    expect(send).not.toHaveBeenCalledWith({ type: 'full-reload' });
+    expect(await requestUpdate(id)).toMatch(COMPILED_AFTER);
+  });
+
+  it('matches compiled and broadcast HMR ids under a symlinked rootDir', async () => {
+    const { code, send, update } = await serve(true, undefined, true, {
+      rootDir: '.',
+    });
+    const id = encodeURIComponent('app.ts@App');
+    expect(code).toContain(id);
+
+    await update('app.html', '<h1>After</h1><app-child />');
+    expect(send).toHaveBeenCalledWith('angular:component-update', {
+      id,
+      timestamp: expect.any(Number),
+    });
+    expect(send).not.toHaveBeenCalledWith({ type: 'full-reload' });
+    expect(await requestUpdate(id)).toMatch(COMPILED_AFTER);
+  });
+
+  it('rewrites only generated HMR ids for custom source formats when rootDir is set', async () => {
+    mkdirSync(tmp, { recursive: true });
+    root = normalizePath(mkdtempSync(resolve(tmp, 'ngp-hmr-format-')));
+    const literalId = encodeURIComponent('widget.tsrx.ts@Widget');
+    const widgetSource = (
+      label: string,
+    ) => `import { Component } from '@angular/core';
+
+export const marker = ${JSON.stringify(literalId)};
+
+@Component({ selector: 'app-widget', template: '<h1>${label}</h1>' })
+export class Widget {}
+`;
+    writeFileSync(
+      resolve(root, 'tsconfig.json'),
+      JSON.stringify({
+        compilerOptions: {
+          rootDir: '.',
+          strict: true,
+          skipLibCheck: true,
+          types: [],
+        },
+        files: ['app.ts'],
+      }),
+    );
+    writeFileSync(resolve(root, 'app.ts'), "export * from './widget.tsrx';\n");
+    writeFileSync(resolve(root, 'widget.tsrx'), widgetSource('Before'));
+
+    const tsrxFormat: NgpSourceFormat = {
+      name: 'tsrx',
+      test: (path) => path.endsWith('.tsrx'),
+      include: '**/*.tsrx',
+      toScanSource: (code) => code,
+      async lower(code) {
+        return {
+          code,
+          mapToSource: (map) =>
+            typeof map === 'string' ? JSON.parse(map) : map,
+          toSourceLocation: (line, column) => ({ line, column }),
+        };
+      },
+    };
+
+    vi.stubEnv('VITEST', '');
+    vi.stubEnv('NODE_ENV', 'development');
+    const createWidgetServer = async (liveReload: boolean) => {
+      const plugins = angular({
+        compilation: 'ngp',
+        jit: false,
+        disableTypeChecking: true,
+        tsconfig: resolve(root, 'tsconfig.json'),
+        liveReload,
+      });
+      findNgpCompileApi(plugins)!.registerSourceFormat(tsrxFormat);
+      return createServer({
+        configFile: false,
+        root,
+        logLevel: 'silent',
+        server: { middlewareMode: true, ws: false, watch: null },
+        optimizeDeps: { noDiscovery: true },
+        plugins,
+      });
+    };
+
+    // With HMR disabled, application literals must be left untouched.
+    server = await createWidgetServer(false);
+    const { code: nonHmrCode } =
+      (await server.transformRequest('/widget.tsrx'))!;
+    expect(nonHmrCode).toContain(`marker = "${literalId}"`);
+    await server.close();
+
+    // With HMR enabled, generated HMR ids rewrite while application literals stay intact.
+    server = await createWidgetServer(true);
+    const send = vi.spyOn(server.ws, 'send');
+    const { code } = (await server.transformRequest('/widget.tsrx'))!;
+    const id = encodeURIComponent('widget.tsrx@Widget');
+    expect(code).toContain(`marker = "${literalId}"`);
+    expect(code).toMatch(
+      new RegExp(
+        `const\\s+id\\s*=\\s*['"]${id}['"];\\s*function\\s+Widget_HmrLoad\\s*\\(`,
+      ),
+    );
+    expect(code).not.toMatch(
+      new RegExp(
+        `const\\s+id\\s*=\\s*['"]${literalId}['"];\\s*function\\s+Widget_HmrLoad\\s*\\(`,
+      ),
+    );
+
+    const widgetFile = resolve(root, 'widget.tsrx');
+    const updatedWidget = widgetSource('After');
+    writeFileSync(widgetFile, updatedWidget);
+    await server.environments.client.pluginContainer.watchChange(widgetFile, {
+      event: 'update',
+    });
+    const plugin = server.config.plugins.find(
+      ({ name }) => name === '@analogjs/vite-plugin-angular-ngp',
+    )!;
+    await (plugin.handleHotUpdate as any)({
+      file: normalizePath(widgetFile),
+      read: () => updatedWidget,
+      server,
+      modules: [],
+      timestamp: Date.now(),
+    });
+
+    expect(send).toHaveBeenCalledWith('angular:component-update', {
+      id,
+      timestamp: expect.any(Number),
+    });
+    expect(send).not.toHaveBeenCalledWith({ type: 'full-reload' });
+    expect(await requestUpdate(id)).toMatch(COMPILED_AFTER);
+  });
+
+  it('preserves valid JS when rewriting HMR ids containing single quotes', async () => {
+    mkdirSync(tmp, { recursive: true });
+    root = normalizePath(mkdtempSync(resolve(tmp, 'ngp-hmr-quote-')));
+    const quotedDir = resolve(root, "bob's");
+    mkdirSync(quotedDir, { recursive: true });
+    const widgetSource = (
+      label: string,
+    ) => `import { Component } from '@angular/core';
+
+@Component({ selector: 'app-widget', template: '<h1>${label}</h1>' })
+export class Widget {}
+`;
+    writeFileSync(
+      resolve(root, 'tsconfig.json'),
+      JSON.stringify({
+        compilerOptions: {
+          rootDir: '.',
+          strict: true,
+          skipLibCheck: true,
+          types: [],
+        },
+        files: ['app.ts'],
+      }),
+    );
+    writeFileSync(
+      resolve(root, 'app.ts'),
+      'export * from "./bob\'s/widget.tsrx";\n',
+    );
+    writeFileSync(resolve(quotedDir, 'widget.tsrx'), widgetSource('Before'));
+
+    vi.stubEnv('VITEST', '');
+    vi.stubEnv('NODE_ENV', 'development');
+    const plugins = angular({
+      compilation: 'ngp',
+      jit: false,
+      disableTypeChecking: true,
+      tsconfig: resolve(root, 'tsconfig.json'),
+      liveReload: true,
+    });
+    findNgpCompileApi(plugins)!.registerSourceFormat({
+      name: 'tsrx',
+      test: (path) => path.endsWith('.tsrx'),
+      include: '**/*.tsrx',
+      toScanSource: (code) => code,
+      async lower(code) {
+        return {
+          code,
+          mapToSource: (map) =>
+            typeof map === 'string' ? JSON.parse(map) : map,
+          toSourceLocation: (line, column) => ({ line, column }),
+        };
+      },
+    });
+    server = await createServer({
+      configFile: false,
+      root,
+      logLevel: 'silent',
+      server: { middlewareMode: true, ws: false, watch: null },
+      optimizeDeps: { noDiscovery: true },
+      plugins,
+    });
+
+    const send = vi.spyOn(server.ws, 'send');
+    const { code } = (await server.transformRequest("/bob's/widget.tsrx"))!;
+    const id = encodeURIComponent("bob's/widget.tsrx@Widget");
+    expect(code).toMatch(
+      /const\s+id\s*=\s*(['"])bob\\?'s%2Fwidget\.tsrx%40Widget\1;\s*function\s+Widget_HmrLoad\s*\(/,
+    );
+
+    const widgetFile = resolve(quotedDir, 'widget.tsrx');
+    const updatedWidget = widgetSource('After');
+    writeFileSync(widgetFile, updatedWidget);
+    await server.environments.client.pluginContainer.watchChange(widgetFile, {
+      event: 'update',
+    });
+    const plugin = server.config.plugins.find(
+      ({ name }) => name === '@analogjs/vite-plugin-angular-ngp',
+    )!;
+    await (plugin.handleHotUpdate as any)({
+      file: normalizePath(widgetFile),
+      read: () => updatedWidget,
+      server,
+      modules: [],
+      timestamp: Date.now(),
+    });
+
+    expect(send).toHaveBeenCalledWith('angular:component-update', {
+      id,
+      timestamp: expect.any(Number),
+    });
+    expect(send).not.toHaveBeenCalledWith({ type: 'full-reload' });
+    expect(await requestUpdate(id)).toMatch(COMPILED_AFTER);
+  });
+
+  it('resolves component HMR ids relative to tsconfig rootDir in standalone plugin mode', async () => {
+    mkdirSync(tmp, { recursive: true });
+    root = normalizePath(mkdtempSync(resolve(tmp, 'ngp-hmr-standalone-')));
+    writeFileSync(
+      resolve(root, 'tsconfig.json'),
+      JSON.stringify({
+        compilerOptions: {
+          rootDir: '.',
+          strict: true,
+          skipLibCheck: true,
+          types: [],
+        },
+        files: ['app.ts'],
+      }),
+    );
+    writeFileSync(resolve(root, 'app.ts'), component());
+    writeFileSync(resolve(root, 'child.ts'), child);
+    writeFileSync(resolve(root, 'app.html'), '<h1>Before</h1><app-child />');
+    writeFileSync(
+      resolve(root, 'app.scss'),
+      "@use './vars'; h1 { color: vars.$color; }",
+    );
+    writeFileSync(resolve(root, '_vars.scss'), '$color: red;');
+
+    vi.stubEnv('VITEST', '');
+    vi.stubEnv('NODE_ENV', 'development');
+    const ngpPlugin = ngpCompilePlugin({
+      tsconfigGetter: () => resolve(root, 'tsconfig.json'),
+      workspaceRoot: root,
+      inlineStylesExtension: 'css',
+      jit: false,
+      include: [],
+      liveReload: true,
+      disableTypeChecking: true,
+      fastCompileMode: 'full',
+      isTest: false,
+      isStackBlitz: false,
+      isAstroIntegration: false,
+      isVitestVscode: false,
+    });
+    server = await createServer({
+      configFile: false,
+      root,
+      logLevel: 'silent',
+      server: { middlewareMode: true, ws: false, watch: null },
+      optimizeDeps: { noDiscovery: true },
+      plugins: [ngpPlugin, liveReloadPlugin(ngpPlugin.api.componentUpdates)],
+    });
+
+    const send = vi.spyOn(server.ws, 'send');
+    const { code } = (await server.transformRequest('/app.ts'))!;
+    const id = encodeURIComponent('app.ts@App');
+    expect(code).toContain(id);
+
+    const updatedHtml = '<h1>After</h1><app-child />';
+    writeFileSync(resolve(root, 'app.html'), updatedHtml);
+    await (ngpPlugin.handleHotUpdate as any)({
+      file: `${root}/app.html`,
+      read: () => updatedHtml,
+      server,
+      modules: [],
+      timestamp: Date.now(),
+    });
+
+    expect(send).toHaveBeenCalledWith('angular:component-update', {
+      id,
+      timestamp: expect.any(Number),
+    });
+    expect(send).not.toHaveBeenCalledWith({ type: 'full-reload' });
+    expect(await requestUpdate(id)).toMatch(COMPILED_AFTER);
   });
 });
 
