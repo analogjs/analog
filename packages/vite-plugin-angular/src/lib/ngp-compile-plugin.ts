@@ -2,7 +2,7 @@ import * as compilerCli from '@angular/compiler-cli';
 import { normalizeSelectorWhitespace } from './utils/normalize-selector-whitespace.js';
 import { existsSync, promises as fsPromises, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, isAbsolute, posix, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, posix, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { glob } from 'tinyglobby';
 import * as vite from 'vite';
@@ -221,6 +221,34 @@ function transpile(
       );
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function rewriteCompiledHmrIds(
+  source: string,
+  emittedHmrFile: string,
+  targetHmrFile: string,
+  classNames: readonly string[],
+): string {
+  let updated = source;
+  for (const className of classNames) {
+    const fromId = encodeURIComponent(`${emittedHmrFile}@${className}`);
+    const toId = encodeURIComponent(`${targetHmrFile}@${className}`);
+    // Scope replacement to Angular's generated compileHmrInitializer registration:
+    // const id = "<encodedId>";\n  function <ClassName>_HmrLoad(
+    const pattern = new RegExp(
+      `(const\\s+id\\s*=\\s*['"])${escapeRegExp(fromId)}(['"];\\s*function\\s+${escapeRegExp(className)}_HmrLoad\\s*\\()`,
+      'g',
+    );
+    updated = updated.replace(
+      pattern,
+      (_match, prefix: string, suffix: string) => `${prefix}${toId}${suffix}`,
+    );
+  }
+  return updated;
+}
+
 function relativeToRootDirs(
   filePath: string,
   rootDirs: readonly string[],
@@ -229,13 +257,20 @@ function relativeToRootDirs(
   const normalizedFile = vite.normalizePath(
     resolve(vite.normalizePath(filePath)),
   );
+  let shortest: string | undefined;
   for (const dir of rootDirs) {
-    const rel = vite.normalizePath(relative(dir, normalizedFile));
-    if (rel && !rel.startsWith('..') && !isAbsolute(rel)) {
-      return rel;
+    const rel = posix.relative(dir, normalizedFile);
+    if (
+      rel &&
+      !rel.startsWith('..') &&
+      !posix.isAbsolute(rel) &&
+      !isAbsolute(rel) &&
+      (shortest === undefined || rel.length < shortest.length)
+    ) {
+      shortest = rel;
     }
   }
-  return undefined;
+  return shortest;
 }
 
 function resolveNgpHmrRootDirs(
@@ -1741,7 +1776,7 @@ export function ngpCompilePlugin(
           await checkTypes(filePath, code, undefined, backgroundCheck);
         }
         let source = result?.magicString.toString() ?? code;
-        if (result) {
+        if (hmr && result) {
           const analyzerFile = filesByPath.get(compiledFile)!.file.filePath;
           const emittedHmrFile =
             relativeToRootDirs(
@@ -1752,9 +1787,11 @@ export function ngpCompilePlugin(
             relativeToRootDirs(filePath, hmrRootDirs) ?? filePath;
           if (emittedHmrFile !== targetHmrFile) {
             // Component HMR ids name the analyzer's file; the dev server knows the module
-            source = source.replaceAll(
-              encodeURIComponent(`${emittedHmrFile}@`),
-              encodeURIComponent(`${targetHmrFile}@`),
+            source = rewriteCompiledHmrIds(
+              source,
+              emittedHmrFile,
+              targetHmrFile,
+              componentNames(compiledFile),
             );
           }
         }

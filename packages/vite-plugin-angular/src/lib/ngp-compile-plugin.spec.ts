@@ -1754,12 +1754,15 @@ export class Child {}
     expect(await requestUpdate(id)).toMatch(COMPILED_AFTER);
   });
 
-  it('rewrites relative HMR ids for custom source formats when rootDir is set', async () => {
+  it('rewrites only generated HMR ids for custom source formats when rootDir is set', async () => {
     mkdirSync(tmp, { recursive: true });
     root = normalizePath(mkdtempSync(resolve(tmp, 'ngp-hmr-format-')));
+    const literalId = encodeURIComponent('widget.tsrx.ts@Widget');
     const widgetSource = (
       label: string,
     ) => `import { Component } from '@angular/core';
+
+export const marker = ${JSON.stringify(literalId)};
 
 @Component({ selector: 'app-widget', template: '<h1>${label}</h1>' })
 export class Widget {}
@@ -1779,16 +1782,7 @@ export class Widget {}
     writeFileSync(resolve(root, 'app.ts'), "export * from './widget.tsrx';\n");
     writeFileSync(resolve(root, 'widget.tsrx'), widgetSource('Before'));
 
-    vi.stubEnv('VITEST', '');
-    vi.stubEnv('NODE_ENV', 'development');
-    const plugins = angular({
-      compilation: 'ngp',
-      jit: false,
-      disableTypeChecking: true,
-      tsconfig: resolve(root, 'tsconfig.json'),
-      liveReload: true,
-    });
-    findNgpCompileApi(plugins)!.registerSourceFormat({
+    const tsrxFormat: NgpSourceFormat = {
       name: 'tsrx',
       test: (path) => path.endsWith('.tsrx'),
       include: '**/*.tsrx',
@@ -1801,21 +1795,52 @@ export class Widget {}
           toSourceLocation: (line, column) => ({ line, column }),
         };
       },
-    });
-    server = await createServer({
-      configFile: false,
-      root,
-      logLevel: 'silent',
-      server: { middlewareMode: true, ws: false, watch: null },
-      optimizeDeps: { noDiscovery: true },
-      plugins,
-    });
+    };
 
+    vi.stubEnv('VITEST', '');
+    vi.stubEnv('NODE_ENV', 'development');
+    const createWidgetServer = async (liveReload: boolean) => {
+      const plugins = angular({
+        compilation: 'ngp',
+        jit: false,
+        disableTypeChecking: true,
+        tsconfig: resolve(root, 'tsconfig.json'),
+        liveReload,
+      });
+      findNgpCompileApi(plugins)!.registerSourceFormat(tsrxFormat);
+      return createServer({
+        configFile: false,
+        root,
+        logLevel: 'silent',
+        server: { middlewareMode: true, ws: false, watch: null },
+        optimizeDeps: { noDiscovery: true },
+        plugins,
+      });
+    };
+
+    // With HMR disabled, application literals must be left untouched.
+    server = await createWidgetServer(false);
+    const { code: nonHmrCode } =
+      (await server.transformRequest('/widget.tsrx'))!;
+    expect(nonHmrCode).toContain(`marker = "${literalId}"`);
+    await server.close();
+
+    // With HMR enabled, generated HMR ids rewrite while application literals stay intact.
+    server = await createWidgetServer(true);
     const send = vi.spyOn(server.ws, 'send');
     const { code } = (await server.transformRequest('/widget.tsrx'))!;
     const id = encodeURIComponent('widget.tsrx@Widget');
-    expect(code).toContain(id);
-    expect(code).not.toContain(encodeURIComponent('widget.tsrx.ts@Widget'));
+    expect(code).toContain(`marker = "${literalId}"`);
+    expect(code).toMatch(
+      new RegExp(
+        `const\\s+id\\s*=\\s*['"]${id}['"];\\s*function\\s+Widget_HmrLoad\\s*\\(`,
+      ),
+    );
+    expect(code).not.toMatch(
+      new RegExp(
+        `const\\s+id\\s*=\\s*['"]${literalId}['"];\\s*function\\s+Widget_HmrLoad\\s*\\(`,
+      ),
+    );
 
     const widgetFile = resolve(root, 'widget.tsrx');
     const updatedWidget = widgetSource('After');
