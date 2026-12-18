@@ -9,6 +9,8 @@ import { annotatePureInjectionTokens } from './utils/pure-injection-tokens.js';
 
 const TS_MODULE_RE = /\.[cm]?ts$/;
 const NON_CODE_QUERY_RE = /(?:^|&)(?:raw|url|inline|worker)(?:=|&|$)/;
+// The prefix of every partial declaration, as Angular's own linker check reads it.
+const PARTIAL_DECLARATION_PREFIX = 'ɵɵngDeclare';
 
 export interface BuildOptimizerPluginOptions {
   jit?: boolean;
@@ -122,8 +124,13 @@ export function buildOptimizerPlugin(
         }
 
         const angularPackage = /fesm20/.test(cleanId);
+        // A library published outside the Angular Package Format ships the same
+        // partial declarations under another path. Left unlinked, they need the
+        // JIT compiler at runtime.
+        const needsLinking =
+          !isNonCodeQuery && code.includes(PARTIAL_DECLARATION_PREFIX);
 
-        if (!angularPackage) {
+        if (!angularPackage && !needsLinking) {
           const annotated =
             isProd && !isNonCodeQuery
               ? annotatePureInjectionTokens(code, cleanId, preserveVendorMaps)
