@@ -74,4 +74,31 @@ describe('getMatchingContentFilesWithFrontMatter', () => {
     expect(byName['willkommen'].relativePath).toBe('erste-schritte');
     expect(byName['hochladen'].relativePath).toBe('assets');
   });
+
+  it('splits the extension on the last dot so dotted names are preserved', () => {
+    writeFileSync(
+      join(workspaceRoot, 'src/content/docs/post.en.md'),
+      '---\ntitle: Post\n---\n# Post',
+    );
+    writeFileSync(
+      join(workspaceRoot, 'src/content/docs/v1.2-notes.md'),
+      '---\ntitle: Notes\n---\n# Notes',
+    );
+
+    const files = getMatchingContentFilesWithFrontMatter(
+      workspaceRoot,
+      rootDir,
+      contentDir,
+    );
+
+    const byName = Object.fromEntries(files.map((f) => [f.name, f]));
+    expect(Object.keys(byName).sort()).toEqual([
+      'intro',
+      'post.en',
+      'v1.2-notes',
+    ]);
+    expect(byName['post.en'].extension).toBe('md');
+    expect(byName['v1.2-notes'].extension).toBe('md');
+    expect(byName['intro'].extension).toBe('md');
+  });
 });
