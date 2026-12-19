@@ -161,7 +161,7 @@ async function init() {
   const skipViteOverrides = fromBoolArg(argv.skipViteOverrides);
 
   const getProjectName = () =>
-    targetDir === '.' ? path.basename(path.resolve()) : (targetDir ?? '');
+    targetDir ? path.basename(path.resolve(targetDir)) : '';
 
   /** @type {PromptAnswers} */
   let result = {};
@@ -281,7 +281,7 @@ async function init() {
     syntaxHighlighter ??
     (template === 'blog' ? DEFAULT_BLOG_HIGHLIGHTER : undefined);
 
-  const root = path.join(cwd, targetDir ?? DEFAULT_TARGET_DIR);
+  const root = path.resolve(cwd, targetDir ?? DEFAULT_TARGET_DIR);
 
   if (overwrite) {
     emptyDir(root);
@@ -385,12 +385,12 @@ async function init() {
 
   if (!skipGit) {
     console.log('\nInitializing git repository:');
-    execFileSync('git', ['init', targetDir], { stdio: 'inherit' });
-    execFileSync('git', ['-C', targetDir, 'add', '.'], { stdio: 'inherit' });
+    execFileSync('git', ['init', root], { stdio: 'inherit' });
+    execFileSync('git', ['-C', root, 'add', '.'], { stdio: 'inherit' });
 
     // Can fail when the user does not have global git credentials.
     try {
-      execFileSync('git', ['-C', targetDir, 'commit', '-m', 'initial commit'], {
+      execFileSync('git', ['-C', root, 'commit', '-m', 'initial commit'], {
         stdio: 'inherit',
       });
     } catch {
