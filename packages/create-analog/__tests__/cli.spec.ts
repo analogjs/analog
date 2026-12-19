@@ -129,6 +129,16 @@ test('successfully scaffolds a project based on angular starter template', () =>
   expectTailwindScaffold();
 });
 
+test('scaffolds into an absolute target directory', () => {
+  const { stdout } = run(
+    [genPath, '--template', 'latest', '--skipTailwind', '--skip-git'],
+    { cwd: CLI_PATH },
+  );
+
+  expect(stdout).toContain(`Scaffolding project in ${genPath}`);
+  expect(readGeneratedPackageJson().name).toBe(projectName);
+});
+
 test('works with the -t alias', () => {
   const { stdout } = run(
     [projectName, '-t', 'latest', '--skipTailwind', 'false'],
