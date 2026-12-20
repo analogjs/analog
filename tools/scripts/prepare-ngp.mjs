@@ -18,7 +18,7 @@ const { build } = createRequire(require.resolve('vite/package.json'))(
   'esbuild',
 );
 
-const revision = 'ae9d1a44614ca67f0caaff5c64e1385199b2ecf1';
+const revision = '7450d550b5c02fa36f915849469bf4d785826986';
 const output = resolve('packages/vite-plugin-angular/ngp');
 const source =
   process.env.NGP_SOURCE ?? (await mkdtemp(join(tmpdir(), 'analog-ngp-')));

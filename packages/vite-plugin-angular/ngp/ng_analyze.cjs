@@ -374,6 +374,20 @@ class WasmAnalyzer {
 }
 if (Symbol.dispose) WasmAnalyzer.prototype[Symbol.dispose] = WasmAnalyzer.prototype.free;
 exports.WasmAnalyzer = WasmAnalyzer;
+
+/**
+ * Whether this build includes the built-in filesystem host (the `default-fs-host` feature).
+ *
+ * A host-only build returns `false`: it can only be constructed with `use_batching_host` and
+ * without a `host_fs`. The JavaScript loader reads this before constructing an analyzer, so a
+ * host-only build that is asked to run without an `AnalyzerHost` is reported up front.
+ * @returns {boolean}
+ */
+function supports_default_fs_host() {
+    const ret = wasm.supports_default_fs_host();
+    return ret !== 0;
+}
+exports.supports_default_fs_host = supports_default_fs_host;
 function __wbg_get_imports() {
     const import0 = {
         __proto__: null,
