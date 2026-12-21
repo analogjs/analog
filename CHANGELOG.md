@@ -1,3 +1,9 @@
+## [3.2.1-beta.11](https://github.com/analogjs/analog/compare/v3.2.1-beta.10...v3.2.1-beta.11) (2026-12-21)
+
+### Bug Fixes
+
+- **platform:** trace rxjs into the Nitro v3 server output on Node presets ([#3037](https://github.com/analogjs/analog/issues/3037)) ([1da9674](https://github.com/analogjs/analog/commit/1da9674e2de81eb6207c621a054edb76f323e806))
+
 ## [3.2.1-beta.10](https://github.com/analogjs/analog/compare/v3.2.1-beta.9...v3.2.1-beta.10) (2026-12-18)
 
 ### Bug Fixes
