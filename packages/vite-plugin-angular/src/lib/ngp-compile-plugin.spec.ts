@@ -3267,4 +3267,244 @@ export class LaterCmp {}
       await devServer.close();
     }
   });
+
+  it('detects ɵNgFieldDirective from declaration-merged interfaces in .d.ts and .ts files', async () => {
+    const projectRoot = createProject({
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: {
+          strict: true,
+          skipLibCheck: true,
+          target: 'ES2022',
+          module: 'ES2022',
+          moduleResolution: 'bundler',
+          types: [],
+        },
+        files: [
+          'src/app.ts',
+          'src/source_app.ts',
+          'src/local_field.ts',
+          'src/forms.d.ts',
+          'src/lib.d.ts',
+        ],
+        angularCompilerOptions: {
+          strictTemplates: true,
+        },
+      }),
+      'src/forms.d.ts': `import * as i0 from '@angular/core';
+declare const ɵNgFieldDirective: unique symbol;
+export declare class FormField<T> {
+  readonly formField: i0.InputSignal<T>;
+  static ɵfac: i0.ɵɵFactoryDeclaration<FormField<any>, never>;
+  static ɵdir: i0.ɵɵDirectiveDeclaration<
+    FormField<any>,
+    '[formField]',
+    never,
+    { formField: { alias: 'formField'; required: true; isSignal: true } },
+    {},
+    never,
+    never,
+    true,
+    never
+  >;
+}
+export interface FormField<T> {
+  readonly [ɵNgFieldDirective]: true;
+}
+`,
+      'src/local_field.ts': `import { Directive, input } from '@angular/core';
+export const ɵNgFieldDirective: unique symbol = Symbol();
+@Directive({ selector: '[formField]' })
+export class FormField<T> {
+  readonly formField = input.required<T>();
+}
+export interface FormField<T> {
+  readonly [ɵNgFieldDirective]: true;
+}
+`,
+      'src/lib.d.ts': `import * as i0 from '@angular/core';
+export declare class MyFieldComponent {
+  readonly value: i0.ModelSignal<string>;
+  static ɵfac: i0.ɵɵFactoryDeclaration<MyFieldComponent, never>;
+  static ɵcmp: i0.ɵɵComponentDeclaration<
+    MyFieldComponent,
+    'my-field',
+    never,
+    { value: { alias: 'value'; required: true; isSignal: true } },
+    { value: 'valueChange' },
+    never,
+    never,
+    true,
+    never
+  >;
+}
+`,
+      'src/source_app.ts': `import { Component } from '@angular/core';
+import { FormField } from './local_field';
+import { MyFieldComponent } from './lib';
+
+@Component({
+  selector: 'my-source-form',
+  imports: [FormField, MyFieldComponent],
+  template: '<my-field [formField]="name" />',
+})
+export class MySourceFormComponent {
+  name = '';
+}
+`,
+      'src/app.ts': `import { Component } from '@angular/core';
+import { FormField } from './forms';
+import { MyFieldComponent } from './lib';
+
+@Component({
+  selector: 'my-form',
+  imports: [FormField, MyFieldComponent],
+  template: '<my-field [formField]="name" />',
+})
+export class MyFormComponent {
+  name = '';
+}
+`,
+    });
+
+    const outputs = await runBuildTransform(
+      projectRoot,
+      { disableTypeChecking: true },
+      ['src/local_field.ts', 'src/source_app.ts', 'src/app.ts'],
+    );
+    const dtsFormCode = outputs.get('src/app.ts') ?? '';
+    const sourceFormCode = outputs.get('src/source_app.ts') ?? '';
+
+    expect(dtsFormCode).toContain('ɵcmp');
+    expect(dtsFormCode).not.toContain('@Component(');
+    expect(sourceFormCode).toContain('ɵcmp');
+    expect(sourceFormCode).not.toContain('@Component(');
+  });
+
+  it('parses template division after postfix increment and decrement operators', async () => {
+    const projectRoot = createProject({
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: {
+          strict: true,
+          skipLibCheck: true,
+          target: 'ES2022',
+          module: 'ES2022',
+          moduleResolution: 'bundler',
+          types: [],
+        },
+        files: ['src/app.ts'],
+      }),
+      'src/app.ts': `import { Component } from '@angular/core';
+
+@Component({
+  selector: 'app-counter',
+  template:
+    '<button (click)="total = count++ / 2">Inc</button>' +
+    '<button (click)="total = count-- / 2">Dec</button>',
+})
+export class CounterCmp {
+  count = 4;
+  total = 0;
+}
+`,
+    });
+
+    const outputs = await runBuildTransform(
+      projectRoot,
+      { disableTypeChecking: true },
+      ['src/app.ts'],
+    );
+    const code = outputs.get('src/app.ts') ?? '';
+
+    expect(code).toContain('ɵcmp');
+    expect(code).toContain('count++ / 2');
+    expect(code).toContain('count-- / 2');
+  });
+
+  it('reports NG1006, NG1005, and NG5001 decorator diagnostics with ngtsc parity', async () => {
+    const duplicateDecoratorRoot = createProject({
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: {
+          strict: true,
+          skipLibCheck: true,
+          target: 'ES2022',
+          module: 'ES2022',
+          moduleResolution: 'bundler',
+          types: [],
+        },
+        files: ['src/dup.ts'],
+      }),
+      'src/dup.ts': `import { Component } from '@angular/core';
+
+@Component({ selector: 'dup-a', template: '' })
+@Component({ selector: 'dup-b', template: '' })
+export class DupCmp {}
+`,
+    });
+
+    await expect(
+      runBuildTransform(duplicateDecoratorRoot, { disableTypeChecking: true }, [
+        'src/dup.ts',
+      ]),
+    ).rejects.toThrow(
+      /Cannot apply @Component decorator more than once on the same class/,
+    );
+
+    const hostBindingMethodRoot = createProject({
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: {
+          strict: true,
+          skipLibCheck: true,
+          target: 'ES2022',
+          module: 'ES2022',
+          moduleResolution: 'bundler',
+          types: [],
+        },
+        files: ['src/hb-method.ts'],
+      }),
+      'src/hb-method.ts': `import { Directive, HostBinding } from '@angular/core';
+
+@Directive({ selector: '[hbMethod]' })
+export class HbMethodDir {
+  @HostBinding('class.active')
+  isActive(): boolean {
+    return true;
+  }
+}
+`,
+    });
+
+    await expect(
+      runBuildTransform(hostBindingMethodRoot, { disableTypeChecking: true }, [
+        'src/hb-method.ts',
+      ]),
+    ).rejects.toThrow(/NG1005|@HostBinding/);
+
+    const hostBindingBracketRoot = createProject({
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: {
+          strict: true,
+          skipLibCheck: true,
+          target: 'ES2022',
+          module: 'ES2022',
+          moduleResolution: 'bundler',
+          types: [],
+        },
+        files: ['src/hb-bracket.ts'],
+      }),
+      'src/hb-bracket.ts': `import { Directive, HostBinding } from '@angular/core';
+
+@Directive({ selector: '[hbBracket]' })
+export class HbBracketDir {
+  @HostBinding('[class.active]')
+  isActive = true;
+}
+`,
+    });
+
+    await expect(
+      runBuildTransform(hostBindingBracketRoot, { disableTypeChecking: true }, [
+        'src/hb-bracket.ts',
+      ]),
+    ).rejects.toThrow(/NG5001|\[class\.active\]/);
+  });
 });
