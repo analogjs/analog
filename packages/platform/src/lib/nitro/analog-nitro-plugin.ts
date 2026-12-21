@@ -549,6 +549,12 @@ export function analogNitroPlugin(options: Options = {}): Plugin {
           }
         }
 
+        // Forced externals skip Nitro's tracing, so copy rxjs into the server
+        // output for deployments without node_modules, like Vercel functions.
+        if (nitro.options.node && nitro.options.noExternals !== true) {
+          (nitro.options.traceDeps ??= []).push('rxjs');
+        }
+
         nitro.hooks.hook('build:config', (_n, buildConfig) => {
           const rollupConfig: any = buildConfig.rollup ?? buildConfig.rolldown;
           if (Array.isArray(rollupConfig.plugins)) {
