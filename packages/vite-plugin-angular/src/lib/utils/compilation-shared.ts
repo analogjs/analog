@@ -84,6 +84,15 @@ export function toAngularCompilationFileReplacements(
     : undefined;
 }
 
+export function parseComponentUpdateId(encodedId: string): [string, string] {
+  const decoded = decodeURIComponent(encodedId);
+  const separatorIndex = decoded.lastIndexOf('@');
+  if (separatorIndex === -1) {
+    return [decoded, ''];
+  }
+  return [decoded.slice(0, separatorIndex), decoded.slice(separatorIndex + 1)];
+}
+
 /**
  * Map Angular's `templateUpdates` (keyed by `encodedFilePath@ClassName`)
  * back to absolute file paths with their associated HMR code and component
@@ -96,13 +105,31 @@ export function toAngularCompilationFileReplacements(
  */
 export function mapTemplateUpdatesToFiles(
   templateUpdates: ReadonlyMap<string, string> | undefined,
+  rootDirsOrResolver?:
+    | readonly string[]
+    | ((fileId: string, className: string) => string),
 ): Map<string, Map<string, string>> {
   const updatesByFile = new Map<string, Map<string, string>>();
 
   templateUpdates?.forEach((code, encodedUpdateId) => {
-    const [file, className = ''] =
-      decodeURIComponent(encodedUpdateId).split('@');
-    const resolvedFile = vite.normalizePath(resolve(process.cwd(), file));
+    const [file, className] = parseComponentUpdateId(encodedUpdateId);
+    const normalizedFile = vite.normalizePath(file);
+    let resolvedFile: string;
+    if (typeof rootDirsOrResolver === 'function') {
+      resolvedFile = rootDirsOrResolver(normalizedFile, className);
+    } else if (isAbsolute(normalizedFile)) {
+      resolvedFile = normalizedFile;
+    } else if (rootDirsOrResolver?.length) {
+      const matchedDir =
+        rootDirsOrResolver.length > 1
+          ? (rootDirsOrResolver.find((dir) =>
+              existsSync(resolve(dir, normalizedFile)),
+            ) ?? rootDirsOrResolver[0])
+          : rootDirsOrResolver[0];
+      resolvedFile = vite.normalizePath(resolve(matchedDir, normalizedFile));
+    } else {
+      resolvedFile = vite.normalizePath(resolve(process.cwd(), normalizedFile));
+    }
 
     let fileUpdates = updatesByFile.get(resolvedFile);
     if (!fileUpdates) {

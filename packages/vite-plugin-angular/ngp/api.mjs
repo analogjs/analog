@@ -14,6 +14,9 @@ var __export = (target, all) => {
 };
 
 // packages/compiler-cli/preprocessor/src/types.ts
+function isAbsolutePosixOrWindowsPath(p) {
+  return p.startsWith("/") || /^[a-zA-Z]:[\\/]/.test(p);
+}
 function isVirtualModuleRef(ref) {
   return typeof ref !== "string" && ref.idKind === "virtual";
 }
@@ -44,7 +47,12 @@ var init_types = __esm({
 // packages/compiler-cli/preprocessor/src/analyzer_wasm.ts
 var analyzer_wasm_exports = {};
 __export(analyzer_wasm_exports, {
-  WasmAnalyzer: () => WasmAnalyzer
+  WasmAnalyzer: () => WasmAnalyzer,
+  normalizeLoadResult: () => normalizeLoadResult,
+  normalizeResolveResult: () => normalizeResolveResult,
+  normalizeResourceResolveResult: () => normalizeResourceResolveResult,
+  resolveResourcesViaResolveFallback: () => resolveResourcesViaResolveFallback,
+  settleHostSubBatch: () => settleHostSubBatch
 });
 function invalidModuleFormat(format) {
   if (format === void 0 || format === null || MODULE_FORMATS.has(format)) {
@@ -1060,6 +1068,11 @@ function describeExports(mod) {
   const keys = Object.keys(mod);
   return keys.length > 0 ? `exports: ${keys.join(", ")}` : "module has no exports";
 }
+function supportsDefaultFsHost(mod) {
+  const glue = mod;
+  const probe = glue.supportsDefaultFsHost ?? glue.supports_default_fs_host;
+  return typeof probe === "function" ? probe() : true;
+}
 async function constructNative(spec, options) {
   const mod = requireFromHere(spec);
   const Analyzer = mod?.Analyzer;
@@ -1096,6 +1109,11 @@ async function constructWasm(spec, options) {
       inner2.free();
       throw error;
     }
+  }
+  if (!supportsDefaultFsHost(mod)) {
+    throw new Error(
+      `'${spec}' is a host-only engine build with no built-in filesystem host; pass an AnalyzerHost through the 'host' option`
+    );
   }
   let hostFs = options.hostFs;
   if (hostFs === void 0) {
@@ -7373,6 +7391,19 @@ function hasI18nAttrs(node) {
 }
 function icuFromI18nMessage(message) {
   return message.nodes[0];
+}
+function getMessageSourceSpan(message) {
+  if (message.nodes.length === 0) {
+    return null;
+  }
+  const startNode = message.nodes[0];
+  const endNode = message.nodes[message.nodes.length - 1];
+  return new ParseSourceSpan(
+    startNode.sourceSpan.fullStart,
+    endNode.sourceSpan.end,
+    startNode.sourceSpan.fullStart,
+    startNode.sourceSpan.details
+  );
 }
 function formatI18nPlaceholderNamesInMap(params = {}, useCamelCase) {
   const _params = {};
@@ -19099,16 +19130,23 @@ var _Scanner = class {
     return newOperatorToken(start, this.index, operator);
   }
   isStartOfRegex() {
-    if (this.tokens.length === 0) {
+    let i = this.tokens.length - 1;
+    while (i >= 0 && (this.tokens[i].isOperator("!") || this.tokens[i].isOperator("++") || this.tokens[i].isOperator("--"))) {
+      i--;
+    }
+    if (i < 0) {
       return true;
     }
-    const prevToken = this.tokens[this.tokens.length - 1];
-    if (prevToken.isOperator("!")) {
-      const beforePrevToken = this.tokens.length > 1 ? this.tokens[this.tokens.length - 2] : null;
-      const isNegation = beforePrevToken === null || beforePrevToken.type !== 1 /* Identifier */ && !beforePrevToken.isCharacter($RPAREN) && !beforePrevToken.isCharacter($RBRACKET);
-      return isNegation;
+    const prevToken = this.tokens[i];
+    if (prevToken.type === 3 /* Keyword */) {
+      const beforeKeyword = i > 0 ? this.tokens[i - 1] : null;
+      const isPropertyRead = beforeKeyword !== null && (beforeKeyword.isCharacter($PERIOD) || beforeKeyword.isOperator("?."));
+      if (isPropertyRead) {
+        return false;
+      }
+      return !prevToken.isKeywordThis() && !prevToken.isKeywordNull() && !prevToken.isKeywordUndefined() && !prevToken.isKeywordTrue() && !prevToken.isKeywordFalse();
     }
-    return prevToken.type === 5 /* Operator */ || prevToken.isCharacter($LPAREN) || prevToken.isCharacter($LBRACKET) || prevToken.isCharacter($COMMA) || prevToken.isCharacter($COLON);
+    return prevToken.type === 5 /* Operator */ && !prevToken.isOperator("?.") || prevToken.isCharacter($LPAREN) || prevToken.isCharacter($LBRACKET) || prevToken.isCharacter($COMMA) || prevToken.isCharacter($COLON) || prevToken.isCharacter($SEMICOLON);
   }
   scanRegex(tokenStart) {
     this.advance();
@@ -22183,14 +22221,16 @@ function createGoogleGetMsgStatements(variable2, message, closureVar, placeholde
       })
     );
   }
+  const sourceSpan = getMessageSourceSpan(message);
   const googGetMsgStmt = new DeclareVarStmt(
     closureVar.name,
-    variable("goog").prop("getMsg").callFn(args, null, void 0, [
+    variable("goog").prop("getMsg").callFn(args, sourceSpan, void 0, [
       tsIgnoreComment()
       // `goog` might not be available externally.
     ]),
     INFERRED_TYPE,
-    1 /* Final */
+    1 /* Final */,
+    sourceSpan
   );
   googGetMsgStmt.addLeadingComment(i18nMetaToJSDoc(message));
   const i18nAssignmentStmt = new ExpressionStatement(variable2.set(closureVar));
@@ -22230,7 +22270,7 @@ function serializeI18nMessageForGetMsg(message) {
 // packages/compiler/src/render3/view/i18n/localize_utils.ts
 function createLocalizeStatements(variable2, message, params) {
   const { messageParts, placeHolders } = serializeI18nMessageForLocalize(message);
-  const sourceSpan = getSourceSpan(message);
+  const sourceSpan = getMessageSourceSpan(message);
   const expressions = placeHolders.map((ph) => params[ph.text]);
   const localizedString2 = localizedString(
     message,
@@ -22314,16 +22354,6 @@ function serializeI18nMessageForLocalize(message) {
   const serializerVisitor3 = new LocalizeSerializerVisitor(message.placeholderToMessage, pieces);
   message.nodes.forEach((node) => node.visit(serializerVisitor3));
   return processMessagePieces(pieces);
-}
-function getSourceSpan(message) {
-  const startNode = message.nodes[0];
-  const endNode = message.nodes[message.nodes.length - 1];
-  return new ParseSourceSpan(
-    startNode.sourceSpan.fullStart,
-    endNode.sourceSpan.end,
-    startNode.sourceSpan.fullStart,
-    startNode.sourceSpan.details
-  );
 }
 function processMessagePieces(pieces) {
   const messageParts = [];
@@ -35933,8 +35963,8 @@ var TcbNativeFieldOp = class extends TcbOp {
    * itself (`f().value`), which allows either:
    * - non-distributive covariant checks (e.g. `(() => string) | (() => number | null)` for
    *   `<select>`, which accepts subtypes of either branch while rejecting mixed unions), or
-   * - invariant checks (e.g. `{ (): string; set: (v: string) => void } | ...` for
-   *   `<input type="text">`).
+   * - invariant checks (e.g. `{ (): string; set: (v: string) => void; } | ...` for
+   *   `<input>` elements that support multiple model types including nullable ones).
    */
   getExpectedTypeFromDomNode(node) {
     if (node.name === "textarea") {
@@ -35954,6 +35984,8 @@ var TcbNativeFieldOp = class extends TcbOp {
         return { type: "boolean", checkSignal: false };
       case "radio":
         return { type: "string", checkSignal: false };
+      // TODO(v23): Enable invariant nullable type checks in 3p as well.
+      // 3p-only-start
       case "number":
       case "range":
       case "datetime-local":
@@ -35969,11 +36001,20 @@ var TcbNativeFieldOp = class extends TcbOp {
     }
     if (this.inputType === "text" || this.inputType === null) {
       return {
-        type: "{ (): string; set: (v: string) => void; } | { (): number | null; set: (v: number | null) => void; }",
+        type: this.getInvariantUnionType(["string", "number | null"]),
         checkSignal: true
       };
     }
     return { type: "string", checkSignal: false };
+  }
+  /**
+   * Builds a union of invariant structural signal types for `<input>` elements that support
+   * multiple model types (including nullable ones). `WritableSignal<T>` is invariant in `T`, so
+   * assigning it to a union of structural types gives exact type matching (e.g. rejecting
+   * `Field<number>` or `Field<Date>` when clearing the input writes `null`).
+   */
+  getInvariantUnionType(types) {
+    return types.map((type) => `{ (): ${type}; set: (v: ${type}) => void; }`).join(" | ");
   }
   getUnsupportedType() {
     return "never";
@@ -39061,7 +39102,17 @@ var EmitterVisitor = class extends AbstractEmitterVisitor {
     }
   }
   visitDeclareVarStmt(stmt, ctx) {
-    super.visitDeclareVarStmt(stmt, ctx);
+    withSpan(ctx, stmt.sourceSpan, () => {
+      const varKind = stmt.hasModifier(output_ast_exports.StmtModifier.Final) ? "const" : "let";
+      this.printLeadingComments(stmt, ctx);
+      ctx.print(stmt, `${varKind} ${stmt.name}`);
+      stmt.type?.visitType(this, ctx);
+      if (stmt.value) {
+        ctx.print(stmt, " = ");
+        stmt.value.visitExpression(this, ctx);
+      }
+    });
+    ctx.println(stmt, ";");
     if (stmt.hasModifier(output_ast_exports.StmtModifier.Final)) {
       this.constVariableNames.add(stmt.name);
     }
@@ -39372,7 +39423,7 @@ function requiresInlineDeclaration(meta) {
   if (!meta) return false;
   return meta.isExported === false || meta.hasNonExportedBounds === true;
 }
-function requiresInlineTypeCheckBlock(target, boundTarget, localClasses) {
+function requiresInlineTypeCheckBlock(target, boundTarget, localClasses, filePath, localClassesByNameSpan) {
   if (requiresInlineDeclaration(target.classMeta)) {
     return true;
   }
@@ -39385,7 +39436,7 @@ function requiresInlineTypeCheckBlock(target, boundTarget, localClasses) {
     }
   }
   for (const dir of boundTarget.getUsedDirectives()) {
-    const dirClass = localClasses.get(dir.name);
+    const dirClass = (filePath !== void 0 && dir.ref.nodeFilePath === filePath && dir.ref.nodeNameSpan !== void 0 ? localClassesByNameSpan?.get(dir.ref.nodeNameSpan.start) : void 0) ?? localClasses.get(dir.name);
     if (!dirClass && dir.ref.isLocal && dir.ref.moduleName === null) {
       return true;
     }
@@ -39858,6 +39909,9 @@ function buildPipeRegistry(declarations) {
 function makeClassKey(className, spanStart) {
   return `${className ?? ""}@${spanStart}`;
 }
+function isLocalDeclaration(decl, className, nameSpan) {
+  return !!className && decl.name === className && decl.ref.localAlias === className && decl.ref.consumerImport == null && (nameSpan == null || decl.nameSpan.start === nameSpan.start);
+}
 function createForeignComponentMatcher(foreignImports) {
   if (!foreignImports || foreignImports.length === 0) {
     return null;
@@ -39885,6 +39939,33 @@ function stripIife(expr) {
     return fn2.statements;
   }
   return [expr.toStmt()];
+}
+
+// packages/compiler-cli/preprocessor/src/diagnostic.ts
+var HOST_ERROR_CODE = 9900;
+function isHostLoadFailure(fileResult) {
+  return fileResult.format === void 0 && (fileResult.diagnostics?.some((d) => d.code === HOST_ERROR_CODE && d.span === void 0) ?? false);
+}
+var ERROR_DETAILS_PAGE_BASE_URL = (() => {
+  const full = VERSION2.full;
+  const isPreRelease = full.includes("-next") || full.includes("-rc") || full === "0.0.0-PLACEHOLDER";
+  const prefix = isPreRelease ? "next" : `v${VERSION2.major}`;
+  return `https://${prefix}.angular.dev/errors`;
+})();
+function withErrorGuide(diag) {
+  if (ErrorCode[-Math.abs(diag.code)] === void 0) {
+    return diag;
+  }
+  const details = `Find more at ${ERROR_DETAILS_PAGE_BASE_URL}/NG${diag.code}`;
+  const message = diag.messageText;
+  if (message === "") {
+    return { ...diag, messageText: details };
+  }
+  const separator = /[.,;!?\n]$/.test(message) ? " " : ". ";
+  return { ...diag, messageText: `${message}${separator}${details}` };
+}
+function flattenNgDiagnosticMessage(diag) {
+  return [diag.messageText, ...diag.next ?? []].join("\n  ");
 }
 
 // packages/compiler-cli/preprocessor/src/compiler_options.ts
@@ -40192,29 +40273,6 @@ function findParsedTemplate(templatesByClass, id) {
     }
   }
   return null;
-}
-
-// packages/compiler-cli/preprocessor/src/diagnostic.ts
-var ERROR_DETAILS_PAGE_BASE_URL = (() => {
-  const full = VERSION2.full;
-  const isPreRelease = full.includes("-next") || full.includes("-rc") || full === "0.0.0-PLACEHOLDER";
-  const prefix = isPreRelease ? "next" : `v${VERSION2.major}`;
-  return `https://${prefix}.angular.dev/errors`;
-})();
-function withErrorGuide(diag) {
-  if (ErrorCode[-Math.abs(diag.code)] === void 0) {
-    return diag;
-  }
-  const details = `Find more at ${ERROR_DETAILS_PAGE_BASE_URL}/NG${diag.code}`;
-  const message = diag.messageText;
-  if (message === "") {
-    return { ...diag, messageText: details };
-  }
-  const separator = /[.,;!?\n]$/.test(message) ? " " : ". ";
-  return { ...diag, messageText: `${message}${separator}${details}` };
-}
-function flattenNgDiagnosticMessage(diag) {
-  return [diag.messageText, ...diag.next ?? []].join("\n  ");
 }
 
 // packages/compiler-cli/preprocessor/src/processed_file_cache.ts
@@ -40597,7 +40655,7 @@ function resolveHostDirectives(resolvedHostDirectives, filePath, requiresInline 
   for (const hd of resolvedHostDirectives) {
     const hostDecl = hd.directive;
     const hostDeclPath = hostDecl.filePath || filePath;
-    const hostKey = `${hostDeclPath}#${hostDecl.name}`;
+    const hostKey = `${hostDeclPath}#${hostDecl.name}#${hostDecl.nameSpan.start}`;
     if (ancestors.has(hostKey)) {
       continue;
     }
@@ -40635,7 +40693,7 @@ function adaptTcbInput(target, typeCheckId, filePath, config, requiresInline = f
   const declarations = isStandalone && target.ownDeclaration ? [
     target.ownDeclaration,
     ...target.declarations.filter(
-      (d) => !(d.name === target.ownDeclaration.name && d.ref.localAlias === target.ownDeclaration.name && d.ref.consumerImport == null)
+      (d) => !isLocalDeclaration(d, target.ownDeclaration.name, target.ownDeclaration.nameSpan)
     )
   ] : target.declarations;
   const matcher = new SelectorMatcher();
@@ -40808,7 +40866,7 @@ function declarationToMetadata(decl, filePath, requiresInline = false, content, 
   const meta = {
     matchSource: 0 /* Selector */,
     ref: {
-      key: decl.ref.typecheckImport ? `${decl.ref.typecheckImport.specifier}#${symbolName}` : `${filePath}#${symbolName}`,
+      key: decl.ref.typecheckImport ? `${decl.ref.typecheckImport.specifier}#${symbolName}` : `${filePath}#${symbolName}#${decl.nameSpan.start}`,
       name: symbolName,
       moduleName,
       isLocal,
@@ -41431,41 +41489,104 @@ function getHmrUpdateDeclaration(compilationResults, constantStatements, meta, f
 }
 
 // packages/compiler-cli/preprocessor/src/output_source_map.ts
+init_types();
 import { SourceMap } from "magic-string";
+function sourceMapNaming(filePath, virtualSources, { file, source }) {
+  const relativize = (url) => file ? relativeToFileDirectory(file, url) : url;
+  const nameOf = (url) => virtualSources.has(url) ? url : relativize(url);
+  const ownName = source !== void 0 ? relativize(source) : nameOf(filePath);
+  return {
+    file: file ? file.split(/[/\\]/).pop() : void 0,
+    sourceName: (url) => url === filePath ? ownName : nameOf(url)
+  };
+}
+function splitNormalizedPath(p) {
+  const normalized = p.replace(/\\/g, "/");
+  let root = "";
+  let rest = normalized;
+  if (isAbsolutePosixOrWindowsPath(normalized)) {
+    if (normalized.startsWith("/")) {
+      root = "/";
+      rest = normalized.slice(1);
+    } else {
+      root = normalized.slice(0, 2).toUpperCase();
+      rest = normalized.slice(3);
+    }
+  }
+  const parts = [];
+  for (const segment of rest.split("/")) {
+    if (segment === "" || segment === ".") {
+      continue;
+    }
+    if (segment === ".." && parts.length > 0 && parts[parts.length - 1] !== "..") {
+      parts.pop();
+    } else if (segment !== ".." || root === "") {
+      parts.push(segment);
+    }
+  }
+  return { root, parts };
+}
+function relativeToFileDirectory(file, url) {
+  const from = splitNormalizedPath(file);
+  const to = splitNormalizedPath(url);
+  if (from.root !== to.root) {
+    return url;
+  }
+  from.parts.pop();
+  let common = 0;
+  while (common < from.parts.length && common < to.parts.length && from.parts[common] === to.parts[common]) {
+    common++;
+  }
+  if (from.parts[common] === "..") {
+    return url;
+  }
+  return [...from.parts.slice(common).map(() => ".."), ...to.parts.slice(common)].join("/");
+}
+function generateUnprocessedSourceMap(s, filePath, options = {}) {
+  const naming = sourceMapNaming(filePath, /* @__PURE__ */ new Set(), options);
+  const decoded = s.generateDecodedMap({
+    includeContent: options.includeContent,
+    // Disable high resolution source maps, because they use a lot of memory.
+    hires: "boundary"
+  });
+  return new SourceMap({ ...decoded, file: naming.file, sources: [naming.sourceName(filePath)] });
+}
 var OutputSourceMapBuilder = class {
-  constructor(s, printer, filePath, content) {
+  constructor(s, printer, filePath, content, virtualSources) {
     this.s = s;
     this.printer = printer;
     this.filePath = filePath;
     this.content = content;
+    this.virtualSources = virtualSources;
   }
   s;
   printer;
   filePath;
   content;
+  virtualSources;
   insertions = [];
-  appendLeft(position, text2) {
+  appendLeft(position, text2, snippets = this.printer.takePendingSnippets()) {
     this.s.appendLeft(position, text2);
-    this.record(position, "left", text2);
+    this.record(position, "left", text2, snippets);
   }
-  appendRight(position, text2) {
+  appendRight(position, text2, snippets = this.printer.takePendingSnippets()) {
     this.s.appendRight(position, text2);
-    this.record(position, "right", text2);
+    this.record(position, "right", text2, snippets);
   }
   /** Generates the source map of `s.toString()`. */
   generateMap(options = {}) {
     const output = this.s.toString();
-    const sourceName = options.source ?? this.filePath;
+    const naming = sourceMapNaming(this.filePath, this.virtualSources, options);
     const decoded = this.s.generateDecodedMap({
-      ...options,
+      includeContent: options.includeContent,
       // Disable high resolution source maps, because they use a lot of memory.
       hires: "boundary"
     });
-    const sources = [...decoded.sources];
+    const sources = [naming.sourceName(this.filePath)];
     const sourcesContent = decoded.sourcesContent === void 0 ? void 0 : [...decoded.sourcesContent];
     const mappings = decoded.mappings;
     const sourceIndex = (url, content) => {
-      const name = url === this.filePath ? sourceName : url;
+      const name = naming.sourceName(url);
       let index = sources.indexOf(name);
       if (index === -1) {
         index = sources.push(name) - 1;
@@ -41513,17 +41634,17 @@ var OutputSourceMapBuilder = class {
       mappings[line] = deduped;
     }
     return new SourceMap({
-      file: decoded.file,
+      file: naming.file,
       sources,
       sourcesContent,
       names: decoded.names,
       mappings
     });
   }
-  record(position, side, text2) {
+  record(position, side, text2, pendingSnippets) {
     const snippets = [];
     let cursor = 0;
-    for (const snippet of this.printer.takePendingSnippets()) {
+    for (const snippet of pendingSnippets) {
       let offset = text2.indexOf(snippet.text, cursor);
       if (offset === -1) {
         offset = text2.indexOf(snippet.text);
@@ -43320,8 +43441,14 @@ function buildTypeCheckingConfig(options = {}, enableTemplateTypeChecker = false
       allowSignalsInTwoWayBindings: true,
       allowDomEventAssertion: true,
       checkUnclaimedEventNames: false,
+      // 3p-only
+      // g3-only checkUnclaimedEventNames: true,
       checkUnknownElements: false,
+      // 3p-only
+      // g3-only checkUnknownElements: true,
       checkTypeOfNgTemplateBindings: false
+      // 3p-only
+      // g3-only checkTypeOfNgTemplateBindings: true,
     };
   } else {
     typeCheckingConfig = {
@@ -43354,6 +43481,8 @@ function buildTypeCheckingConfig(options = {}, enableTemplateTypeChecker = false
       checkUnclaimedEventNames: false,
       checkUnknownElements: false,
       checkTypeOfNgTemplateBindings: false
+      // 3p-only
+      // g3-only checkTypeOfNgTemplateBindings: true,
     };
   }
   if (options.strictInputTypes !== void 0) {
@@ -43620,13 +43749,24 @@ var TcbEnvironmentImpl = class {
 function prepareTcbTargets(filePath, tcbTargets, content, config, classes, tracer = NOOP_TRACER) {
   if (tcbTargets.length === 0) return null;
   const localClasses = /* @__PURE__ */ new Map();
+  const localClassesByNameSpan = /* @__PURE__ */ new Map();
+  const registerLocalClass = (cls) => {
+    if (cls.className) {
+      if (cls.isExported || !localClasses.get(cls.className)?.isExported) {
+        localClasses.set(cls.className, cls);
+      }
+    }
+    if (cls.nameSpan) {
+      localClassesByNameSpan.set(cls.nameSpan.start, cls);
+    }
+  };
   if (classes) {
     for (const cls of classes) {
-      if (cls.className) localClasses.set(cls.className, cls);
+      registerLocalClass(cls);
     }
   } else {
     for (const target of tcbTargets) {
-      if (target.className) localClasses.set(target.className, target.classMeta);
+      registerLocalClass(target.classMeta);
     }
   }
   let requiresInline = tcbTargets.some((target) => requiresInlineDeclaration(target.classMeta));
@@ -43645,7 +43785,13 @@ function prepareTcbTargets(filePath, tcbTargets, content, config, classes, trace
       tracer
     );
     intermediateTargets.push({ comp, typeCheckId, ...adapted, adaptedWithInline });
-    if (!requiresInline && requiresInlineTypeCheckBlock(comp, adapted.tcbMeta.boundTarget, localClasses)) {
+    if (!requiresInline && requiresInlineTypeCheckBlock(
+      comp,
+      adapted.tcbMeta.boundTarget,
+      localClasses,
+      filePath,
+      localClassesByNameSpan
+    )) {
       requiresInline = true;
     }
   }
@@ -43800,14 +43946,10 @@ var DeclarationListEmitMode = {
 var DeferBlockDepsEmitMode = { PerBlock: 0, PerComponent: 1 };
 var R3NgModuleMetadataKind2 = { Global: 0, Local: 1, Isolated: 2 };
 var R3SelectorScopeMode2 = { Inline: 0, SideEffect: 1, Omit: 2 };
-function unprocessedFile(s) {
+function unprocessedFile(s, filePath) {
   return {
     magicString: s,
-    generateSourceMap: (options = {}) => s.generateMap({
-      ...options,
-      // Disable high resolution source maps, because they use a lot of memory.
-      hires: "boundary"
-    })
+    generateSourceMap: (options) => generateUnprocessedSourceMap(s, filePath, options)
   };
 }
 async function buildTcbTargets(filePath, content, classes, templatesByClass, options = {}, tcbConfig, dependencies, tracer) {
@@ -43922,7 +44064,7 @@ function mapDeps(deps, content, guards = []) {
 async function processFile(rawCtx, filePath, content, metadata, chunkContext, fileId = 0) {
   const result = metadata || await rawCtx.analyzer.getMetadataForFile(filePath);
   if (!result) {
-    return unprocessedFile(new MagicString3(content));
+    return unprocessedFile(new MagicString3(content), filePath);
   }
   const { parsedTemplates: templatesByClass } = getOrCreateFileAnalysis(rawCtx.fileCache, filePath);
   const resourceMap = /* @__PURE__ */ new Map();
@@ -43958,6 +44100,14 @@ async function processFile(rawCtx, filePath, content, metadata, chunkContext, fi
     metadataMap: chunkContext?.metadataMap || rawCtx.metadataMap || /* @__PURE__ */ new Map(),
     eagerlyUsedDeclarations: chunkContext?.eagerlyUsedDeclarations || /* @__PURE__ */ new Map()
   };
+  const { byClass: transformedStylesByClass, dependencies: stylesheetDependencies } = ctx.transformStylesheet ? await transformFileStyles(
+    ctx.transformStylesheet,
+    ctx,
+    filePath,
+    result.classes,
+    templatesByClass,
+    resourceMap
+  ) : { byClass: void 0, dependencies: [] };
   const s = new MagicString3(content);
   const fileDiagnostics = [
     ...chunkContext?.cycleDiagnostics?.get(filePath) ?? []
@@ -43970,7 +44120,16 @@ async function processFile(rawCtx, filePath, content, metadata, chunkContext, fi
     namespaceAliasConflicts: new Set(result.namespaceAliasConflicts),
     format: result.format
   });
-  const out = new OutputSourceMapBuilder(s, printer, filePath, content);
+  const virtualSources = /* @__PURE__ */ new Set();
+  if (result.idKind === "virtual") {
+    virtualSources.add(filePath);
+  }
+  for (const { component } of classes) {
+    if (component?.templateUrl?.idKind === "virtual") {
+      virtualSources.add(component.templateUrl.resolvedPath);
+    }
+  }
+  const out = new OutputSourceMapBuilder(s, printer, filePath, content, virtualSources);
   const generateSourceMap = (options) => out.generateMap(options);
   if (!ctx.emitDeclarationOnly) {
     insertSignalDebugNames(s, result.signalDebugNames, printer.emitTypes);
@@ -44002,6 +44161,7 @@ async function processFile(rawCtx, filePath, content, metadata, chunkContext, fi
     filePath,
     content,
     readResource: resourceMap,
+    transformedStylesByClass,
     s,
     result,
     printer,
@@ -44041,8 +44201,123 @@ async function processFile(rawCtx, filePath, content, metadata, chunkContext, fi
     hmrUpdateModule,
     referencedStyleFiles: referencedStyleFiles.length > 0 ? referencedStyleFiles : void 0,
     referencedVirtualStyleFiles: referencedVirtualStyleFiles.length > 0 ? referencedVirtualStyleFiles : void 0,
+    stylesheetDependencies: stylesheetDependencies.length > 0 ? stylesheetDependencies : void 0,
     hasUnresolvedStyleLinks: file.hasUnresolvedStyleLinks || void 0
   };
+}
+function describeStylesheet(context) {
+  switch (context.origin) {
+    case "external":
+      return `stylesheet '${context.id}'`;
+    case "component":
+      return `@Component.styles[${context.index}]`;
+    case "template":
+      return `template <style> block ${context.index} in '${context.containingFile}'`;
+  }
+}
+async function transformFileStyles(transformStylesheet, ctx, filePath, classes, templatesByClass, resourceMap) {
+  const byClass = /* @__PURE__ */ new Map();
+  const dependencies = /* @__PURE__ */ new Set();
+  const externalRuntimeStyles = !!ctx.externalRuntimeStyles;
+  const tasks = [];
+  for (const classMeta of classes) {
+    const { className, component, directive, ngModule } = classMeta;
+    if (!component || !className) {
+      continue;
+    }
+    if (ctx.hmrUpdateTarget !== void 0 && className !== ctx.hmrUpdateTarget) {
+      continue;
+    }
+    if (component.isJit || directive?.isJit || ngModule?.isJit) {
+      continue;
+    }
+    if (ctx.cyclicClasses.has(`${filePath}#${className}`)) {
+      continue;
+    }
+    const parsed = templatesByClass.get(makeClassKey(className, classMeta.span.start));
+    if (!parsed || parsed.errors && parsed.errors.length > 0) {
+      continue;
+    }
+    const templateContainingFile = component.templateUrl?.resolvedPath || filePath;
+    const styles = [];
+    const enqueue = (code, context) => {
+      const slot = styles.push(code) - 1;
+      tasks.push(
+        (async () => {
+          let transformed;
+          try {
+            transformed = await transformStylesheet(code, context);
+          } catch (e) {
+            const reason = e instanceof Error ? e.message : String(e);
+            throw new Error(
+              `Failed to transform ${describeStylesheet(context)} for '${context.className}': ${reason}`,
+              { cause: e }
+            );
+          }
+          if (transformed === null) {
+            return;
+          }
+          for (const dep of transformed.dependencies ?? []) {
+            dependencies.add(dep);
+          }
+          styles[slot] = transformed.code;
+        })()
+      );
+    };
+    if (!externalRuntimeStyles && component.stylesFromUrls?.length) {
+      const loadedStyleUrls = (component.styleUrls ?? []).filter((u) => !u.isMissing);
+      for (let i = 0; i < component.stylesFromUrls.length; i++) {
+        const urlMeta = loadedStyleUrls[i];
+        enqueue(component.stylesFromUrls[i], {
+          origin: "external",
+          id: urlMeta.resolvedPath,
+          idKind: urlMeta.idKind ?? "path",
+          containingFile: filePath,
+          className
+        });
+      }
+    }
+    if (!externalRuntimeStyles) {
+      for (const styleUrl of parsed.styleUrls) {
+        const resource = resourceMap.get(styleUrl) ?? null;
+        if (resource?.error !== void 0 || resource?.content == null) {
+          continue;
+        }
+        enqueue(resource.content, {
+          origin: "external",
+          id: resource.resolvedPath,
+          idKind: resource.idKind ?? "path",
+          containingFile: templateContainingFile,
+          className
+        });
+      }
+    }
+    if (component.styles?.length) {
+      for (let i = 0; i < component.styles.length; i++) {
+        enqueue(component.styles[i], {
+          origin: "component",
+          containingFile: filePath,
+          className,
+          index: i
+        });
+      }
+    }
+    for (let i = 0; i < parsed.styles.length; i++) {
+      enqueue(parsed.styles[i], {
+        origin: "template",
+        containingFile: templateContainingFile,
+        className,
+        index: i
+      });
+    }
+    if (styles.length > 0) {
+      byClass.set(classMeta, styles);
+    }
+  }
+  if (tasks.length > 0) {
+    await Promise.all(tasks);
+  }
+  return { byClass, dependencies: Array.from(dependencies) };
 }
 function compileClasses(file) {
   const {
@@ -44050,6 +44325,7 @@ function compileClasses(file) {
     filePath,
     content,
     readResource,
+    transformedStylesByClass,
     s,
     result,
     printer,
@@ -44240,13 +44516,16 @@ function compileClasses(file) {
         changeDetectionValue = component.changeDetectionValue ?? null;
       }
       const externalRuntimeStyles = !!ctx.externalRuntimeStyles;
-      const allStyles = [];
+      const transformedStyles = transformedStylesByClass?.get(classMeta);
+      const allStyles = transformedStyles ?? [];
       const externalStyles = [];
       if (externalRuntimeStyles) {
         for (const styleUrl of component.styleUrls ?? []) {
-          externalStyles.push(styleUrl.resolvedPath);
+          if (styleUrl.resolvedPath) {
+            externalStyles.push(styleUrl.resolvedPath);
+          }
         }
-      } else if (component.stylesFromUrls) {
+      } else if (!transformedStyles && component.stylesFromUrls) {
         allStyles.push(...component.stylesFromUrls);
       }
       const parsed = getOrParseComponentTemplate(
@@ -44303,18 +44582,33 @@ function compileClasses(file) {
       }
       for (const styleUrl of parsed.styleUrls) {
         const resource = readResource.get(styleUrl) ?? null;
-        if (resource !== null) {
+        if (resource !== null && resource.resolvedPath) {
           referencedStyleFiles.push(resource.resolvedPath);
           if (resource.idKind === "virtual") {
             referencedVirtualStyleFiles.push(resource.resolvedPath);
           }
         }
-        if (externalRuntimeStyles && resource !== null) {
+        if (externalRuntimeStyles && resource !== null && resource.resolvedPath) {
           externalStyles.push(resource.resolvedPath);
           continue;
         }
+        if (resource?.error !== void 0) {
+          file.hasUnresolvedStyleLinks = true;
+          const span2 = component.templateUrlSpan ?? component.templateSpan;
+          const verb = resource.resolvedPath ? "load" : "resolve";
+          fileDiagnostics.push({
+            category: 1,
+            code: HOST_ERROR_CODE,
+            messageText: `Failed to ${verb} stylesheet '${styleUrl}': ${resource.error}`,
+            filePath,
+            span: span2 ? { start: span2.start, end: span2.end } : void 0
+          });
+          continue;
+        }
         if (resource?.content != null) {
-          allStyles.push(resource.content);
+          if (!transformedStyles) {
+            allStyles.push(resource.content);
+          }
         } else {
           file.hasUnresolvedStyleLinks = true;
           const span2 = component.templateUrlSpan ?? component.templateSpan;
@@ -44327,10 +44621,12 @@ function compileClasses(file) {
           });
         }
       }
-      if (component.styles) {
-        allStyles.push(...component.styles);
+      if (!transformedStyles) {
+        if (component.styles) {
+          allStyles.push(...component.styles);
+        }
+        allStyles.push(...parsed.styles);
       }
-      allStyles.push(...parsed.styles);
       const hasStyleField = component.styleUrls != null || component.styles != null;
       const hasTemplateUrl = component.templateUrl != null;
       decoratorsToEmit.push({
@@ -44350,7 +44646,7 @@ function compileClasses(file) {
       const standaloneImportMayBeForwardDeclared = standalone && !skipPoisonedScope && (resolvedDeclarations ?? []).some((d) => !!d.isForwardRef);
       if (standalone && !skipPoisonedScope) {
         filteredDeclarations = filteredDeclarations.filter(
-          (d) => !(d.name === className && d.ref.localAlias === className && d.ref.consumerImport == null)
+          (d) => !isLocalDeclaration(d, className, classMeta.nameSpan)
         );
         filteredDeclarations.unshift(
           metadataToDeclaration(component, classMeta, "component", parsed.ngContentSelectors)
@@ -44390,7 +44686,7 @@ function compileClasses(file) {
       const eagerlyUsedPipes = new Set(bound.getEagerlyUsedPipes());
       if (ctx.enableHmr) {
         for (const decl of filteredDeclarations) {
-          if (decl.name === className && decl.ref.localAlias === className && decl.ref.consumerImport == null && decl.declarationType === "component") {
+          if (decl.declarationType === "component" && isLocalDeclaration(decl, className, classMeta.nameSpan)) {
             continue;
           }
           if (decl.isExplicitlyDeferred) {
@@ -44754,12 +45050,7 @@ function compileClasses(file) {
           });
         }
       }
-      const isExpressionForwardReference = (d) => {
-        if (className && d.name === className && d.ref.localAlias === className && d.ref.consumerImport == null) {
-          return false;
-        }
-        return !!d.isForwardRef;
-      };
+      const isExpressionForwardReference = (d) => !isLocalDeclaration(d, className, classMeta.nameSpan) && !!d.isForwardRef;
       const hasForwardRef = standaloneImportMayBeForwardDeclared || filteredDeclarations.some((d) => isExpressionForwardReference(d));
       const templateUsesDirectives = hasUnresolvedImports ? true : usedDirectiveDecls.size > 0;
       const typeSourceSpan = createDummySourceSpan(filePath);
@@ -45183,8 +45474,15 @@ function serializeOutput(file) {
     eagerDependencyNames
   } = file;
   const { classes, importsEnd, imports: importDeclarations } = result;
+  printer.takePendingSnippets();
+  const flushers = [];
   for (const compiledClass of compiledClasses) {
-    appendCompiledClass(compiledClass, out, printer, ctx);
+    appendCompiledClass(compiledClass, out, printer, ctx, flushers);
+  }
+  const poolStatements = sharedPool.statements.length > 0 ? "\n" + sharedPool.statements.map((stmt) => printer.printStatement(stmt, 0)).join("\n") + "\n" : "";
+  const poolSnippets = printer.takePendingSnippets();
+  for (const flush of flushers) {
+    flush();
   }
   for (const local of eagerDependencyNames) {
     eagerlyBoundNames.add(local);
@@ -45212,11 +45510,10 @@ function serializeOutput(file) {
       s.remove(decl.removalSpan.start, decl.removalSpan.end);
     }
   }
-  const poolStatements = sharedPool.statements.length > 0 ? "\n" + sharedPool.statements.map((stmt) => printer.printStatement(stmt, 0)).join("\n") + "\n" : "";
   const topOfFileStatements = [...hoistedImports, printer.getImportStatements(), poolStatements].filter(Boolean).join("\n");
   if (topOfFileStatements) {
     const prefix = importsEnd === 0 || content[importsEnd - 1] === "\n" ? "" : "\n";
-    out.appendRight(importsEnd, prefix + topOfFileStatements + "\n");
+    out.appendRight(importsEnd, prefix + topOfFileStatements + "\n", poolSnippets);
   }
 }
 async function generateTcb(file, fileId) {
@@ -45289,7 +45586,22 @@ async function generateTcb(file, fileId) {
     fileId
   );
 }
-function appendCompiledClass(compiled, out, printer, ctx) {
+function printStaticField(name, compiled, printer, ctx) {
+  const value = printer.print(compiled.expression);
+  const snippets = printer.takePendingSnippets();
+  const isPure = compiled.expression instanceof output_ast_exports.InvokeFunctionExpr && compiled.expression.pure;
+  return {
+    snippets,
+    format: () => createStaticField(
+      name,
+      value,
+      printer.emitTypes ? printer.printType(compiled.type) : null,
+      isPure,
+      ctx.isClosureCompilerEnabled
+    )
+  };
+}
+function appendCompiledClass(compiled, out, printer, ctx, flushers) {
   const {
     classMeta: { span },
     fields,
@@ -45299,40 +45611,31 @@ function appendCompiledClass(compiled, out, printer, ctx) {
     hmrInitializerStmt
   } = compiled;
   for (const field of fields) {
-    const compiledFactory = field.factory ? compileFactoryField(field.factory, printer, ctx) : "";
-    const defIsPure = field.def.def.expression instanceof output_ast_exports.InvokeFunctionExpr && field.def.def.expression.pure;
-    const compiledDef = createStaticField(
-      field.def.name,
-      printer.print(field.def.def.expression),
-      printer.emitTypes ? printer.printType(field.def.def.type) : null,
-      defIsPure,
-      ctx.isClosureCompilerEnabled
-    );
-    out.appendLeft(span.end - 1, compiledFactory + compiledDef + (field.coercionMembers ?? ""));
+    const factory14 = field.factory ? printStaticField("\u0275fac", field.factory, printer, ctx) : null;
+    const def = printStaticField(field.def.name, field.def.def, printer, ctx);
+    const snippets = [...factory14?.snippets ?? [], ...def.snippets];
+    flushers.push(() => {
+      out.appendLeft(
+        span.end - 1,
+        (factory14?.format() ?? "") + def.format() + (field.coercionMembers ?? ""),
+        snippets
+      );
+    });
   }
   let ngModuleStatements = "";
+  let ngModuleStatementSnippets = [];
   if (ngModule !== null) {
-    const compiledFac = compileFactoryField(ngModule.factory, printer, ctx);
-    const modIsPure = ngModule.mod.expression instanceof output_ast_exports.InvokeFunctionExpr && ngModule.mod.expression.pure;
-    const compiledMod = createStaticField(
-      "\u0275mod",
-      printer.print(ngModule.mod.expression),
-      printer.emitTypes ? printer.printType(ngModule.mod.type) : null,
-      modIsPure,
-      ctx.isClosureCompilerEnabled
-    );
+    const factory14 = printStaticField("\u0275fac", ngModule.factory, printer, ctx);
+    const mod = printStaticField("\u0275mod", ngModule.mod, printer, ctx);
     if (ngModule.statements.length > 0) {
       ngModuleStatements = ngModule.statements.map((stmt) => printer.printStatement(stmt, 0)).join("\n");
+      ngModuleStatementSnippets = printer.takePendingSnippets();
     }
-    const injIsPure = ngModule.inj.expression instanceof output_ast_exports.InvokeFunctionExpr && ngModule.inj.expression.pure;
-    const compiledInj = createStaticField(
-      "\u0275inj",
-      printer.print(ngModule.inj.expression),
-      printer.emitTypes ? printer.printType(ngModule.inj.type) : null,
-      injIsPure,
-      ctx.isClosureCompilerEnabled
-    );
-    out.appendLeft(span.end - 1, compiledFac + compiledMod + compiledInj);
+    const inj = printStaticField("\u0275inj", ngModule.inj, printer, ctx);
+    const snippets = [...factory14.snippets, ...mod.snippets, ...inj.snippets];
+    flushers.push(() => {
+      out.appendLeft(span.end - 1, factory14.format() + mod.format() + inj.format(), snippets);
+    });
   }
   if (classMetadataStmt !== null) {
     const emitOutsideClass = ctx.compilationMode === "partial" || !!ctx.complianceMode || !!compiled.classMeta.hasNonAngularClassDecorators;
@@ -45340,7 +45643,8 @@ function appendCompiledClass(compiled, out, printer, ctx) {
     if (emitOutsideClass) {
       out.appendRight(span.end, "\n" + metadata);
     } else {
-      out.appendLeft(span.end - 1, metadata);
+      const snippets = printer.takePendingSnippets();
+      flushers.push(() => out.appendLeft(span.end - 1, metadata, snippets));
     }
   }
   if (debugInfoStmt !== null) {
@@ -45350,7 +45654,7 @@ function appendCompiledClass(compiled, out, printer, ctx) {
     out.appendRight(span.end, "\n" + printer.printStatement(hmrInitializerStmt, 0));
   }
   if (ngModuleStatements) {
-    out.appendRight(span.end, "\n" + ngModuleStatements + "\n");
+    out.appendRight(span.end, "\n" + ngModuleStatements + "\n", ngModuleStatementSnippets);
   }
 }
 function inlineDecoratorResources(preservedProperties, override, s, guards, functionSpans) {
@@ -46198,16 +46502,6 @@ function buildDeclareComponentTemplateInfo(component, filePath, content) {
 function compileFactory(meta, compilationMode) {
   return compilationMode === "partial" ? compileDeclareFactoryFunction(meta) : compileFactoryFunction(meta);
 }
-function compileFactoryField(factoryRes, printer, ctx) {
-  const factoryIsPure = factoryRes.expression instanceof output_ast_exports.InvokeFunctionExpr && factoryRes.expression.pure;
-  return createStaticField(
-    "\u0275fac",
-    printer.print(factoryRes.expression),
-    printer.emitTypes ? printer.printType(factoryRes.type) : null,
-    factoryIsPure,
-    ctx.isClosureCompilerEnabled
-  );
-}
 function computeComponentDependencyMetadata(compilationMode, localRuntimeResolved, isRemoteScoped, hasUnresolvedImports, hasForwardRef, standalone, declarations, rawImports, importsFactory) {
   if (compilationMode === "local") {
     return {
@@ -46286,6 +46580,59 @@ function withTemplateDiagnosticLocation(component, filePath, diag) {
   };
 }
 
+// packages/compiler-cli/preprocessor/src/resource_owner_index.ts
+var NO_OWNERS = /* @__PURE__ */ new Set();
+var ResourceOwnerIndex = class {
+  resourcesByOwner = /* @__PURE__ */ new Map();
+  ownersByResource = /* @__PURE__ */ new Map();
+  /** Replaces the resources recorded for `owner`; an empty list forgets the owner. */
+  set(owner, resources) {
+    this.delete(owner);
+    if (resources.length === 0) {
+      return;
+    }
+    const unique = Array.from(new Set(resources));
+    this.resourcesByOwner.set(owner, unique);
+    for (const resource of unique) {
+      let owners = this.ownersByResource.get(resource);
+      if (owners === void 0) {
+        owners = /* @__PURE__ */ new Set();
+        this.ownersByResource.set(resource, owners);
+      }
+      owners.add(owner);
+    }
+  }
+  delete(owner) {
+    const resources = this.resourcesByOwner.get(owner);
+    if (resources === void 0) {
+      return;
+    }
+    this.resourcesByOwner.delete(owner);
+    for (const resource of resources) {
+      const owners = this.ownersByResource.get(resource);
+      if (owners === void 0) {
+        continue;
+      }
+      owners.delete(owner);
+      if (owners.size === 0) {
+        this.ownersByResource.delete(resource);
+      }
+    }
+  }
+  /** The files whose recorded resources include `resource`. */
+  ownersOf(resource) {
+    return this.ownersByResource.get(resource) ?? NO_OWNERS;
+  }
+  /** The resources recorded for `owner`, if any. */
+  resourcesOf(owner) {
+    return this.resourcesByOwner.get(owner);
+  }
+  clear() {
+    this.resourcesByOwner.clear();
+    this.ownersByResource.clear();
+  }
+};
+
 // packages/compiler-cli/preprocessor/src/hybrid_compiler.ts
 init_types();
 function getDiagnosticPath(tsconfigPath) {
@@ -46310,51 +46657,65 @@ function targetsDeclarationFile(diag, analyzedPath, knownFormats) {
   const format = knownFormats.get(target);
   return format !== void 0 ? format === "dts" : isDeclarationFilePath(target);
 }
-function isAbsolutePosixOrWindowsPath(p) {
-  return p.startsWith("/") || /^[a-zA-Z]:\//.test(p);
+function isAbsoluteFilePath(p) {
+  return isAbsolutePosixOrWindowsPath(p) || p.startsWith("\\\\");
 }
 function isSourceOrConfigFile(filePath) {
   return /\.(?:[cm]?[jt]sx?|json)$/i.test(filePath);
 }
+function mergeCompilerOptions(base, overrides) {
+  if (!overrides) {
+    return base ?? {};
+  }
+  const defined = Object.fromEntries(
+    Object.entries(overrides).filter(([, value]) => value !== void 0)
+  );
+  return { ...base, ...defined };
+}
 function createHybridCompiler(innerAnalyzer, options = {}) {
-  const angularCompilerOptions = innerAnalyzer.getCompilerOptions?.();
-  const optionDiagnostics = verifyCompilerOptions(angularCompilerOptions ?? {});
+  const angularCompilerOptions = mergeCompilerOptions(
+    innerAnalyzer.getCompilerOptions?.(),
+    options.compilerOptions
+  );
+  const optionDiagnostics = verifyCompilerOptions(angularCompilerOptions);
   const tcbConfig = buildTypeCheckingConfig(
     angularCompilerOptions,
     options.enableTemplateTypeChecker
   );
-  const isClosureCompilerEnabled = angularCompilerOptions?.annotateForClosureCompiler === true;
-  const emitDeclarationOnly = angularCompilerOptions?.emitDeclarationOnly === true && angularCompilerOptions?._experimentalAllowEmitDeclarationOnly === true;
-  const onlyPublishPublicTypingsForNgModules = angularCompilerOptions?.onlyPublishPublicTypingsForNgModules === true;
-  const workspaceName = angularCompilerOptions?.workspaceName || void 0;
-  const rootDirs = angularCompilerOptions?.rootDirs;
-  const enableHmr = angularCompilerOptions?._enableHmr;
+  const isClosureCompilerEnabled = angularCompilerOptions.annotateForClosureCompiler === true;
+  const emitDeclarationOnly = angularCompilerOptions.emitDeclarationOnly === true && angularCompilerOptions._experimentalAllowEmitDeclarationOnly === true;
+  const onlyPublishPublicTypingsForNgModules = angularCompilerOptions.onlyPublishPublicTypingsForNgModules === true;
+  const workspaceName = angularCompilerOptions.workspaceName || void 0;
+  const rootDirs = angularCompilerOptions.rootDirs;
+  const enableHmr = angularCompilerOptions._enableHmr;
   const optimize = options.optimize ?? false;
-  const compilationMode = resolveCompilationMode(angularCompilerOptions ?? {}, { optimize });
+  const compilationMode = resolveCompilationMode(angularCompilerOptions, { optimize });
   return new HybridCompiler(innerAnalyzer, {
     optimize: compilationMode !== "local",
     compilationMode,
     tcbConfig,
     optionDiagnostics,
-    legacyOptionalChaining: angularCompilerOptions?.legacyOptionalChaining,
+    legacyOptionalChaining: angularCompilerOptions.legacyOptionalChaining,
     isClosureCompilerEnabled,
-    onlyExplicitDeferDependencyImports: angularCompilerOptions?.onlyExplicitDeferDependencyImports,
-    enableTemplateSourceLocations: angularCompilerOptions?.enableTemplateSourceLocations,
+    externalRuntimeStyles: angularCompilerOptions.externalRuntimeStyles,
+    onlyExplicitDeferDependencyImports: angularCompilerOptions.onlyExplicitDeferDependencyImports,
+    enableTemplateSourceLocations: angularCompilerOptions.enableTemplateSourceLocations,
     emitDeclarationOnly,
     onlyPublishPublicTypingsForNgModules,
-    forbidOrphanComponents: angularCompilerOptions?.forbidOrphanComponents,
-    supportJitMode: angularCompilerOptions?.supportJitMode !== false,
-    preserveWhitespaces: angularCompilerOptions?.preserveWhitespaces,
-    supportTestBed: angularCompilerOptions?.supportTestBed,
-    enableI18nLegacyMessageIdFormat: angularCompilerOptions?.enableI18nLegacyMessageIdFormat,
-    i18nUseExternalIds: angularCompilerOptions?.i18nUseExternalIds,
-    i18nNormalizeLineEndingsInICUs: angularCompilerOptions?.i18nNormalizeLineEndingsInICUs,
-    i18nPreserveWhitespaceForLegacyExtraction: angularCompilerOptions?.i18nPreserveWhitespaceForLegacyExtraction,
+    forbidOrphanComponents: angularCompilerOptions.forbidOrphanComponents,
+    supportJitMode: angularCompilerOptions.supportJitMode !== false,
+    preserveWhitespaces: angularCompilerOptions.preserveWhitespaces,
+    supportTestBed: angularCompilerOptions.supportTestBed,
+    enableI18nLegacyMessageIdFormat: angularCompilerOptions.enableI18nLegacyMessageIdFormat,
+    i18nUseExternalIds: angularCompilerOptions.i18nUseExternalIds,
+    i18nNormalizeLineEndingsInICUs: angularCompilerOptions.i18nNormalizeLineEndingsInICUs,
+    i18nPreserveWhitespaceForLegacyExtraction: angularCompilerOptions.i18nPreserveWhitespaceForLegacyExtraction,
     enableHmr,
     rootDir: options.rootDir,
     workspaceName,
     rootDirs,
     incremental: options.incremental,
+    transformStylesheet: options.transformStylesheet,
     tracer: options.tracer
   });
 }
@@ -46396,6 +46757,7 @@ var HybridCompiler = class {
   complianceMode;
   workspaceName;
   rootDirs;
+  transformStylesheet;
   tracer;
   reuseProcessedFiles;
   verifyReusedProcessedFiles;
@@ -46403,7 +46765,12 @@ var HybridCompiler = class {
   pendingVerification = /* @__PURE__ */ new Map();
   knownResources = /* @__PURE__ */ new Set();
   knownVirtualFiles = /* @__PURE__ */ new Set();
-  templateStyleUrlsByFile = /* @__PURE__ */ new Map();
+  /**
+   * Resources read while processing each file whose invalidation must drop its cached output even
+   * when unchanged on disk: template `<link>` stylesheets, plus (when `transformStylesheet` is set)
+   * reported dependencies, external `templateUrl`s, and inlined `styleUrls`.
+   */
+  processedResourceOwners = new ResourceOwnerIndex();
   unresolvedTemplateStyleFiles = /* @__PURE__ */ new Set();
   metadataByFile = /* @__PURE__ */ new Map();
   knownFormats = /* @__PURE__ */ new Map();
@@ -46474,6 +46841,7 @@ var HybridCompiler = class {
     this.incrementalEnabled = options.incremental ?? true;
     this.reuseProcessedFiles = this.incrementalEnabled && (options.reuseProcessedFiles ?? true);
     this.verifyReusedProcessedFiles = options.verifyReusedProcessedFiles ?? false;
+    this.transformStylesheet = options.transformStylesheet;
     this.tracer = options.tracer ?? NOOP_TRACER;
     this.workspaceName = options.workspaceName;
     if (options.rootDirs) {
@@ -46634,7 +47002,7 @@ var HybridCompiler = class {
     this.processedFiles.delete(filePath);
     this.currentProcessedFiles.delete(filePath);
     this.currentProcessErrors.delete(filePath);
-    this.templateStyleUrlsByFile.delete(filePath);
+    this.processedResourceOwners.delete(filePath);
     this.unresolvedTemplateStyleFiles.delete(filePath);
     this.ngContentSignatureByFile.delete(filePath);
     this.jsDirtyFiles.delete(filePath);
@@ -46665,6 +47033,13 @@ var HybridCompiler = class {
   invalidateCachedFile(filePath) {
     this.fileCache.delete(filePath);
     this.metadataByFile.delete(filePath);
+  }
+  /** Drops the reusable output of each file in `owners` and marks it for re-emit. */
+  dropProcessedOutput(owners) {
+    for (const ownerTs of owners) {
+      this.processedFiles.delete(ownerTs);
+      this.jsDirtyFiles.add(ownerTs);
+    }
   }
   recordComponentTemplateConsumers(filePath, result) {
     for (const consumers of this.componentTemplateConsumers.values()) {
@@ -46847,9 +47222,10 @@ var HybridCompiler = class {
         throw new Error("Analyzer does not support clearResolutionCache");
       }
       const invalidated = await this.analyzer.clearResolutionCache();
-      for (const ownerTs of this.unresolvedTemplateStyleFiles) {
-        this.processedFiles.delete(ownerTs);
-        this.jsDirtyFiles.add(ownerTs);
+      this.dropProcessedOutput(this.unresolvedTemplateStyleFiles);
+      if (this.transformStylesheet !== void 0) {
+        this.processedFiles.clear();
+        this.dropProcessedOutput(this.lastChunkByFile.keys());
       }
       const changed = invalidated.filter((filePath) => !this.isDeclarationFile(filePath));
       if (this.incrementalEnabled && changed.length > 0) {
@@ -46900,25 +47276,26 @@ var HybridCompiler = class {
           this.jsDirtyFiles.add(knownTs);
         }
       }
-      for (const [ownerTs, styleFiles] of this.templateStyleUrlsByFile) {
-        if (styleFiles.includes(filePath)) {
-          this.processedFiles.delete(ownerTs);
-          this.jsDirtyFiles.add(ownerTs);
-        }
+      this.dropProcessedOutput(this.processedResourceOwners.ownersOf(filePath));
+      if (hostPath !== filePath) {
+        this.dropProcessedOutput(this.processedResourceOwners.ownersOf(hostPath));
       }
       this.invalidateCachedFile(filePath);
       if (updateType === 1 /* Deleted */) {
         deleted.push(filePath);
         this.evictRemovedFile(filePath);
       } else {
+        if (this.transformStylesheet !== void 0) {
+          this.processedFiles.delete(filePath);
+          if (this.lastChunkByFile.has(filePath)) {
+            this.jsDirtyFiles.add(filePath);
+          }
+        }
         changed.push(filePath);
       }
     });
     if (changed.length > 0) {
-      for (const ownerTs of this.unresolvedTemplateStyleFiles) {
-        this.processedFiles.delete(ownerTs);
-        this.jsDirtyFiles.add(ownerTs);
-      }
+      this.dropProcessedOutput(this.unresolvedTemplateStyleFiles);
     }
     if (this.incrementalEnabled) {
       if (resetBaseline) {
@@ -47064,6 +47441,7 @@ var HybridCompiler = class {
         this.metadataByFile.clear();
         this.lastChunkByFile.clear();
         this.processedFiles.clear();
+        this.processedResourceOwners.clear();
         this.unresolvedTemplateStyleFiles.clear();
         this.analysisDiagnosticsBySource.clear();
         this.processedDiagnosticsBySource.clear();
@@ -47089,6 +47467,16 @@ var HybridCompiler = class {
       const chunkContext = await this.prepareChunk(chunk);
       for (const fileResult of chunk.files) {
         const filePath = fileResult.filePath;
+        if (isHostLoadFailure(fileResult)) {
+          this.currentProcessedFiles.delete(filePath);
+          this.currentProcessErrors.delete(filePath);
+          this.processedFiles.delete(filePath);
+          this.processedResourceOwners.delete(filePath);
+          this.unresolvedTemplateStyleFiles.delete(filePath);
+          this.replaceDiagnostics(this.processedDiagnosticsBySource, filePath, []);
+          this.recordForIncrementalEmit(fileResult, chunkContext, void 0);
+          continue;
+        }
         const content = options?.readFile ? options.readFile(filePath) : this.fileCache.get(filePath)?.sourceContent ?? await this.analyzer.getFileContent(filePath);
         if (content === void 0) {
           this.currentProcessedFiles.delete(filePath);
@@ -47313,11 +47701,24 @@ var HybridCompiler = class {
       if (!reused && result) {
         this.invalidateStaleFileAnalysis(normPath, content, boundFingerprint, chunkContext);
       }
-      processed = reused ? this.adoptReused(normPath, reused) : this.rememberProcessed(
-        normPath,
-        fingerprint2,
-        await processFile(this, normPath, content, result || void 0, chunkContext, fileId)
-      );
+      if (reused) {
+        processed = this.adoptReused(normPath, reused);
+      } else {
+        const fresh = await processFile(
+          this,
+          normPath,
+          content,
+          result || void 0,
+          chunkContext,
+          fileId
+        );
+        if (fresh.stylesheetDependencies?.length) {
+          fresh.stylesheetDependencies = await this.canonicalStylesheetDependencies(
+            fresh.stylesheetDependencies
+          );
+        }
+        processed = this.rememberProcessed(normPath, result, fingerprint2, fresh);
+      }
       this.recordProcessedDiagnostics(normPath, processed);
       return processed;
     } catch (e) {
@@ -47354,6 +47755,20 @@ var HybridCompiler = class {
     }
     return reused;
   }
+  /**
+   * Maps the dependencies `transformStylesheet` reported to the analyzer's form of each path, so
+   * they match the canonical paths updates are recorded under. Virtual IDs and anything else that
+   * is not an absolute file path are kept as given: the engine would treat them as paths.
+   */
+  async canonicalStylesheetDependencies(deps) {
+    const paths = deps.filter((dep) => isAbsoluteFilePath(dep) && !this.knownVirtualFiles.has(dep));
+    if (paths.length === 0 || !this.analyzer.canonicalPaths) {
+      return Array.from(new Set(deps));
+    }
+    const canonical = await this.analyzer.canonicalPaths(paths);
+    const canonicalByPath = new Map(paths.map((dep, i) => [dep, canonical[i]]));
+    return Array.from(new Set(deps.map((dep) => canonicalByPath.get(dep) ?? dep)));
+  }
   /** Repeats what processing `filePath` does besides returning its output. */
   adoptReused(filePath, reused) {
     this.tracer.count(2 /* FilesReused */);
@@ -47362,23 +47777,46 @@ var HybridCompiler = class {
     }
     return reused;
   }
-  rememberProcessed(filePath, fingerprint2, processed) {
+  rememberProcessed(filePath, result, fingerprint2, processed) {
     const reusable = this.pendingVerification.get(filePath);
     if (reusable !== void 0) {
       this.pendingVerification.delete(filePath);
       assertSameProcessedOutput(filePath, reusable, processed);
     }
+    const ownedResources = [];
     if (processed.referencedStyleFiles && processed.referencedStyleFiles.length > 0) {
-      this.templateStyleUrlsByFile.set(filePath, processed.referencedStyleFiles);
+      ownedResources.push(...processed.referencedStyleFiles);
       for (const styleFile of processed.referencedStyleFiles) {
         this.knownResources.add(styleFile);
       }
       for (const virtualStyleFile of processed.referencedVirtualStyleFiles ?? []) {
         this.knownVirtualFiles.add(virtualStyleFile);
       }
-    } else {
-      this.templateStyleUrlsByFile.delete(filePath);
     }
+    if (processed.stylesheetDependencies && processed.stylesheetDependencies.length > 0) {
+      ownedResources.push(...processed.stylesheetDependencies);
+      for (const dep of processed.stylesheetDependencies) {
+        this.knownResources.add(dep);
+      }
+    }
+    if (this.transformStylesheet !== void 0 && result) {
+      for (const { component } of result.classes) {
+        if (!component) {
+          continue;
+        }
+        if (component.templateUrl?.resolvedPath) {
+          ownedResources.push(component.templateUrl.resolvedPath);
+        }
+        if (!this.externalRuntimeStyles) {
+          for (const styleUrl of component.styleUrls ?? []) {
+            if (!styleUrl.isMissing && styleUrl.resolvedPath) {
+              ownedResources.push(styleUrl.resolvedPath);
+            }
+          }
+        }
+      }
+    }
+    this.processedResourceOwners.set(filePath, ownedResources);
     if (processed.hasUnresolvedStyleLinks) {
       this.unresolvedTemplateStyleFiles.add(filePath);
     } else {
@@ -47491,11 +47929,12 @@ var HybridCompiler = class {
     if (!this.incrementalEnabled || !result) {
       return;
     }
+    const extraResources = this.processedResourceOwners.resourcesOf(result.filePath);
     this.incremental.recordFile(
       result,
       this.fileCache.get(result.filePath)?.preparedTcbData?.boundTargetMap,
       chunkContext?.remoteScopedClasses,
-      this.templateStyleUrlsByFile.get(result.filePath),
+      extraResources,
       processed
     );
   }
@@ -47836,6 +48275,9 @@ async function writeDiagnosticsFile(compiler, tsconfigPath) {
 async function processFile2(file, outDir, overlayConfig, compiler, options, chunkContext, rootDir, tracer) {
   const { filePath } = file;
   if (isDeclarationFilePath(filePath)) {
+    return;
+  }
+  if (isHostLoadFailure(file)) {
     return;
   }
   const fileId = tracer.newFileId(filePath);
@@ -48382,6 +48824,7 @@ async function createAnalyzerWithInfo(tsconfigPathOrOptions, options) {
 export {
   ErrorCode,
   FileUpdateType,
+  HOST_ERROR_CODE,
   HybridCompiler,
   IncrementalEmitTracker,
   IndexerBoundTemplate,

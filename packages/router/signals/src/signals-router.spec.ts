@@ -9,6 +9,7 @@ import {
   inject,
   Input,
   signal,
+  type Type,
 } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Meta, Title } from '@angular/platform-browser';
@@ -53,6 +54,7 @@ const {
   withComponentInputBinding,
   withDisabledInitialNavigation,
   withEnabledBlockingInitialNavigation,
+  withErrorBoundaries,
   withExtraRoutes,
   withGuards,
   withHashLocation,
@@ -550,6 +552,29 @@ describe('@analogjs/router/signals', () => {
     expect(router.url()).toBe('/home');
   });
 
+  it('loads an index page only at its own URL', async () => {
+    const loaded: string[] = [];
+    const page = (name: string, component: Type<unknown>) => () => {
+      loaded.push(name);
+      return Promise.resolve({ default: component });
+    };
+    const routes = createRoutes(
+      {
+        '/src/app/pages/(home).page.ts': page('home', HomePage),
+        '/src/app/pages/about.page.ts': page('about', ChildPage),
+      },
+      (_filename, fileLoader) => fileLoader,
+    );
+
+    const { router } = await setup(routes);
+
+    expect(await router.navigateByUrl('/about')).toBe(true);
+    expect(loaded).toEqual(['about']);
+
+    expect(await router.navigateByUrl('/')).toBe(true);
+    expect(loaded).toEqual(['about', 'home']);
+  });
+
   it('builds Analog file-based routes with createRoutes() including groups, params, optional catch-alls, and routeMeta', async () => {
     const routes = createRoutes(
       {
@@ -968,5 +993,40 @@ describe('@analogjs/router/signals', () => {
     } finally {
       fetchSpy.mockRestore();
     }
+  });
+
+  it('only sets the error input on error components that declare it', async () => {
+    @Component({
+      standalone: true,
+      selector: 'app-error-no-input',
+      template: 'Error caught',
+    })
+    class ErrorCmpNoInput {}
+
+    @Component({
+      standalone: true,
+      selector: 'app-throws',
+      template: '',
+    })
+    class ThrowsCmp {
+      constructor() {
+        throw new Error('Throws!');
+      }
+    }
+
+    const { fixture, router } = await setup(
+      [
+        {
+          path: 'throws',
+          component: ThrowsCmp,
+          errorComponent: ErrorCmpNoInput,
+        },
+      ],
+      [withErrorBoundaries()],
+    );
+
+    expect(await router.navigateByUrl('/throws')).toBe(true);
+    await fixture.whenStable();
+    expect(fixture.nativeElement.textContent).toContain('Error caught');
   });
 });

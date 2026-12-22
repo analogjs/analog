@@ -9,6 +9,9 @@ env:
   # workspace's nxCloudId + connected GitHub repository as untrusted runs with
   # an isolated cache.
   NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
+  # Set repo variable NX_NO_CLOUD=true to bypass Nx Cloud (and Agents) during
+  # outages and run everything directly on GitHub-hosted runners.
+  NX_NO_CLOUD: ${{ vars.NX_NO_CLOUD }}
   NX_VERBOSE_LOGGING: ${{ vars.NX_VERBOSE_LOGGING }}
   # Lets the coordinator keep handing tasks to already-running agents across the
   # sequential nx commands below instead of re-provisioning between them.
@@ -51,6 +54,7 @@ jobs:
       # target (e2e) finishes; the run itself is finalized explicitly so a
       # failure in any step still records and shuts the run down cleanly.
       - name: Start CI run
+        if: vars.NX_NO_CLOUD != 'true'
         run: >
           pnpm exec nx-cloud start-ci-run
           --distribute-on="3 analog-linux"
@@ -60,7 +64,12 @@ jobs:
 
       # Non-Nx check: runs on the coordinator, recorded into the Nx Cloud run.
       - name: Prettier
+        if: vars.NX_NO_CLOUD != 'true'
         run: pnpm exec nx-cloud record -- pnpm prettier:check
+
+      - name: Prettier (local)
+        if: vars.NX_NO_CLOUD == 'true'
+        run: pnpm prettier:check
 
       # Distributed across agents. Kept as separate commands because each target
       # has a distinct project filter (lint excludes content/platform/router;
@@ -75,6 +84,12 @@ jobs:
       - name: Build
         run: pnpm exec nx run-many --target build --all --exclude=astro-app
 
+      # Install Playwright browsers on the runner when running without Nx Agents
+      # (agents install them via .nx/workflows/agents.yaml).
+      - name: Install browsers
+        if: vars.NX_NO_CLOUD == 'true'
+        run: pnpm playwright install --with-deps
+
       - name: Test
         run: pnpm exec nx run-many --target test
 
@@ -83,7 +98,7 @@ jobs:
 
       # Finalize the distributed run regardless of earlier step outcome.
       - name: Complete CI run
-        if: always()
+        if: always() && vars.NX_NO_CLOUD != 'true'
         run: pnpm exec nx-cloud complete-ci-run
 
   # Windows smoke build. Native runner job (separate OS plane from the linux

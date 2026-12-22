@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { relative, resolve } from 'node:path';
+import { isAbsolute, relative, resolve } from 'node:path';
 import {
   normalizePath,
   preprocessCSS,
@@ -95,6 +95,19 @@ export interface PluginOptions {
    */
   liveReload?: boolean;
   /**
+   * Serve component styles as separate stylesheets during development/watch
+   * mode, when `liveReload` is enabled or an `analog.setup()` integration calls
+   * `externalizeComponentStyles()`. Defaults to `true`.
+   *
+   * Set to `false` to keep styles inline in each component definition, for
+   * renderers that apply `styles` themselves and cannot load the stylesheet
+   * URLs (for example NativeScript). With `liveReload`, style edits are then
+   * applied as Angular component updates. This takes precedence over
+   * integrations that request externalized styles. Has no effect with
+   * `fastCompile` or `compilation: 'ngp'`.
+   */
+  externalizeStyles?: boolean;
+  /**
    * Skip semantic and Angular template diagnostics during compilation.
    * Defaults to `true`, or `false` with `compilation: 'ngp'`, which requires
    * a TypeScript 7 type checker (see `typeChecker`).
@@ -176,6 +189,7 @@ export interface NormalizedAngularOptions {
   jit: boolean;
   include: string[];
   liveReload: boolean;
+  externalizeStyles: boolean;
   disableTypeChecking: boolean;
   typeChecker?: TypeCheckerOption;
   backgroundTypeChecking: boolean;
@@ -201,6 +215,8 @@ export type HmrIgnorePredicate = (file: string) => boolean;
 
 export interface AngularHmrStore {
   readonly rootDir: string;
+  readonly rootDirs: readonly string[];
+  setRootDirs(dirs: readonly string[]): void;
   getCanonicalFileName?: (file: string) => string;
   registerComponentPath(file: string): string;
   removeComponentPath(file: string): void;
@@ -220,7 +236,11 @@ export interface AngularHmrStore {
     fileId: string,
     onlyClassNames?: Iterable<string>,
   ): string[];
-  resolveComponentFileId(fileId: string): string;
+  resolveComponentFileId(
+    fileId: string,
+    className?: string,
+    isKnownCandidate?: (candidate: string) => boolean,
+  ): string;
   sendComponentUpdate(server: ViteDevServer, id: string): void;
   addIgnoreFilter(predicate: HmrIgnorePredicate): void;
   isIgnoredFile(file: string): boolean;
@@ -412,17 +432,105 @@ export function isAngularBuildContext(
   );
 }
 
+export function resolveHmrRootDirs(
+  compilerOptions:
+    | { rootDirs?: readonly string[]; rootDir?: string }
+    | undefined,
+  fallbackRootDir: string,
+): string[] {
+  const baseDir = normalizePath(resolve(normalizePath(fallbackRootDir)));
+  if (compilerOptions?.rootDirs?.length) {
+    return compilerOptions.rootDirs.map((dir) =>
+      normalizePath(resolve(baseDir, normalizePath(dir))),
+    );
+  }
+  if (compilerOptions?.rootDir) {
+    return [
+      normalizePath(resolve(baseDir, normalizePath(compilerOptions.rootDir))),
+    ];
+  }
+  return [baseDir];
+}
+
+function selectComponentFileCandidate(
+  candidates: readonly string[],
+  classNames: ReadonlyMap<string, ReadonlySet<string>>,
+  className?: string,
+  isKnownCandidate?: (candidate: string) => boolean,
+): string {
+  if (candidates.length > 1) {
+    if (className) {
+      const classMatch = candidates.find((candidate) =>
+        classNames.get(candidate)?.has(className),
+      );
+      if (classMatch) {
+        return classMatch;
+      }
+    }
+    const knownMatch = candidates.find(
+      (candidate) =>
+        classNames.has(candidate) || isKnownCandidate?.(candidate) === true,
+    );
+    if (knownMatch) {
+      return knownMatch;
+    }
+  }
+  return candidates[0];
+}
+
+export function resolveComponentFileCandidate(
+  fileId: string,
+  rootDirs: readonly string[],
+  classNames: ReadonlyMap<string, ReadonlySet<string>>,
+  className?: string,
+  isKnownCandidate?: (candidate: string) => boolean,
+): string {
+  const normalizedFileId = normalizePath(fileId);
+  if (isAbsolute(normalizedFileId)) {
+    return normalizedFileId;
+  }
+  const candidates = rootDirs.map((dir) =>
+    normalizePath(resolve(dir, normalizedFileId)),
+  );
+  return (
+    selectComponentFileCandidate(
+      candidates,
+      classNames,
+      className,
+      isKnownCandidate,
+    ) ?? normalizePath(resolve(process.cwd(), normalizedFileId))
+  );
+}
+
 export function createAngularHmrStore(
   rootDir: string = process.cwd(),
 ): AngularHmrStore {
-  const originalFiles = new Map<string, string>();
-  function componentPath(file: string): string {
+  let activeRootDirs = [normalizePath(resolve(normalizePath(rootDir)))];
+  const originalFiles = new Map<string, Set<string>>();
+
+  function matchComponentPath(file: string): {
+    relativePath: string;
+    matchedRootDir?: string;
+  } {
     const canonical = store.getCanonicalFileName;
-    return normalizePath(
-      canonical
-        ? relative(canonical(rootDir), canonical(file))
-        : relative(rootDir, file),
-    );
+    const normalizedFile = normalizePath(resolve(normalizePath(file)));
+    const canonicalFile = canonical
+      ? normalizePath(canonical(normalizedFile))
+      : normalizedFile;
+
+    for (const dir of activeRootDirs) {
+      const canonicalRoot = canonical ? normalizePath(canonical(dir)) : dir;
+      const rel = normalizePath(relative(canonicalRoot, canonicalFile));
+      if (rel && !rel.startsWith('..') && !isAbsolute(rel)) {
+        return { relativePath: rel, matchedRootDir: dir };
+      }
+    }
+
+    return { relativePath: canonicalFile };
+  }
+
+  function componentPath(file: string): string {
+    return matchComponentPath(file).relativePath;
   }
 
   const classNames = new Map<string, Set<string>>();
@@ -434,24 +542,61 @@ export function createAngularHmrStore(
   ) => HmrUpdateResult | undefined = () => undefined;
 
   const store: AngularHmrStore = {
-    rootDir,
+    get rootDir() {
+      return activeRootDirs[0];
+    },
+    get rootDirs() {
+      return activeRootDirs;
+    },
+    setRootDirs(dirs: readonly string[]): void {
+      const normalized = dirs
+        .map((dir) => normalizePath(resolve(normalizePath(dir))))
+        .filter(Boolean);
+      if (
+        normalized.length > 0 &&
+        (normalized.length !== activeRootDirs.length ||
+          normalized.some((dir, i) => dir !== activeRootDirs[i]))
+      ) {
+        activeRootDirs = normalized;
+        originalFiles.clear();
+      }
+    },
     classNames,
     // Angular's update path may differ in case from Vite's module graph key.
     registerComponentPath(file) {
       if (!store.getCanonicalFileName) return file;
-      const path = componentPath(file);
-      const updateFile = normalizePath(resolve(rootDir, path));
+      const { relativePath, matchedRootDir } = matchComponentPath(file);
+      const updateFile = matchedRootDir
+        ? normalizePath(resolve(matchedRootDir, relativePath))
+        : relativePath;
       if (updateFile !== file) {
-        originalFiles.set(path, file);
+        let files = originalFiles.get(relativePath);
+        if (!files) {
+          files = new Set<string>();
+          originalFiles.set(relativePath, files);
+        }
+        files.add(file);
       } else {
-        originalFiles.delete(path);
+        const files = originalFiles.get(relativePath);
+        if (files) {
+          files.delete(file);
+          if (files.size === 0) {
+            originalFiles.delete(relativePath);
+          }
+        }
       }
       return updateFile;
     },
     removeComponentPath(file) {
       if (originalFiles.size) {
-        const path = componentPath(file);
-        if (originalFiles.get(path) === file) originalFiles.delete(path);
+        const { relativePath } = matchComponentPath(file);
+        const files = originalFiles.get(relativePath);
+        if (files) {
+          files.delete(file);
+          if (files.size === 0) {
+            originalFiles.delete(relativePath);
+          }
+        }
       }
     },
     fileEmitter(file: string, className: string) {
@@ -529,9 +674,26 @@ export function createAngularHmrStore(
       const relativeFile = componentPath(fileId);
       return names.map((name) => `${relativeFile}@${name}`);
     },
-    resolveComponentFileId(fileId: string): string {
-      return (
-        originalFiles.get(fileId) ?? normalizePath(resolve(rootDir, fileId))
+    resolveComponentFileId(
+      fileId: string,
+      className?: string,
+      isKnownCandidate?: (candidate: string) => boolean,
+    ): string {
+      const normalizedFileId = normalizePath(fileId);
+      const registered = originalFiles.get(normalizedFileId);
+      const resolvedCandidates = isAbsolute(normalizedFileId)
+        ? [normalizedFileId]
+        : activeRootDirs.map((dir) =>
+            normalizePath(resolve(dir, normalizedFileId)),
+          );
+      const candidates = registered?.size
+        ? [...registered, ...resolvedCandidates]
+        : resolvedCandidates;
+      return selectComponentFileCandidate(
+        candidates,
+        classNames,
+        className,
+        isKnownCandidate,
       );
     },
     sendComponentUpdate(server: ViteDevServer, id: string): void {
@@ -620,6 +782,7 @@ export function createAngularBuildContext(
     jit: typeof options?.jit !== 'undefined' ? options.jit : isTest,
     include: options?.include ?? [],
     liveReload,
+    externalizeStyles: options?.externalizeStyles ?? true,
     disableTypeChecking:
       options?.disableTypeChecking ?? (compilation !== 'ngp' ? true : false),
     typeChecker: options?.typeChecker,
@@ -642,7 +805,7 @@ export function createAngularBuildContext(
     isTest: normalizedOptions.isTest,
   });
 
-  const hmr = createAngularHmrStore();
+  const hmr = createAngularHmrStore(normalizedOptions.workspaceRoot);
 
   let ctx!: AngularBuildContext;
 
@@ -930,7 +1093,9 @@ export function createAngularBuildContext(
       const effectiveWatchMode = normalizedOptions.isTest
         ? ctx.testWatchMode
         : ctx.watchMode;
-      if (!effectiveWatchMode) return false;
+      if (!effectiveWatchMode || !normalizedOptions.externalizeStyles) {
+        return false;
+      }
       return !!(ctx.shouldEnableLiveReload() || ctx.externalizeStylesRequested);
     },
 

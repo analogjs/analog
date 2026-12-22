@@ -1,7 +1,13 @@
 import { type createAngularCompilation as createAngularCompilationType } from '@angular/build/private';
 import { union } from 'es-toolkit';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import {
@@ -14,6 +20,7 @@ import {
 import {
   createAngularBuildContext,
   isAngularBuildContext,
+  resolveHmrRootDirs,
   type AngularBuildContext,
   type AngularBuildContextOptions,
 } from '../angular-build-context.js';
@@ -85,6 +92,7 @@ export interface AngularCompilationPluginOptions {
   inlineStylesExtension?: string;
   jit?: boolean;
   liveReload?: boolean;
+  externalizeStyles?: boolean;
   disableTypeChecking?: boolean;
   supportedBrowsers?: string[];
   fileReplacements?: FileReplacement[];
@@ -214,6 +222,27 @@ export function compilationApiPlugin(
     return wrapperPath;
   }
 
+  const realPaths = new Map<string, string>();
+  const resolveProgramPath = (file: string): string => {
+    const normalizedFile = normalizePath(file);
+    if (ctx.resolvedConfig?.resolve?.preserveSymlinks) {
+      return normalizedFile;
+    }
+    const cachedPath = realPaths.get(normalizedFile);
+    if (cachedPath !== undefined) {
+      return cachedPath;
+    }
+
+    let realPath: string;
+    try {
+      realPath = normalizePath(realpathSync.native(normalizedFile));
+    } catch {
+      return normalizedFile;
+    }
+    realPaths.set(normalizedFile, realPath);
+    return realPath;
+  };
+
   const normalizeEmitterLookupId = (file: string): string => {
     const normalizedFile = normalizePath(file);
     if (!normalizedFile.startsWith('/@fs/')) return normalizedFile;
@@ -225,6 +254,8 @@ export function compilationApiPlugin(
 
   const lastTemplateUpdates = new Map<string, Map<string, string>>();
   const lastAffectedFiles = new Set<string>();
+  // Stylesheets compiled inline into a component definition.
+  const inlinedStylesheets = new Set<string>();
 
   let outputFile: ((file: string) => void) | undefined;
   const fileEmitter = (file: string): EmitFileResult | undefined => {
@@ -286,6 +317,16 @@ export function compilationApiPlugin(
     }
 
     const resolvedTsConfigPath = ctx.resolveTsConfigPath();
+    const cached = ctx.tsconfigResolver.getCachedTsconfigOptions(
+      resolvedTsConfigPath,
+      config,
+    );
+    const hostCwd = ts.sys.getCurrentDirectory();
+    const templateUpdateRoot = resolveHmrRootDirs(
+      { rootDir: cached.options?.rootDir },
+      hostCwd,
+    )[0];
+    ctx.hmr.setRootDirs(resolveHmrRootDirs(cached.options, hostCwd));
     const compilationApiTsConfigPath = resolveCompilationApiTsConfigPath(
       resolvedTsConfigPath,
       config,
@@ -352,6 +393,9 @@ export function compilationApiPlugin(
           if (ctx.shouldEnableLiveReload() && className && containingFile) {
             ctx.hmr.addClassName(normalizePath(containingFile), className);
           }
+          if (resourceFile && !ctx.shouldExternalizeStyles()) {
+            inlinedStylesheets.add(normalizePath(resourceFile));
+          }
 
           const result = await ctx.styles.transformStylesheet({
             data,
@@ -380,6 +424,23 @@ export function compilationApiPlugin(
             typeof compilation.initialize
           >[2]),
     );
+
+    // transformStylesheet sees a stylesheet several components share for one
+    // of them only, so it cannot tell when the last one drops it. The resource
+    // dependencies can (@angular/build 21+); without them, a stylesheet stays
+    // inlined until it is deleted.
+    const resourceDependencies =
+      compilationResult?.componentResourcesDependencies;
+    if (resourceDependencies && !ctx.shouldExternalizeStyles()) {
+      inlinedStylesheets.clear();
+      for (const files of resourceDependencies.values()) {
+        for (const file of files) {
+          if (!/\.html?$/i.test(file)) {
+            inlinedStylesheets.add(normalizePath(file));
+          }
+        }
+      }
+    }
 
     // Preprocess external stylesheets for Tailwind CSS @reference
     debugStyles('external stylesheets from compilation API', {
@@ -445,6 +506,7 @@ export function compilationApiPlugin(
 
     const templateUpdates = mapTemplateUpdatesToFiles(
       compilationResult.templateUpdates,
+      [templateUpdateRoot],
     );
     lastTemplateUpdates.clear();
     if (templateUpdates.size > 0) {
@@ -469,7 +531,10 @@ export function compilationApiPlugin(
       const normalizedFilename = normalizePath(file.filename);
       lastAffectedFiles.add(normalizedFilename);
       const updateFile = ctx.hmr.registerComponentPath(normalizedFilename);
-      const fileUpdates = templateUpdates.get(updateFile);
+      const matchedUpdateKey = templateUpdates.has(normalizedFilename)
+        ? normalizedFilename
+        : updateFile;
+      const fileUpdates = templateUpdates.get(matchedUpdateKey);
       const existingUpdates =
         outputFiles.get(normalizedFilename)?.hmrUpdateCodes;
       const mergedUpdates = fileUpdates?.size
@@ -477,7 +542,7 @@ export function compilationApiPlugin(
         : existingUpdates;
 
       if (fileUpdates?.size) {
-        recordedUpdateFiles.add(updateFile);
+        recordedUpdateFiles.add(matchedUpdateKey);
         lastTemplateUpdates.set(normalizedFilename, new Map(fileUpdates));
         for (const [className, code] of fileUpdates) {
           ctx.hmr.addClassName(normalizedFilename, className);
@@ -575,12 +640,16 @@ export function compilationApiPlugin(
       };
     },
     async configResolved(config) {
+      realPaths.clear();
       await ctx.resolveConfig(config);
       ctx.styles.resetRegistry(true);
       debugStyles('stylesheet registry initialized (Angular Compilation API)');
     },
     configureServer(server) {
       viteServer = server;
+      server.httpServer?.once('close', () => {
+        realPaths.clear();
+      });
       if (ctx.shouldEnableLiveReload() && !ts.sys.useCaseSensitiveFileNames) {
         ctx.hmr.getCanonicalFileName = ts.createCompilerHost(
           {},
@@ -595,10 +664,19 @@ export function compilationApiPlugin(
       server.watcher.on('add', invalidateCompilation);
       server.watcher.on('unlink', (file) => {
         const id = normalizePath(file);
-        ctx.hmr.classNames.delete(id);
-        ctx.hmr.removeComponentPath(id);
-        ctx.hmr.deletePendingUpdate(id);
-        ctx.styles.registry?.removeSource(id);
+        const programPath = resolveProgramPath(file);
+        realPaths.delete(id);
+        const keys = new Set([id]);
+        if (programPath !== id && !existsSync(programPath)) {
+          keys.add(programPath);
+        }
+        for (const key of keys) {
+          ctx.hmr.classNames.delete(key);
+          ctx.hmr.removeComponentPath(key);
+          ctx.hmr.deletePendingUpdate(key);
+          ctx.styles.registry?.removeSource(key);
+          inlinedStylesheets.delete(key);
+        }
         return invalidateCompilation();
       });
       server.watcher.on('change', (file) => {
@@ -630,6 +708,31 @@ export function compilationApiPlugin(
         debugHmr('TS file changed', { file: hmrCtx.file, fileId });
 
         await hotUpdates.schedule(hmrCtx.file, [fileId]);
+
+        // Every request for an inline stylesheet resolves to one stable
+        // synthetic module per style (`<file>.<Class>-<n>.css?direct&ngcomp=…`),
+        // whatever content hash the component asks for. The recompile above
+        // registered the new content, so drop Vite's cached transform of those
+        // modules; otherwise the dev server keeps serving the old CSS until it
+        // restarts.
+        const normalizedFileId = normalizeEmitterLookupId(fileId);
+        const ownerKeys = new Set([
+          normalizedFileId,
+          resolveProgramPath(normalizedFileId),
+        ]);
+        const inlineStyleSources = new Set<string>();
+        for (const ownerKey of ownerKeys) {
+          for (const source of ctx.styles.registry?.getSourcesForOwner(
+            ownerKey,
+          ) ?? []) {
+            inlineStyleSources.add(source);
+          }
+        }
+        for (const source of inlineStyleSources) {
+          hmrCtx.server.moduleGraph
+            .getModulesByFile(source)
+            ?.forEach((mod) => hmrCtx.server.moduleGraph.invalidateModule(mod));
+        }
 
         let result: EmitFileResult | undefined;
 
@@ -681,7 +784,13 @@ export function compilationApiPlugin(
         return hmrCtx.modules;
       }
 
-      if (/\.(html|htm)$/.test(hmrCtx.file)) {
+      // Inlined component stylesheets are compiled into the component
+      // definition, so an edit is handled like a template edit (component
+      // update with liveReload, full reload otherwise).
+      const isInlinedStylesheet =
+        !ctx.shouldExternalizeStyles() &&
+        inlinedStylesheets.has(normalizePath(hmrCtx.file.split('?')[0]));
+      if (/\.(html|htm)$/i.test(hmrCtx.file) || isInlinedStylesheet) {
         const [fileId] = hmrCtx.file.split('?');
         debugHmr('template file changed', { file: hmrCtx.file });
         await hotUpdates.schedule(hmrCtx.file, [fileId]);
@@ -929,7 +1038,9 @@ export function compilationApiPlugin(
       await angularCompilation?.close?.();
       angularCompilation = undefined;
       outputFiles.clear();
+      realPaths.clear();
       pendingWatcherChangedFiles.clear();
+      inlinedStylesheets.clear();
       ctx.hmr.clear();
       sourceFileCache.clear();
       ctx.tsconfigResolver.invalidateAll();

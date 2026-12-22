@@ -160,7 +160,7 @@ catalog:
   nx: 24.0.7
   obug: ^2.1.1
   ofetch: ^1.5.1
-  oxc-parser: ^0.124.0
+  oxc-parser: ^0.158.0
   oxc-transform: ^0.124.0
   oxc-resolver: ^11.19.1
   oxlint: ^1.57.0

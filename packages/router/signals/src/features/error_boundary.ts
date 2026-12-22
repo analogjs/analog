@@ -2,6 +2,7 @@ import {
   EnvironmentInjector,
   ErrorDetails,
   inject,
+  reflectComponentType,
   runInInjectionContext,
   Type,
   untracked,
@@ -38,6 +39,14 @@ function triggerRedirectIfCommand(error: unknown, router: Router): boolean {
     redirect.navigationBehaviorOptions,
   );
   return true;
+}
+
+function declaresErrorInput(component: Type<unknown>): boolean {
+  return (
+    reflectComponentType(component)?.inputs.some(
+      ({ templateName }) => templateName === 'error',
+    ) ?? false
+  );
 }
 
 export function createErrorBoundaryHandler(
@@ -85,10 +94,10 @@ export function createErrorBoundaryHandler(
           },
         );
 
-        try {
+        // The `error` input is optional. Only set it when the error component declares it, since
+        // `setInput` reports an unknown input otherwise.
+        if (declaresErrorInput(errorComponent)) {
           componentRef.setInput('error', error);
-        } catch {
-          // The error component does not declare an `error` input.
         }
       });
     },

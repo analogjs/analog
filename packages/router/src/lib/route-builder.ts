@@ -1,5 +1,5 @@
 import { UrlSegment } from '@angular/router';
-import type { Route } from '@angular/router';
+import type { CanMatchFn, Route } from '@angular/router';
 import type { UrlMatcher } from '@angular/router';
 
 import type { RouteExport } from './models';
@@ -179,6 +179,14 @@ function createOptionalCatchAllMatcher(paramName: string): UrlMatcher {
   };
 }
 
+/**
+ * Stops the router from loading an index page to look for a match when the URL
+ * points to another page. `pathMatch: 'full'` would do the same, but it also
+ * rejects URLs with a named outlet, like `/(modal:details)`.
+ */
+const hasNoRemainingSegments: CanMatchFn = (_route, segments) =>
+  segments.length === 0;
+
 function toRoutes<TFile>(
   rawRoutes: RawRoute[],
   files: Record<string, () => Promise<TFile>>,
@@ -230,6 +238,8 @@ function toRoutes<TFile>(
 
     const optCatchAllMatch = rawRoute.filename?.match(/\[\[\.\.\.([^\]]+)\]\]/);
     const optCatchAllParam = optCatchAllMatch ? optCatchAllMatch[1] : null;
+    const isIndexPage =
+      rawRoute.segment === '' && !children && !optCatchAllParam;
 
     type DebugRoute = Route & {
       filename?: string | null | undefined;
@@ -239,6 +249,7 @@ function toRoutes<TFile>(
     const route: Route & { meta?: typeof analogMeta } & DebugRoute = module
       ? {
           path: rawRoute.segment,
+          ...(isIndexPage ? { canMatch: [hasNoRemainingSegments] } : {}),
           loadChildren: () =>
             module!().then((m) => {
               if (import.meta.env.DEV) {

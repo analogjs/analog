@@ -1,6 +1,6 @@
 {
   "name": "analogjs-platform",
-  "version": "3.2.0",
+  "version": "3.2.1-beta.11",
   "license": "MIT",
   "type": "module",
   "scripts": {

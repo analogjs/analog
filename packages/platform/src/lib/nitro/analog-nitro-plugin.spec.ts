@@ -434,21 +434,22 @@ describe('analogNitroPlugin', () => {
     [{ node: true, noExternals: true }, false],
     [{ node: false }, false],
   ])(
-    'externalizes rxjs only for presets with a module resolver (%o)',
+    'externalizes and traces rxjs only for presets with a module resolver (%o)',
     async (presetOptions, externalized) => {
       const plugin = analogNitroPlugin({ workspaceRoot });
       callConfig(plugin, projectRoot);
       const hooks: Record<string, (...args: any[]) => unknown> = {};
+      const options: any = {
+        rootDir: projectRoot,
+        buildDir: join(projectRoot, '.nitro'),
+        handlers: [],
+        scanDirs: [],
+        virtual: {},
+        renderer: {},
+        ...presetOptions,
+      };
       await (plugin as any).nitro.setup({
-        options: {
-          rootDir: projectRoot,
-          buildDir: join(projectRoot, '.nitro'),
-          handlers: [],
-          scanDirs: [],
-          virtual: {},
-          renderer: {},
-          ...presetOptions,
-        },
+        options,
         hooks: { hook: (name: string, fn: any) => (hooks[name] = fn) },
       });
 
@@ -458,6 +459,7 @@ describe('analogNitroPlugin', () => {
       expect(
         (rolldown.external ?? []).some((p: RegExp) => p.test('rxjs')),
       ).toBe(externalized);
+      expect((options.traceDeps ?? []).includes('rxjs')).toBe(externalized);
     },
   );
 
