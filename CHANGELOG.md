@@ -1,3 +1,19 @@
+## [3.2.1](https://github.com/analogjs/analog/compare/v3.2.0...v3.2.1) (2026-12-22)
+
+### Bug Fixes
+
+- **platform:** trace rxjs into the Nitro v3 server output on Node presets ([#3037](https://github.com/analogjs/analog/issues/3037)) ([1da9674](https://github.com/analogjs/analog/commit/1da9674e2de81eb6207c621a054edb76f323e806))
+- **router:** load index pages only at their own URL ([#3026](https://github.com/analogjs/analog/issues/3026)) ([73bded8](https://github.com/analogjs/analog/commit/73bded8bd6cc9fa5bb1157dbaccd6b65924cf0d0))
+- **vite-plugin-angular:** add externalizeStyles option ([#3015](https://github.com/analogjs/analog/issues/3015)) ([f10a85f](https://github.com/analogjs/analog/commit/f10a85fd0c534a82e71c1a46e64ddc4f4980b56f))
+- **vite-plugin-angular:** clear NGP hostFs cache on incremental updates ([#3018](https://github.com/analogjs/analog/issues/3018)) ([85beed5](https://github.com/analogjs/analog/commit/85beed5d1bc66e3bb925ee257ebecdce3dd7f6a9))
+- **vite-plugin-angular:** invalidate inline stylesheet modules on compilation-api HMR ([#3027](https://github.com/analogjs/analog/issues/3027)) ([d9cd766](https://github.com/analogjs/analog/commit/d9cd7663678ff97f0d253b1264a4f0857592db81))
+- **vite-plugin-angular:** invalidate inline stylesheet modules on component HMR ([#3023](https://github.com/analogjs/analog/issues/3023)) ([c0595f8](https://github.com/analogjs/analog/commit/c0595f89ff972d3848b4418be9eba03cf4701692))
+- **vite-plugin-angular:** link partial declarations outside fesm20 paths ([#3028](https://github.com/analogjs/analog/issues/3028)) ([dc0429f](https://github.com/analogjs/analog/commit/dc0429f4ff4dcd46666926f90295985918779fec))
+- **vite-plugin-angular:** recompile inlined stylesheets when liveReload is false ([#3019](https://github.com/analogjs/analog/issues/3019)) ([2c0da8d](https://github.com/analogjs/analog/commit/2c0da8d60ac2e71b680e75c9b250ea8a391bdf43))
+- **vite-plugin-angular:** resolve HMR component update ids relative to tsconfig rootDirs ([#3013](https://github.com/analogjs/analog/issues/3013)) ([06e0929](https://github.com/analogjs/analog/commit/06e0929ba1d8a300cae559e6b456a1ac85f47de1))
+- **vite-plugin-angular:** resolve NGP HMR ids relative to rootDirs ([#3029](https://github.com/analogjs/analog/issues/3029)) ([dc78edd](https://github.com/analogjs/analog/commit/dc78edd24d60c79f1e393e320c0b04b9875d507b))
+- **vite-plugin-angular:** update oxc-parser to ^0.158.0 ([#3021](https://github.com/analogjs/analog/issues/3021)) ([d0c4cec](https://github.com/analogjs/analog/commit/d0c4cec30f42adefaedec12ee0cc0faa6bbdd888))
+
 ## [3.2.1-beta.11](https://github.com/analogjs/analog/compare/v3.2.1-beta.10...v3.2.1-beta.11) (2026-12-21)
 
 ### Bug Fixes
