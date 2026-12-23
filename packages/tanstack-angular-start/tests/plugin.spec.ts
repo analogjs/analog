@@ -103,6 +103,7 @@ describe('tanstack-angular-start vite plugin', () => {
 
       // Verify pre-existing targets still validate cleanly alongside angular
       expect(getConfig({ target: 'react' }, workDir).target).toBe('react');
+      expect(getConfig({ target: 'solid' }, workDir).target).toBe('solid');
       expect(getConfig({ target: 'vue' }, workDir).target).toBe('vue');
 
       const config = getConfig(
@@ -125,6 +126,80 @@ describe('tanstack-angular-start vite plugin', () => {
       );
       expect(output).toContain("'/posts/$postId':");
       expect(output).toContain('export const routeTree');
+    } finally {
+      rmSync(workDir, { recursive: true, force: true });
+    }
+  });
+
+  it('preserves react, solid, and vue template resolution and transforms angular routes without @tanstack/angular-router imports', async () => {
+    const workDir = mkdtempSync(join(tmpdir(), 'tsr-targets-gen-'));
+    try {
+      for (const [target, expectedPkg] of [
+        ['react', '@tanstack/react-router'],
+        ['solid', '@tanstack/solid-router'],
+        ['vue', '@tanstack/vue-router'],
+      ] as const) {
+        const targetDir = join(workDir, target);
+        const routesDir = join(targetDir, 'src', 'routes');
+        const generatedRouteTree = join(targetDir, 'src', 'routeTree.gen.ts');
+        mkdirSync(routesDir, { recursive: true });
+        writeFileSync(
+          join(routesDir, '__root.ts'),
+          `import { createRootRoute } from '${expectedPkg}';\nexport const Route = createRootRoute({});\n`,
+        );
+        writeFileSync(
+          join(routesDir, 'index.ts'),
+          `import { createFileRoute } from '${expectedPkg}';\nexport const Route = createFileRoute('/')({});\n`,
+        );
+
+        const config = getConfig(
+          {
+            target,
+            routesDirectory: routesDir,
+            generatedRouteTree,
+            tmpDir: join(targetDir, '.tanstack', 'tmp'),
+            disableLogging: true,
+          },
+          targetDir,
+        );
+        await new Generator({ config, root: targetDir }).run();
+
+        const output = readFileSync(generatedRouteTree, 'utf-8');
+        expect(output).toContain(`declare module '${expectedPkg}'`);
+      }
+
+      // Exercise transform() and template scaffolding for target: 'angular'
+      const angularDir = join(workDir, 'angular');
+      const routesDir = join(angularDir, 'src', 'routes');
+      const generatedRouteTree = join(angularDir, 'src', 'routeTree.gen.ts');
+      mkdirSync(routesDir, { recursive: true });
+      writeFileSync(
+        join(routesDir, '__root.ts'),
+        `import { createRootRoute } from '@analogjs/tanstack-angular-router';\nexport const Route = createRootRoute({});\n`,
+      );
+      // Route file with stale route path forces transform() to rewrite it
+      const renamedRoute = join(routesDir, 'about.ts');
+      writeFileSync(
+        renamedRoute,
+        `import { createFileRoute } from '@analogjs/tanstack-angular-router';\nexport const Route = createFileRoute('/old-path')({});\n`,
+      );
+
+      const config = getConfig(
+        {
+          target: 'angular' as never,
+          routesDirectory: routesDir,
+          generatedRouteTree,
+          tmpDir: join(angularDir, '.tanstack', 'tmp'),
+          disableLogging: true,
+        },
+        angularDir,
+      );
+      await new Generator({ config, root: angularDir }).run();
+
+      const transformed = readFileSync(renamedRoute, 'utf-8');
+      expect(transformed).toContain("createFileRoute('/about')");
+      expect(transformed).toContain('@analogjs/tanstack-angular-router');
+      expect(transformed).not.toContain('@tanstack/angular-router');
     } finally {
       rmSync(workDir, { recursive: true, force: true });
     }

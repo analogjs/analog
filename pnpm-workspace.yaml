@@ -63,14 +63,14 @@ catalog:
   '@tanstack/angular-store': ^0.11.3
   '@tanstack/history': ^1.162.5
   '@tanstack/query-core': 5.108.0
-  '@tanstack/router-core': ^1.171.39
+  '@tanstack/router-core': ^1.173.0
   '@tanstack/router-devtools-core': ^1.168.4
-  '@tanstack/router-generator': ^1.169.0
-  '@tanstack/router-plugin': ^1.170.0
-  '@tanstack/start-client-core': ^1.170.39
-  '@tanstack/start-plugin-core': ^1.173.0
-  '@tanstack/start-server-core': ^1.169.45
-  '@tanstack/start-storage-context': ^1.167.41
+  '@tanstack/router-generator': ^1.169.2
+  '@tanstack/router-plugin': ^1.170.2
+  '@tanstack/start-client-core': ^1.170.41
+  '@tanstack/start-plugin-core': ^1.173.2
+  '@tanstack/start-server-core': ^1.170.0
+  '@tanstack/start-storage-context': ^1.167.43
   '@testing-library/angular': ^19.6.0
   '@testing-library/dom': ^10.4.0
   '@testing-library/jest-dom': ^6.6.3
@@ -285,7 +285,7 @@ catalogs:
     md4x: '>=0.0.29'
     satori: ^0.10.14
 patchedDependencies:
-  '@tanstack/router-generator': .grafts/tanstack-router-generator-angular-target/variants/v1.patch
+  '@tanstack/router-generator': .grafts/tanstack-router-generator-angular-target/variants/v1.169.2.patch
   '@tanstack/router-plugin': .grafts/tanstack-router-plugin-angular-target/variants/v1.patch
 ignorePatchFailures: false
 
