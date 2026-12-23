@@ -2,7 +2,7 @@
 id: tanstack-router-generator-angular-target
 rootstock:
   package: '@tanstack/router-generator'
-  verified: 1.169.0
+  verified: 1.169.2
 mechanism: patch
 targets:
   - dist/esm/config.js
@@ -12,8 +12,10 @@ targets:
   - dist/cjs/template.cjs
   - dist/cjs/transform/transform.cjs
 variants:
-  - range: '>=1.0.0-0'
+  - range: '>=1.0.0-0 <1.169.2'
     module: ./variants/v1.patch
+  - range: '>=1.169.2'
+    module: ./variants/v1.169.2.patch
 status: applied
 ---
 
@@ -66,3 +68,5 @@ standalone Angular component scaffolding templates (`component: () => RouteCompo
 - 2026-11-30: Graft created against `@tanstack/router-generator@1.169.0` to enable Phase 3
   file-based route generation (`routeTree.gen.ts`) for `@analogjs/tanstack-angular-router` and
   `@analogjs/tanstack-angular-start`.
+- 2026-12-23: Added variant ./variants/v1.169.2.patch for ">=1.169.2". Narrowed ./variants/v1.patch to ">=1.0.0-0 <1.169.2". Updated baseConfigSchema context in dist/esm/config.js and dist/cjs/config.cjs after upstream extracted virtualRouteConfigSchema from virtualRootRouteSchema in 1.169.2.
+- 2026-12-23: Verified against @tanstack/router-generator@1.169.2 by `graft sync` (cheap path, variant ./variants/v1.169.2.patch unchanged).
