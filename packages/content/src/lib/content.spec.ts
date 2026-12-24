@@ -7,7 +7,13 @@ import {
 import { ActivatedRoute, convertToParamMap } from '@angular/router';
 import { ApplicationRef } from '@angular/core';
 import { afterEach, expect, vi } from 'vitest';
-import { BehaviorSubject, lastValueFrom, Observable, of } from 'rxjs';
+import {
+  BehaviorSubject,
+  firstValueFrom,
+  lastValueFrom,
+  Observable,
+  of,
+} from 'rxjs';
 
 import { CONTENT_FILES_TOKEN } from './content-files-token';
 import { injectContent } from './content';
@@ -144,6 +150,27 @@ Test Content`),
     );
     expect(c.slug).toEqual('custom-prefix-slug-test');
   });
+
+  it.each([
+    ['über-uns', '/src/content/%C3%BCber-uns.md'],
+    ['my post', '/src/content/my%20post.md'],
+    ['größe', '/src/content/größen/gr%C3%B6%C3%9Fe.md', 'größen'],
+    // The URL-encoded slug from `injectContentFiles()`
+    ['%C3%BCber-uns', '/src/content/%C3%BCber-uns.md'],
+  ])(
+    'should find the file for the slug "%s" when the key is URL-encoded',
+    async (slug, key, subdirectory = '') => {
+      const { injectContent } = setup({
+        customParam: { subdirectory, param: 'slug' },
+        routeParams: { slug },
+        contentFiles: { [key]: () => Promise.resolve('Test Content') },
+      });
+
+      const c = await firstValueFrom(injectContent());
+      expect(c.content).toMatch('Test Content');
+      expect(c.slug).toEqual(slug);
+    },
+  );
 
   it('should return ContentFile object when a custom filename is provided', async () => {
     const customParam = { customFilename: 'custom-filename-test' };

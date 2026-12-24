@@ -187,6 +187,27 @@ slug: 'my-post'
     });
   });
 
+  it.each([
+    ['über-uns', '/src/content/%C3%BCber-uns.md'],
+    // Bare slug of a file in a subdirectory
+    ['my post', '/src/content/blog/my%20post.md'],
+    // The URL-encoded slug from `injectContentFiles()`
+    ['%C3%BCber-uns', '/src/content/%C3%BCber-uns.md'],
+  ])(
+    'finds the file for the slug "%s" when the key is URL-encoded',
+    async (slug, key) => {
+      setup({
+        routeParams: { slug },
+        contentFiles: { [key]: () => Promise.resolve('Body content') },
+      });
+
+      const result = TestBed.inject(TEST_RESOURCE_TOKEN);
+      await settleResource(result);
+
+      expect(result.value()?.content).toBe('Body content');
+    },
+  );
+
   it('resolves nested paths that include a content segment name', async () => {
     const contentFiles = {
       '/src/content/docs/reference/api/nested/content.md': () =>

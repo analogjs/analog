@@ -14,6 +14,7 @@ import {
   type ContentFileModule,
   parseContentFile,
 } from './parse-content-file';
+import { normalizeContentFiles } from './utils/normalize-content-files';
 import { waitFor } from './utils/zone-wait-for';
 import { RenderTaskService } from './render-task.service';
 
@@ -28,14 +29,7 @@ function getContentFile<
   contentRenderer: ContentRenderer,
   locale?: string | null,
 ): Observable<ContentFile<Attributes | Record<string, never>>> {
-  // Normalize file keys so both "/src/content/..." and "/<project>/src/content/..." resolve.
-  const normalizedFiles: Record<string, ContentFileLoader> = {};
-  for (const [key, resolver] of Object.entries(contentFiles)) {
-    const normalizedKey = key
-      .replace(/^(?:.*?)\/content(?=\/)/, '/src/content')
-      .replace(/\/{2,}/g, '/');
-    normalizedFiles[normalizedKey] = resolver;
-  }
+  const normalizedFiles = normalizeContentFiles(contentFiles);
 
   const base = `/src/content/${prefix}${slug}`.replace(/\/{2,}/g, '/');
   const candidates = [`${base}.md`, `${base}/index.md`];
