@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { createRouter } from 'radix3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { getPageHandlers } from './get-page-handlers';
@@ -49,6 +50,29 @@ describe('getPageHandlers', () => {
       writeFileSync(path, 'export const load = async () => ({});');
     }
   };
+
+  it('matches dynamic params with hyphens', () => {
+    writePageEndpoints([
+      '[...slug].server.ts',
+      'shops/[shop-id]/items.[item-id].server.ts',
+    ]);
+
+    const handlers = getPageHandlers({
+      workspaceRoot,
+      sourceRoot: 'src',
+      rootDir: '.',
+    });
+    const router = createRouter({
+      routes: Object.fromEntries(
+        handlers.map(({ route, handler }) => [route, { handler }]),
+      ),
+    });
+
+    expect(router.lookup('/api/_analog/pages/shops/1/items/2')).toEqual({
+      handler: expect.stringContaining('items.[item-id].server.ts'),
+      params: { 'shop-id': '1', 'item-id': '2' },
+    });
+  });
 
   it('rewrites route groups in every segment', () => {
     writePageEndpoints([
