@@ -1,4 +1,5 @@
 import type { NitroEventHandler } from 'nitro/types';
+import { normalizePath } from 'vite';
 
 import { getPageEndpoints } from '../get-page-endpoints.js';
 
@@ -24,8 +25,9 @@ export function getPageHandlers(
  * where a name ends: `[id]-detail` and `[id-detail]` are both `:id-detail`.
  */
 function replaceHyphensInParams(route: string, file: string): string {
+  const pagePath = normalizePath(file).replace(/^.*?\/pages/, '');
   const names = Array.from(
-    file.matchAll(/\[(?:\.{3})?([\w-]+)\]/g),
+    pagePath.matchAll(/\[(?:\.{3})?([\w-]+)\]/g),
     ([, name]) => name,
   );
   return route.replace(/:[\w-]+/g, (param) => {

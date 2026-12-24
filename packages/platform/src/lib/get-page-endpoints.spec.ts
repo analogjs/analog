@@ -115,4 +115,16 @@ describe('getPageEndpoints', () => {
       '/api/_analog/pages/orders/:id-detail/:id_detail',
     );
   });
+
+  it('ignores brackets above the pages directory in param names', () => {
+    const root = join(workspaceRoot, '[checkout]');
+    const path = join(root, 'src/app/pages/products/[product-id].server.ts');
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, 'export const load = async () => ({});');
+
+    const handlers = getPageHandlers({ ...args(), workspaceRoot: root });
+    expect(handlers.map(({ route }) => route)).toEqual([
+      '/api/_analog/pages/products/:product_id',
+    ]);
+  });
 });
