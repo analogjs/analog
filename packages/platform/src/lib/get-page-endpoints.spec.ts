@@ -109,4 +109,22 @@ describe('getPageEndpoints', () => {
 
     expect(routes.sort()).toEqual(['/pages/about', '/pages/users/:id']);
   });
+
+  it('keeps the app as the base for directories whose name starts with `..`', () => {
+    const file = join(
+      workspaceRoot,
+      'pages-demo/app/..shared/pages/about.server.ts',
+    );
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, 'export const load = async () => ({});');
+
+    const routes = getPageEndpoints({
+      workspaceRoot,
+      sourceRoot: 'src',
+      rootDir: 'pages-demo/app',
+      additionalPagesDirs: ['/pages-demo/app/..shared/pages'],
+    }).map(({ route }) => route);
+
+    expect(routes).toEqual(['/pages/about']);
+  });
 });

@@ -90,7 +90,8 @@ export function getPageHandlers({
   // parent directory like `/home/me/pages-demo` is taken for the pages directory.
   const toRelativePath = (file: string) => {
     const path = relative(root, file);
-    return `/${normalizePath(path.startsWith('..') ? relative(workspaceRoot, file) : path)}`;
+    const isOutsideRoot = /^\.\.(?:[\\/]|$)/.test(path);
+    return `/${normalizePath(isOutsideRoot ? relative(workspaceRoot, file) : path)}`;
   };
 
   // Transform each discovered file into a Nitro event handler
