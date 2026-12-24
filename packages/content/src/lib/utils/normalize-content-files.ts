@@ -12,7 +12,6 @@ export function normalizeContentFiles(
   contentFiles: Record<string, ContentFileLoader>,
 ): Record<string, ContentFileLoader> {
   const normalizedFiles: Record<string, ContentFileLoader> = {};
-  const decodedFiles: Record<string, ContentFileLoader> = {};
 
   for (const [key, resolver] of Object.entries(contentFiles)) {
     const normalizedKey = key
@@ -22,10 +21,14 @@ export function normalizeContentFiles(
       // normalize duplicate slashes
       .replace(/\/{2,}/g, '/');
     normalizedFiles[normalizedKey] = resolver;
-    decodedFiles[decode(normalizedKey)] = resolver;
   }
 
-  return { ...decodedFiles, ...normalizedFiles };
+  // Add the decoded names last, so they never take precedence over a real key
+  for (const [key, resolver] of Object.entries(normalizedFiles)) {
+    normalizedFiles[decode(key)] ??= resolver;
+  }
+
+  return normalizedFiles;
 }
 
 function decode(key: string): string {

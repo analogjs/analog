@@ -208,6 +208,21 @@ slug: 'my-post'
     },
   );
 
+  it('prefers a real key over the decoded name of another file', async () => {
+    setup({
+      routeParams: { slug: 'my%20post' },
+      contentFiles: {
+        '/src/content/a/my%20post.md': () => Promise.resolve('First'),
+        '/src/content/b/my%2520post.md': () => Promise.resolve('Second'),
+      },
+    });
+
+    const result = TestBed.inject(TEST_RESOURCE_TOKEN);
+    await settleResource(result);
+
+    expect(result.value()?.content).toBe('First');
+  });
+
   it('resolves nested paths that include a content segment name', async () => {
     const contentFiles = {
       '/src/content/docs/reference/api/nested/content.md': () =>
