@@ -319,6 +319,21 @@ describe('routerPlugin', () => {
       expect(keys).not.toContain('/-tools/src/app/pages/test.page.ts');
     });
 
+    it('keeps app-relative keys for app directories that start with two dots', () => {
+      vi.mocked(globSync)
+        .mockReturnValueOnce([`${appRoot}/..shared/pages/test.page.ts`])
+        .mockReturnValueOnce([]);
+
+      const transform = getTransformPlugin('analog-glob-routes');
+      const result = transform.handler(
+        'export let ANALOG_ROUTE_FILES = {}; export let ANALOG_CONTENT_ROUTE_FILES = {};',
+      );
+
+      expect(extractKeys(result.code)).toContain(
+        '/..shared/pages/test.page.ts',
+      );
+    });
+
     it('normalizes content route file keys outside app root', () => {
       vi.mocked(globSync)
         .mockReturnValueOnce([])
