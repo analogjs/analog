@@ -108,7 +108,7 @@ export function contentPlugin(
     // `/apps/my-app-tools` also start with `/apps/my-app`. A relative path only
     // represents in-app content when it stays within `root`.
     const isInApp =
-      !relativeToRoot.startsWith('..') && !relativeToRoot.startsWith('/');
+      !/^\.\.(?:\/|$)/.test(relativeToRoot) && !relativeToRoot.startsWith('/');
 
     // Both branches prepend `/` so generated keys are always absolute-
     // looking (`/src/content/...` for in-app, `/libs/shared/...` for

@@ -112,6 +112,17 @@ describe('content plugin', () => {
       );
     });
 
+    it('keeps root-relative keys for app directories that start with two dots', () => {
+      vi.mocked(globSync).mockReturnValueOnce([
+        `${appRoot}/..shared/docs/post.md`,
+      ]);
+
+      const { transform } = getDiscoveryPlugins();
+      const result = transform.handler('const ANALOG_CONTENT_FILE_LIST = {};');
+
+      expect(extractKeys(result.code)).toEqual(['/..shared/docs/post.md']);
+    });
+
     it('normalizes workspace content keys outside app root', () => {
       vi.mocked(globSync).mockReturnValueOnce([
         'libs/shared/feature/src/content/post.md',
