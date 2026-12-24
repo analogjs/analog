@@ -169,35 +169,35 @@ catalogs:
       specifier: ^0.11.3
       version: 0.11.3
     '@tanstack/history':
-      specifier: ^1.162.5
-      version: 1.162.5
+      specifier: ^1.162.6
+      version: 1.162.6
     '@tanstack/query-core':
       specifier: 5.108.0
       version: 5.108.0
     '@tanstack/router-core':
-      specifier: ^1.171.39
-      version: 1.171.39
+      specifier: ^1.173.1
+      version: 1.173.1
     '@tanstack/router-devtools-core':
       specifier: ^1.168.4
       version: 1.168.4
     '@tanstack/router-generator':
-      specifier: ^1.169.0
-      version: 1.169.0
+      specifier: ^1.169.3
+      version: 1.169.3
     '@tanstack/router-plugin':
-      specifier: ^1.170.0
-      version: 1.170.0
+      specifier: ^1.170.3
+      version: 1.170.3
     '@tanstack/start-client-core':
-      specifier: ^1.170.39
-      version: 1.170.39
+      specifier: ^1.170.42
+      version: 1.170.42
     '@tanstack/start-plugin-core':
-      specifier: ^1.173.0
-      version: 1.173.0
+      specifier: ^1.173.3
+      version: 1.173.3
     '@tanstack/start-server-core':
-      specifier: ^1.169.45
-      version: 1.169.45
+      specifier: ^1.170.1
+      version: 1.170.1
     '@tanstack/start-storage-context':
-      specifier: ^1.167.41
-      version: 1.167.41
+      specifier: ^1.167.44
+      version: 1.167.44
     '@testing-library/angular':
       specifier: ^19.6.0
       version: 19.6.0
@@ -621,8 +621,8 @@ overrides:
 
 patchedDependencies:
   '@tanstack/router-generator':
-    hash: 28aaa57bcfddef4c83dddb75b168a83a367a474012dd8b4a6f4c287e0bca4179
-    path: .grafts/tanstack-router-generator-angular-target/variants/v1.patch
+    hash: 905d10cc99c9f83eb8f8ac279fce5e222172cedb2981ad6bcb21c91a275f6cf2
+    path: .grafts/tanstack-router-generator-angular-target/variants/v1.169.3.patch
   '@tanstack/router-plugin':
     hash: fc78cc948b44245378c82a7b462f60e5b257588949f62af825eda9147ce0ab00
     path: .grafts/tanstack-router-plugin-angular-target/variants/v1.patch
@@ -1748,7 +1748,7 @@ importers:
     dependencies:
       '@analogjs/vite-plugin-angular':
         specifier: catalog:peerVitestAngular
-        version: 2.4.7(@angular-devkit/build-angular@22.3.0(ea716c683cc2b38f693f9ef851558332))(@angular/build@21.2.7(ba53257cf716bedaf9f511b8c6693c51))
+        version: 2.4.7(@angular-devkit/build-angular@22.3.0(ea716c683cc2b38f693f9ef851558332))(@angular/build@21.2.7(75c2261b11508d27bae3c5a03ffbc17d))
       '@storybook/angular':
         specifier: catalog:peerStorybook
         version: 10.6.9(e1d4fbf89061a8c62028e1bf9a10168e)
@@ -1781,10 +1781,10 @@ importers:
         version: 0.11.3(@angular/common@22.3.0(@angular/core@22.3.0(@angular/compiler@22.3.0)(rxjs@7.8.2)(zone.js@0.16.3))(rxjs@7.8.2))(@angular/core@22.3.0(@angular/compiler@22.3.0)(rxjs@7.8.2)(zone.js@0.16.3))
       '@tanstack/history':
         specifier: 'catalog:'
-        version: 1.162.5
+        version: 1.162.6
       '@tanstack/router-core':
         specifier: 'catalog:'
-        version: 1.171.39
+        version: 1.173.1
       jsesc:
         specifier: 'catalog:'
         version: 3.1.0
@@ -1834,7 +1834,7 @@ importers:
         version: 22.3.0(@angular/compiler@22.3.0)(rxjs@7.8.2)(zone.js@0.16.3)
       '@tanstack/router-devtools-core':
         specifier: 'catalog:'
-        version: 1.168.4(@tanstack/router-core@1.171.39)(csstype@3.2.3)
+        version: 1.168.4(@tanstack/router-core@1.173.1)(csstype@3.2.3)
       rxjs:
         specifier: ^7.8.0
         version: 7.8.2
@@ -1881,16 +1881,16 @@ importers:
         version: 22.3.0(@angular/common@22.3.0(@angular/core@22.3.0(@angular/compiler@22.3.0)(rxjs@7.8.2)(zone.js@0.16.3))(rxjs@7.8.2))(@angular/compiler@22.3.0)(@angular/core@22.3.0(@angular/compiler@22.3.0)(rxjs@7.8.2)(zone.js@0.16.3))(@angular/platform-browser@22.3.0(@angular/animations@22.3.0(@angular/core@22.3.0(@angular/compiler@22.3.0)(rxjs@7.8.2)(zone.js@0.16.3)))(@angular/common@22.3.0(@angular/core@22.3.0(@angular/compiler@22.3.0)(rxjs@7.8.2)(zone.js@0.16.3))(rxjs@7.8.2))(@angular/core@22.3.0(@angular/compiler@22.3.0)(rxjs@7.8.2)(zone.js@0.16.3)))(rxjs@7.8.2)
       '@tanstack/router-core':
         specifier: 'catalog:'
-        version: 1.171.39
+        version: 1.173.1
       '@tanstack/start-client-core':
         specifier: 'catalog:'
-        version: 1.170.39
+        version: 1.170.42
       '@tanstack/start-plugin-core':
         specifier: 'catalog:'
-        version: 1.173.0(@rspack/core@1.7.11(@swc/helpers@0.5.21))(esbuild@0.28.2)(rolldown@1.3.1)(rollup@4.60.2)(vite@8.3.8(@types/node@25.6.0)(esbuild@0.28.2)(jiti@2.7.0)(less@4.9.1)(sass-embedded@1.108.2)(sass@1.108.2)(terser@5.51.2)(yaml@2.9.0))(webpack@5.112.2(@swc/core@1.15.24(@swc/helpers@0.5.21))(esbuild@0.28.2)(lightningcss@1.33.0)(postcss@8.5.9)(sharp@0.34.5))
+        version: 1.173.3(@rspack/core@1.7.11(@swc/helpers@0.5.21))(esbuild@0.28.2)(rolldown@1.3.1)(rollup@4.60.2)(vite@8.3.8(@types/node@25.6.0)(esbuild@0.28.2)(jiti@2.7.0)(less@4.9.1)(sass-embedded@1.108.2)(sass@1.108.2)(terser@5.51.2)(yaml@2.9.0))(webpack@5.112.2(@swc/core@1.15.24(@swc/helpers@0.5.21))(esbuild@0.28.2)(lightningcss@1.33.0)(postcss@8.5.9)(sharp@0.34.5))
       '@tanstack/start-server-core':
         specifier: 'catalog:'
-        version: 1.169.45
+        version: 1.170.1
       vite:
         specifier: '>=6.0.0'
         version: 8.3.8(@types/node@25.6.0)(esbuild@0.28.2)(jiti@2.7.0)(less@4.9.1)(sass-embedded@1.108.2)(sass@1.108.2)(terser@5.51.2)(yaml@2.9.0)
@@ -1906,13 +1906,13 @@ importers:
         version: link:../vitest-angular
       '@tanstack/router-generator':
         specifier: 'catalog:'
-        version: 1.169.0(patch_hash=28aaa57bcfddef4c83dddb75b168a83a367a474012dd8b4a6f4c287e0bca4179)
+        version: 1.169.3(patch_hash=905d10cc99c9f83eb8f8ac279fce5e222172cedb2981ad6bcb21c91a275f6cf2)
       '@tanstack/router-plugin':
         specifier: 'catalog:'
-        version: 1.170.0(patch_hash=fc78cc948b44245378c82a7b462f60e5b257588949f62af825eda9147ce0ab00)(@rspack/core@1.7.11(@swc/helpers@0.5.21))(esbuild@0.28.2)(rolldown@1.3.1)(rollup@4.60.2)(vite@8.3.8(@types/node@25.6.0)(esbuild@0.28.2)(jiti@2.7.0)(less@4.9.1)(sass-embedded@1.108.2)(sass@1.108.2)(terser@5.51.2)(yaml@2.9.0))(webpack@5.112.2(@swc/core@1.15.24(@swc/helpers@0.5.21))(esbuild@0.28.2)(lightningcss@1.33.0)(postcss@8.5.9)(sharp@0.34.5))
+        version: 1.170.3(patch_hash=fc78cc948b44245378c82a7b462f60e5b257588949f62af825eda9147ce0ab00)(@rspack/core@1.7.11(@swc/helpers@0.5.21))(esbuild@0.28.2)(rolldown@1.3.1)(rollup@4.60.2)(vite@8.3.8(@types/node@25.6.0)(esbuild@0.28.2)(jiti@2.7.0)(less@4.9.1)(sass-embedded@1.108.2)(sass@1.108.2)(terser@5.51.2)(yaml@2.9.0))(webpack@5.112.2(@swc/core@1.15.24(@swc/helpers@0.5.21))(esbuild@0.28.2)(lightningcss@1.33.0)(postcss@8.5.9)(sharp@0.34.5))
       '@tanstack/start-storage-context':
         specifier: 'catalog:'
-        version: 1.167.41
+        version: 1.167.44
       typescript:
         specifier: 'catalog:'
         version: 6.0.3
@@ -1930,10 +1930,10 @@ importers:
         version: 22.3.0(@angular/animations@22.3.0(@angular/core@22.3.0(@angular/compiler@22.3.0)(rxjs@7.8.2)(zone.js@0.16.3)))(@angular/common@22.3.0(@angular/core@22.3.0(@angular/compiler@22.3.0)(rxjs@7.8.2)(zone.js@0.16.3))(rxjs@7.8.2))(@angular/core@22.3.0(@angular/compiler@22.3.0)(rxjs@7.8.2)(zone.js@0.16.3))
       '@tanstack/router-core':
         specifier: 'catalog:'
-        version: 1.171.39
+        version: 1.173.1
       '@tanstack/start-client-core':
         specifier: 'catalog:'
-        version: 1.170.39
+        version: 1.170.42
       tslib:
         specifier: 'catalog:'
         version: 2.8.1
@@ -1968,10 +1968,10 @@ importers:
         version: 22.3.0(@angular/common@22.3.0(@angular/core@22.3.0(@angular/compiler@22.3.0)(rxjs@7.8.2)(zone.js@0.16.3))(rxjs@7.8.2))(@angular/compiler@22.3.0)(@angular/core@22.3.0(@angular/compiler@22.3.0)(rxjs@7.8.2)(zone.js@0.16.3))(@angular/platform-browser@22.3.0(@angular/animations@22.3.0(@angular/core@22.3.0(@angular/compiler@22.3.0)(rxjs@7.8.2)(zone.js@0.16.3)))(@angular/common@22.3.0(@angular/core@22.3.0(@angular/compiler@22.3.0)(rxjs@7.8.2)(zone.js@0.16.3))(rxjs@7.8.2))(@angular/core@22.3.0(@angular/compiler@22.3.0)(rxjs@7.8.2)(zone.js@0.16.3)))(rxjs@7.8.2)
       '@tanstack/router-core':
         specifier: 'catalog:'
-        version: 1.171.39
+        version: 1.173.1
       '@tanstack/start-server-core':
         specifier: 'catalog:'
-        version: 1.169.45
+        version: 1.170.1
       tslib:
         specifier: 'catalog:'
         version: 2.8.1
@@ -8267,15 +8267,15 @@ packages:
       '@angular/common': 22.3.0
       '@angular/core': 22.3.0
 
-  '@tanstack/history@1.162.5':
-    resolution: {integrity: sha512-w1+YvwmTkwt5n8yUqEH3IWZ9DsmorCZW/EQ3KYHnqEgIkOZpH54NvW6/Epq3Dzb8H0ifIeYX8PExvrNLIH5FIA==}
+  '@tanstack/history@1.162.6':
+    resolution: {integrity: sha512-2OhfbIrTd4op25wMunjAIqdBpTzcI5aBMy95x+5XdRJdtqKcP2/M/A0ODKmcfCz7GriNsOX24UYt2zK3qJY+0A==}
     engines: {node: '>=20.19'}
 
   '@tanstack/query-core@5.108.0':
     resolution: {integrity: sha512-X9zJUtEV/0D2q9pmGS/Bza8S4bNovSBhZOtdhtu0fzsHwizC6C+Eh/q5CX3MQBchsRMrirWVQmv7Fp4OStzV9g==}
 
-  '@tanstack/router-core@1.171.39':
-    resolution: {integrity: sha512-qUhoJ0meuSUqGYQbHbcJYdASr06YtK+bulbj6vtrhKYFkLgkSsZ6tXmMyym7sFxiSJSPYgasgozrL01LyyR/6A==}
+  '@tanstack/router-core@1.173.1':
+    resolution: {integrity: sha512-uJQOdhqgIXGNFr2Z3f6GrW4vOPIqjiPKokn8oHXN3rERsedCHUxUDUkKYC26T73yC6+ZN3MAgUgZBGvMIF0jng==}
     engines: {node: '>=20.19'}
 
   '@tanstack/router-devtools-core@1.168.4':
@@ -8288,16 +8288,16 @@ packages:
       csstype:
         optional: true
 
-  '@tanstack/router-generator@1.169.0':
-    resolution: {integrity: sha512-M/ihGpncR+lngaePkk3LNA4fJFPWyfOaz/apRC7Um9QoE6rTgVBq4Tnj0q1ePBzXLUQ53gvvU5rgeDd9R32e0w==}
+  '@tanstack/router-generator@1.169.3':
+    resolution: {integrity: sha512-JQ192edrKiiB6RFv0Cxqez2HZAGDxngNr1bF9NUF+uOmBZLvItK95TraYCIW51hOLw19h/PJjA4m9hRB2YXOpw==}
     engines: {node: ^20.19.0 || >=22.12.0}
 
-  '@tanstack/router-plugin@1.170.0':
-    resolution: {integrity: sha512-F5+NputdOEdh3hGGc8bUpBTROcIM9Gx17gS4yP9OVN3eP/nfed5R1ZH75Vusutg1i6JgD8l7Pe1X4Zf8eACoGg==}
+  '@tanstack/router-plugin@1.170.3':
+    resolution: {integrity: sha512-gPYV1Z0yJVRsedctIBWGgdrRag4/bJHoC5aOy84KVrrbLJLmzmoR9Eesz3XVoioUOfHD1XRd9PoWsAOj8mvFmg==}
     engines: {node: ^20.19.0 || >=22.12.0}
     peerDependencies:
       '@rsbuild/core': '>=1.0.2 || ^2.0.0'
-      '@tanstack/react-router': ^1.170.46
+      '@tanstack/react-router': ^1.172.1
       vite: '>=6.0.0'
       vite-plugin-solid: ^2.11.10 || ^3.0.0-0
       webpack: '>=5.92.0'
@@ -8313,20 +8313,20 @@ packages:
       webpack:
         optional: true
 
-  '@tanstack/router-utils@1.163.0':
-    resolution: {integrity: sha512-OMeFv8aRwk9Xtf3JhRmQrjtMxCj7qqfnsueASuL8xUgItoblIL9eCIyt4Zv0hk3LBp/s7NqviZgQhiAfDhJb/A==}
+  '@tanstack/router-utils@1.163.1':
+    resolution: {integrity: sha512-R5ONt9M0wl82+pZSJq9yG7eHT3lH9D/DpVCYD8Xbu6ca2TgGKGWjmKGB1TgEYXK5eYxVEdPwW0xvagx1hxZ61A==}
     engines: {node: ^20.19.0 || >=22.12.0}
 
-  '@tanstack/start-client-core@1.170.39':
-    resolution: {integrity: sha512-G0VJbZFf9/dYomQjZkWapaTjkjEI4vbk1jnxhhVtQ3nTRb3sIRc196j+S+qZcySfEV5W9TJHu4KatjSzjZZQwQ==}
+  '@tanstack/start-client-core@1.170.42':
+    resolution: {integrity: sha512-lAD2ZRzYZsgMiB2fjaybJ+b8z6uMYCF4rCbu17LBbljBm5MirKASiU55SMqJF3FdYGZgA5ZqW1QziDjWl31Hww==}
     engines: {node: '>=22.12.0'}
 
-  '@tanstack/start-fn-stubs@1.162.0':
-    resolution: {integrity: sha512-QWfUZ3Yo923tdQn38LyKMU8rcTw69zc+T4dAvgTWV4O56SqFRsGfS0lSWIMhJRwXIx/bvdi7nTUBDdZtTHtpTQ==}
+  '@tanstack/start-fn-stubs@1.162.1':
+    resolution: {integrity: sha512-7syzwNVmbLtlF8/LeeSjl3CjF8kr8c4Qa7Da8w0uEZp057Zn/Km9klTVbg/s5fEXEDzbcB5D3Q1ZULTq8K953A==}
     engines: {node: '>=22.12.0'}
 
-  '@tanstack/start-plugin-core@1.173.0':
-    resolution: {integrity: sha512-YVRc7gR+H/O93sflAvauK8IcVtxt662U6I7ZwtVCv/Uox/vGDKBGtg/Prqi/mQdWRLmY74xNILpmDx3TO9gI7g==}
+  '@tanstack/start-plugin-core@1.173.3':
+    resolution: {integrity: sha512-y1C9WHIeVuXdLvLDDVnc2tIPI9k38hyuw7reRKW3u2NqNeVPivM9tILXfZHxnUQio+LUUU1v2SY7J2aCKW2LPw==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@rsbuild/core': ^2.0.5
@@ -8337,19 +8337,19 @@ packages:
       vite:
         optional: true
 
-  '@tanstack/start-server-core@1.169.45':
-    resolution: {integrity: sha512-fKySLUGIy7aVYR6ZRgjC19TQdsZ+q/54M9hVfHrJQQVpM/T5qq5djZ3gsqhugmrWP+gyd9qpa9D6cxRtR6CJvg==}
+  '@tanstack/start-server-core@1.170.1':
+    resolution: {integrity: sha512-ygi7h9bNca3HDVmOfIHmZlEQsRHvJrusJ4H9jSIqrpJ1N2ypT1Yh1WW755Y3oQOac4NOZeI1taoHlJsTJadtHA==}
     engines: {node: '>=22.12.0'}
 
-  '@tanstack/start-storage-context@1.167.41':
-    resolution: {integrity: sha512-MY+Z4cZBPbH7hjORcROMX7K3kV1X25ArFKmRbks+EukPP9UVwCXbZFVzYkTt1u0AHthvQTcpa4J9B9i0o6fEnA==}
+  '@tanstack/start-storage-context@1.167.44':
+    resolution: {integrity: sha512-s7nw5VXdzHfFlVPrcZONQ3/qBA2tmPtdZ9kWiJJXaVfAV3fpi0ZNfUDg6IwUxcBubHMdEjRIPBlVMuKz9DecuA==}
     engines: {node: '>=22.12.0'}
 
   '@tanstack/store@0.11.3':
     resolution: {integrity: sha512-/Mt3h2Qe67HmRMc5SJ+8jM2Fp7O4fBbwOlS0ujUvx34KgAvkvdLSHrJatv0PJG5fbvlDsACTawMMY4ptCpVI8w==}
 
-  '@tanstack/virtual-file-routes@1.162.0':
-    resolution: {integrity: sha512-uhOeFyxLcU41HzvrxsGpiWdcMbScY1EDgbZ5K7DVRMYInbLYWAC0EA/kx9wXAoSM8q82bUG2hRl8+EAjE6XAbA==}
+  '@tanstack/virtual-file-routes@1.162.1':
+    resolution: {integrity: sha512-Hg01RhU1g50m5mYV73M5lBOjrbo2qh5Pofg5BZv40q3ibIPjWeKDXO3rFqFkPLJ455PTS547K6w9q6ci967R9g==}
     engines: {node: '>=20.19'}
 
   '@testing-library/angular@19.6.0':
@@ -12372,6 +12372,10 @@ packages:
   isarray@1.0.0:
     resolution: {integrity: sha512-VLghIWNM6ELQzo7zwmcg0NmTVyWKYjvIeM83yjp0wRDTmUnrM678fQbcKBo6n2CJEF0szoG//ytg+TKla89ALQ==}
 
+  isbot@5.2.6:
+    resolution: {integrity: sha512-o2QvNgpEkbUBUiFaQ0rJyFV4ZArNNFalAFqbK0fKMLAs4icBnDYZQGpwF1jg4IkwlTE6DVcFSJBg9SnXS4fNWw==}
+    engines: {node: '>=18'}
+
   isexe@2.0.0:
     resolution: {integrity: sha512-RHxMLp9lnKHGHRng9QFhRCMbYAcVpn69smSGcq3f36xjgVVWThj4qqLbTLlq7Ssj8B+fIQ1EuCEGI2lKsyQeIw==}
 
@@ -14623,10 +14627,6 @@ packages:
     resolution: {integrity: sha512-GDhwkLfywWL2s6vEjyhri+eXmfH6j1L7JE27WhqLeYzoh/A3DBaYGEj2H/HFZCn/kMfim73FXxEJTw06WtxQwg==}
     engines: {node: '>= 14.18.0'}
 
-  readdirp@5.0.0:
-    resolution: {integrity: sha512-9u/XQ1pvrQtYyMpZe7DXKv2p5CNvyVwzUB6uhLAnQwHMSgKMBR62lc7AHljaeteeHXn11XTAaLLUVZYVZyuRBQ==}
-    engines: {node: '>= 20.19.0'}
-
   readdirp@5.1.1:
     resolution: {integrity: sha512-Kko+Y5XQ6fM+Ce3dq3m9YGxnacYZYl9cA1wZjaF3Vbry2L3i1qVg8+CAgNPsXRArPMUMCaOR7oa9Nqntc43JKA==}
     engines: {node: '>= 20.19.0'}
@@ -15391,8 +15391,8 @@ packages:
     resolution: {integrity: sha512-CqbIVfk/7GL3ITwZI55lcPbpQbjHZ2DD5cUj4iH7E9YsCfHNJV1mx7yNp86Z84w5IpmkZZS/2s5vPOWmVWSdQg==}
     engines: {node: '>=10'}
 
-  seroval@1.8.2:
-    resolution: {integrity: sha512-zmMxi/9MdLK1MKazLmIP6Rk39RuK0Xydd+QHeOYntS37olJeTjB3+nwVj4ce/ZWiZJeRhcO5htfxt0mUzQBscQ==}
+  seroval@1.9.6:
+    resolution: {integrity: sha512-sB5G7jhKffvevGY3+6uljNunyWXi+dYDuDFlYt6/s2To1NQzotXo/8WG3qI42EkE8C7qyQf2gSjtZo+ryBx/rQ==}
     engines: {node: '>=20'}
 
   serve-index@1.9.2:
@@ -17408,13 +17408,13 @@ snapshots:
       '@angular-devkit/build-angular': 21.2.7(b2229c5120d6c8870498ecdb6cd4ad8f)
       '@angular/build': 21.2.7(d10c02ee4c777def0daefeb46a7a9066)
 
-  '@analogjs/vite-plugin-angular@2.4.7(@angular-devkit/build-angular@22.3.0(ea716c683cc2b38f693f9ef851558332))(@angular/build@21.2.7(ba53257cf716bedaf9f511b8c6693c51))':
+  '@analogjs/vite-plugin-angular@2.4.7(@angular-devkit/build-angular@22.3.0(ea716c683cc2b38f693f9ef851558332))(@angular/build@21.2.7(75c2261b11508d27bae3c5a03ffbc17d))':
     dependencies:
       tinyglobby: 0.2.16
       ts-morph: 21.0.1
     optionalDependencies:
       '@angular-devkit/build-angular': 22.3.0(ea716c683cc2b38f693f9ef851558332)
-      '@angular/build': 21.2.7(ba53257cf716bedaf9f511b8c6693c51)
+      '@angular/build': 21.2.7(75c2261b11508d27bae3c5a03ffbc17d)
 
   '@angular-devkit/architect@0.2102.7(chokidar@5.0.0)':
     dependencies:
@@ -18123,7 +18123,7 @@ snapshots:
       - yaml
     optional: true
 
-  '@angular/build@21.2.7(ba53257cf716bedaf9f511b8c6693c51)':
+  '@angular/build@21.2.7(75c2261b11508d27bae3c5a03ffbc17d)':
     dependencies:
       '@ampproject/remapping': 2.3.0
       '@angular-devkit/architect': 0.2102.7(chokidar@6.0.0)
@@ -18146,7 +18146,7 @@ snapshots:
       parse5-html-rewriting-stream: 8.0.0
       picomatch: 4.0.4
       piscina: 5.1.4
-      rolldown: 1.0.0-rc.4(@emnapi/core@1.9.2)(@emnapi/runtime@1.9.2)
+      rolldown: 1.0.0-rc.4(@emnapi/core@1.11.0)(@emnapi/runtime@1.11.0)
       sass: 1.97.3
       semver: 7.7.4
       source-map-support: 0.5.21
@@ -19115,14 +19115,14 @@ snapshots:
   '@babel/core@7.29.7':
     dependencies:
       '@babel/code-frame': 7.29.7
-      '@babel/generator': 7.29.7
+      '@babel/generator': 7.29.16
       '@babel/helper-compilation-targets': 7.29.7
       '@babel/helper-module-transforms': 7.29.7(@babel/core@7.29.7)
       '@babel/helpers': 7.29.7
-      '@babel/parser': 7.29.7
+      '@babel/parser': 7.29.15
       '@babel/template': 7.29.7
       '@babel/traverse': 7.29.7
-      '@babel/types': 7.29.7
+      '@babel/types': 7.29.15
       '@jridgewell/remapping': 2.3.5
       convert-source-map: 2.0.0
       debug: 4.4.3
@@ -19373,7 +19373,7 @@ snapshots:
 
   '@babel/helper-module-imports@8.0.0':
     dependencies:
-      '@babel/traverse': 8.0.6
+      '@babel/traverse': 8.1.2
       '@babel/types': 8.1.2
 
   '@babel/helper-module-transforms@7.29.7(@babel/core@7.28.6)':
@@ -19458,7 +19458,7 @@ snapshots:
       '@babel/core': 8.1.0
       '@babel/helper-annotate-as-pure': 8.0.0
       '@babel/helper-wrap-function': 8.0.0
-      '@babel/traverse': 8.0.6
+      '@babel/traverse': 8.1.2
 
   '@babel/helper-replace-supers@7.28.6(@babel/core@7.28.6)':
     dependencies:
@@ -20118,7 +20118,7 @@ snapshots:
       '@babel/helper-globals': 8.0.6
       '@babel/helper-plugin-utils': 8.0.1(@babel/core@8.1.0)
       '@babel/helper-replace-supers': 8.0.1(@babel/core@8.1.0)
-      '@babel/traverse': 8.0.6
+      '@babel/traverse': 8.1.2
 
   '@babel/plugin-transform-computed-properties@7.28.6(@babel/core@7.28.6)':
     dependencies:
@@ -21651,7 +21651,7 @@ snapshots:
   '@babel/traverse@8.0.6':
     dependencies:
       '@babel/code-frame': 8.0.6
-      '@babel/generator': 8.1.0
+      '@babel/generator': 8.1.2
       '@babel/helper-globals': 8.0.6
       '@babel/parser': 8.1.2
       '@babel/template': 8.1.2
@@ -24726,9 +24726,9 @@ snapshots:
       '@napi-rs/wasm-runtime': 1.2.7(@emnapi/core@1.9.2)(@emnapi/runtime@1.9.2)
     optional: true
 
-  '@rolldown/binding-wasm32-wasi@1.0.0-rc.4(@emnapi/core@1.9.2)(@emnapi/runtime@1.9.2)':
+  '@rolldown/binding-wasm32-wasi@1.0.0-rc.4(@emnapi/core@1.11.0)(@emnapi/runtime@1.11.0)':
     dependencies:
-      '@napi-rs/wasm-runtime': 1.2.7(@emnapi/core@1.9.2)(@emnapi/runtime@1.9.2)
+      '@napi-rs/wasm-runtime': 1.2.7(@emnapi/core@1.11.0)(@emnapi/runtime@1.11.0)
     transitivePeerDependencies:
       - '@emnapi/core'
       - '@emnapi/runtime'
@@ -25749,29 +25749,30 @@ snapshots:
       '@angular/core': 22.3.0(@angular/compiler@22.3.0)(rxjs@7.8.2)(zone.js@0.16.3)
       '@tanstack/store': 0.11.3
 
-  '@tanstack/history@1.162.5': {}
+  '@tanstack/history@1.162.6': {}
 
   '@tanstack/query-core@5.108.0': {}
 
-  '@tanstack/router-core@1.171.39':
+  '@tanstack/router-core@1.173.1':
     dependencies:
-      '@tanstack/history': 1.162.5
+      '@tanstack/history': 1.162.6
       cookie-es: 3.1.1
-      seroval: 1.8.2
-      seroval-plugins: 1.8.0(seroval@1.8.2)
+      isbot: 5.2.6
+      seroval: 1.9.6
+      seroval-plugins: 1.8.0(seroval@1.9.6)
 
-  '@tanstack/router-devtools-core@1.168.4(@tanstack/router-core@1.171.39)(csstype@3.2.3)':
+  '@tanstack/router-devtools-core@1.168.4(@tanstack/router-core@1.173.1)(csstype@3.2.3)':
     dependencies:
-      '@tanstack/router-core': 1.171.39
+      '@tanstack/router-core': 1.173.1
     optionalDependencies:
       csstype: 3.2.3
 
-  '@tanstack/router-generator@1.169.0(patch_hash=28aaa57bcfddef4c83dddb75b168a83a367a474012dd8b4a6f4c287e0bca4179)':
+  '@tanstack/router-generator@1.169.3(patch_hash=905d10cc99c9f83eb8f8ac279fce5e222172cedb2981ad6bcb21c91a275f6cf2)':
     dependencies:
       '@babel/types': 7.29.15
-      '@tanstack/router-core': 1.171.39
-      '@tanstack/router-utils': 1.163.0
-      '@tanstack/virtual-file-routes': 1.162.0
+      '@tanstack/router-core': 1.173.1
+      '@tanstack/router-utils': 1.163.1
+      '@tanstack/virtual-file-routes': 1.162.1
       jiti: 2.7.0
       magic-string: 0.30.21
       prettier: 3.9.10
@@ -25779,14 +25780,14 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@tanstack/router-plugin@1.170.0(patch_hash=fc78cc948b44245378c82a7b462f60e5b257588949f62af825eda9147ce0ab00)(@rspack/core@1.7.11(@swc/helpers@0.5.21))(esbuild@0.28.2)(rolldown@1.3.1)(rollup@4.60.2)(vite@8.3.8(@types/node@25.6.0)(esbuild@0.28.2)(jiti@2.7.0)(less@4.9.1)(sass-embedded@1.108.2)(sass@1.108.2)(terser@5.51.2)(yaml@2.9.0))(webpack@5.112.2(@swc/core@1.15.24(@swc/helpers@0.5.21))(esbuild@0.28.2)(lightningcss@1.33.0)(postcss@8.5.9)(sharp@0.34.5))':
+  '@tanstack/router-plugin@1.170.3(patch_hash=fc78cc948b44245378c82a7b462f60e5b257588949f62af825eda9147ce0ab00)(@rspack/core@1.7.11(@swc/helpers@0.5.21))(esbuild@0.28.2)(rolldown@1.3.1)(rollup@4.60.2)(vite@8.3.8(@types/node@25.6.0)(esbuild@0.28.2)(jiti@2.7.0)(less@4.9.1)(sass-embedded@1.108.2)(sass@1.108.2)(terser@5.51.2)(yaml@2.9.0))(webpack@5.112.2(@swc/core@1.15.24(@swc/helpers@0.5.21))(esbuild@0.28.2)(lightningcss@1.33.0)(postcss@8.5.9)(sharp@0.34.5))':
     dependencies:
       '@babel/core': 7.29.7
       '@babel/template': 7.29.7
       '@babel/types': 7.29.15
-      '@tanstack/router-core': 1.171.39
-      '@tanstack/router-generator': 1.169.0(patch_hash=28aaa57bcfddef4c83dddb75b168a83a367a474012dd8b4a6f4c287e0bca4179)
-      '@tanstack/router-utils': 1.163.0
+      '@tanstack/router-core': 1.173.1
+      '@tanstack/router-generator': 1.169.3(patch_hash=905d10cc99c9f83eb8f8ac279fce5e222172cedb2981ad6bcb21c91a275f6cf2)
+      '@tanstack/router-utils': 1.163.1
       chokidar: 5.0.0
       unplugin: 3.7.0(@rspack/core@1.7.11(@swc/helpers@0.5.21))(esbuild@0.28.2)(rolldown@1.3.1)(rollup@4.60.2)(vite@8.3.8(@types/node@25.6.0)(esbuild@0.28.2)(jiti@2.7.0)(less@4.9.1)(sass-embedded@1.108.2)(sass@1.108.2)(terser@5.51.2)(yaml@2.9.0))(webpack@5.112.2(@swc/core@1.15.24(@swc/helpers@0.5.21))(esbuild@0.28.2)(lightningcss@1.33.0)(postcss@8.5.9)(sharp@0.34.5))
       zod: 4.6.7
@@ -25803,7 +25804,7 @@ snapshots:
       - supports-color
       - unloader
 
-  '@tanstack/router-utils@1.163.0':
+  '@tanstack/router-utils@1.163.1':
     dependencies:
       '@babel/generator': 7.29.16
       '@babel/parser': 7.29.15
@@ -25816,31 +25817,31 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@tanstack/start-client-core@1.170.39':
+  '@tanstack/start-client-core@1.170.42':
     dependencies:
-      '@tanstack/router-core': 1.171.39
-      '@tanstack/start-fn-stubs': 1.162.0
-      '@tanstack/start-storage-context': 1.167.41
-      seroval: 1.8.2
+      '@tanstack/router-core': 1.173.1
+      '@tanstack/start-fn-stubs': 1.162.1
+      '@tanstack/start-storage-context': 1.167.44
+      seroval: 1.9.6
 
-  '@tanstack/start-fn-stubs@1.162.0': {}
+  '@tanstack/start-fn-stubs@1.162.1': {}
 
-  '@tanstack/start-plugin-core@1.173.0(@rspack/core@1.7.11(@swc/helpers@0.5.21))(esbuild@0.28.2)(rolldown@1.3.1)(rollup@4.60.2)(vite@8.3.8(@types/node@25.6.0)(esbuild@0.28.2)(jiti@2.7.0)(less@4.9.1)(sass-embedded@1.108.2)(sass@1.108.2)(terser@5.51.2)(yaml@2.9.0))(webpack@5.112.2(@swc/core@1.15.24(@swc/helpers@0.5.21))(esbuild@0.28.2)(lightningcss@1.33.0)(postcss@8.5.9)(sharp@0.34.5))':
+  '@tanstack/start-plugin-core@1.173.3(@rspack/core@1.7.11(@swc/helpers@0.5.21))(esbuild@0.28.2)(rolldown@1.3.1)(rollup@4.60.2)(vite@8.3.8(@types/node@25.6.0)(esbuild@0.28.2)(jiti@2.7.0)(less@4.9.1)(sass-embedded@1.108.2)(sass@1.108.2)(terser@5.51.2)(yaml@2.9.0))(webpack@5.112.2(@swc/core@1.15.24(@swc/helpers@0.5.21))(esbuild@0.28.2)(lightningcss@1.33.0)(postcss@8.5.9)(sharp@0.34.5))':
     dependencies:
       '@babel/code-frame': 7.29.7
       '@babel/core': 7.29.7
       '@babel/types': 7.29.15
       '@jridgewell/remapping': 2.3.5
-      '@tanstack/router-core': 1.171.39
-      '@tanstack/router-generator': 1.169.0(patch_hash=28aaa57bcfddef4c83dddb75b168a83a367a474012dd8b4a6f4c287e0bca4179)
-      '@tanstack/router-plugin': 1.170.0(patch_hash=fc78cc948b44245378c82a7b462f60e5b257588949f62af825eda9147ce0ab00)(@rspack/core@1.7.11(@swc/helpers@0.5.21))(esbuild@0.28.2)(rolldown@1.3.1)(rollup@4.60.2)(vite@8.3.8(@types/node@25.6.0)(esbuild@0.28.2)(jiti@2.7.0)(less@4.9.1)(sass-embedded@1.108.2)(sass@1.108.2)(terser@5.51.2)(yaml@2.9.0))(webpack@5.112.2(@swc/core@1.15.24(@swc/helpers@0.5.21))(esbuild@0.28.2)(lightningcss@1.33.0)(postcss@8.5.9)(sharp@0.34.5))
-      '@tanstack/router-utils': 1.163.0
-      '@tanstack/start-server-core': 1.169.45
+      '@tanstack/router-core': 1.173.1
+      '@tanstack/router-generator': 1.169.3(patch_hash=905d10cc99c9f83eb8f8ac279fce5e222172cedb2981ad6bcb21c91a275f6cf2)
+      '@tanstack/router-plugin': 1.170.3(patch_hash=fc78cc948b44245378c82a7b462f60e5b257588949f62af825eda9147ce0ab00)(@rspack/core@1.7.11(@swc/helpers@0.5.21))(esbuild@0.28.2)(rolldown@1.3.1)(rollup@4.60.2)(vite@8.3.8(@types/node@25.6.0)(esbuild@0.28.2)(jiti@2.7.0)(less@4.9.1)(sass-embedded@1.108.2)(sass@1.108.2)(terser@5.51.2)(yaml@2.9.0))(webpack@5.112.2(@swc/core@1.15.24(@swc/helpers@0.5.21))(esbuild@0.28.2)(lightningcss@1.33.0)(postcss@8.5.9)(sharp@0.34.5))
+      '@tanstack/router-utils': 1.163.1
+      '@tanstack/start-server-core': 1.170.1
       exsolve: 1.2.0
       lightningcss: 1.33.0
       pathe: 2.0.3
       picomatch: 4.0.7
-      seroval: 1.8.2
+      seroval: 1.9.6
       source-map: 0.7.6
       srvx: 1.0.8
       tinyglobby: 0.2.17
@@ -25863,23 +25864,23 @@ snapshots:
       - vite-plugin-solid
       - webpack
 
-  '@tanstack/start-server-core@1.169.45':
+  '@tanstack/start-server-core@1.170.1':
     dependencies:
-      '@tanstack/history': 1.162.5
-      '@tanstack/router-core': 1.171.39
-      '@tanstack/start-client-core': 1.170.39
-      '@tanstack/start-storage-context': 1.167.41
+      '@tanstack/history': 1.162.6
+      '@tanstack/router-core': 1.173.1
+      '@tanstack/start-client-core': 1.170.42
+      '@tanstack/start-storage-context': 1.167.44
       cookie-es: 3.1.1
       fetchdts: 0.2.2
-      seroval: 1.8.2
+      seroval: 1.9.6
 
-  '@tanstack/start-storage-context@1.167.41':
+  '@tanstack/start-storage-context@1.167.44':
     dependencies:
-      '@tanstack/router-core': 1.171.39
+      '@tanstack/router-core': 1.173.1
 
   '@tanstack/store@0.11.3': {}
 
-  '@tanstack/virtual-file-routes@1.162.0': {}
+  '@tanstack/virtual-file-routes@1.162.1': {}
 
   '@testing-library/angular@19.6.0(@angular/core@22.3.0(@angular/compiler@22.3.0)(rxjs@7.8.2)(zone.js@0.16.3))(@angular/router@22.3.0(@angular/common@22.3.0(@angular/core@22.3.0(@angular/compiler@22.3.0)(rxjs@7.8.2)(zone.js@0.16.3))(rxjs@7.8.2))(@angular/core@22.3.0(@angular/compiler@22.3.0)(rxjs@7.8.2)(zone.js@0.16.3))(@angular/platform-browser@22.3.0(@angular/animations@22.3.0(@angular/core@22.3.0(@angular/compiler@22.3.0)(rxjs@7.8.2)(zone.js@0.16.3)))(@angular/common@22.3.0(@angular/core@22.3.0(@angular/compiler@22.3.0)(rxjs@7.8.2)(zone.js@0.16.3))(rxjs@7.8.2))(@angular/core@22.3.0(@angular/compiler@22.3.0)(rxjs@7.8.2)(zone.js@0.16.3)))(rxjs@7.8.2))(@testing-library/dom@10.4.1)':
     dependencies:
@@ -28204,7 +28205,7 @@ snapshots:
 
   chokidar@5.0.0:
     dependencies:
-      readdirp: 5.0.0
+      readdirp: 5.1.1
 
   chokidar@6.0.0:
     dependencies:
@@ -30922,6 +30923,8 @@ snapshots:
       is-inside-container: 1.0.0
 
   isarray@1.0.0: {}
+
+  isbot@5.2.6: {}
 
   isexe@2.0.0: {}
 
@@ -34229,8 +34232,6 @@ snapshots:
 
   readdirp@4.1.2: {}
 
-  readdirp@5.0.0: {}
-
   readdirp@5.1.1: {}
 
   recast@0.23.11:
@@ -34611,7 +34612,7 @@ snapshots:
       '@rolldown/binding-win32-arm64-msvc': 1.0.0-rc.15
       '@rolldown/binding-win32-x64-msvc': 1.0.0-rc.15
 
-  rolldown@1.0.0-rc.4(@emnapi/core@1.9.2)(@emnapi/runtime@1.9.2):
+  rolldown@1.0.0-rc.4(@emnapi/core@1.11.0)(@emnapi/runtime@1.11.0):
     dependencies:
       '@oxc-project/types': 0.113.0
       '@rolldown/pluginutils': 1.0.0-rc.4
@@ -34626,7 +34627,7 @@ snapshots:
       '@rolldown/binding-linux-x64-gnu': 1.0.0-rc.4
       '@rolldown/binding-linux-x64-musl': 1.0.0-rc.4
       '@rolldown/binding-openharmony-arm64': 1.0.0-rc.4
-      '@rolldown/binding-wasm32-wasi': 1.0.0-rc.4(@emnapi/core@1.9.2)(@emnapi/runtime@1.9.2)
+      '@rolldown/binding-wasm32-wasi': 1.0.0-rc.4(@emnapi/core@1.11.0)(@emnapi/runtime@1.11.0)
       '@rolldown/binding-win32-arm64-msvc': 1.0.0-rc.4
       '@rolldown/binding-win32-x64-msvc': 1.0.0-rc.4
     transitivePeerDependencies:
@@ -35262,13 +35263,13 @@ snapshots:
     dependencies:
       seroval: 1.6.12
 
-  seroval-plugins@1.8.0(seroval@1.8.2):
+  seroval-plugins@1.8.0(seroval@1.9.6):
     dependencies:
-      seroval: 1.8.2
+      seroval: 1.9.6
 
   seroval@1.6.12: {}
 
-  seroval@1.8.2: {}
+  seroval@1.9.6: {}
 
   serve-index@1.9.2:
     dependencies:
