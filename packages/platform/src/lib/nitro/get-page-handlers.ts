@@ -24,9 +24,12 @@ export function getPageHandlers(
  * where a name ends: `[id]-detail` and `[id-detail]` are both `:id-detail`.
  */
 function replaceHyphensInParams(route: string, file: string): string {
-  return Array.from(file.matchAll(/\[(?:\.{3})?([\w-]+)\]/g)).reduce(
-    (result, [, name]) =>
-      result.replace(`:${name}`, `:${name.replaceAll('-', '_')}`),
-    route,
+  const names = Array.from(
+    file.matchAll(/\[(?:\.{3})?([\w-]+)\]/g),
+    ([, name]) => name,
   );
+  return route.replace(/:[\w-]+/g, (param) => {
+    const name = names.shift() ?? '';
+    return param.replace(name, name.replaceAll('-', '_'));
+  });
 }

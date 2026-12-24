@@ -93,7 +93,7 @@ describe('getPageEndpoints', () => {
     for (const file of [
       'shops/[shop-id]/items.[item-id].server.ts',
       'docs-pages/[...page-slug].server.ts',
-      'orders/[id]-detail.server.ts',
+      'orders/[id]-detail/[id-detail].server.ts',
     ]) {
       const path = join(pagesDir, file);
       mkdirSync(dirname(path), { recursive: true });
@@ -111,6 +111,8 @@ describe('getPageEndpoints', () => {
     );
     expect(nitroRoutes).toContain('/api/_analog/pages/docs-pages/**:page_slug');
     // `-detail` is a suffix here, not a part of the param name.
-    expect(nitroRoutes).toContain('/api/_analog/pages/orders/:id-detail');
+    expect(nitroRoutes).toContain(
+      '/api/_analog/pages/orders/:id-detail/:id_detail',
+    );
   });
 });
