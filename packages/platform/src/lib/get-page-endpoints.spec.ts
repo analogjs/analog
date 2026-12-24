@@ -87,4 +87,27 @@ describe('getPageEndpoints', () => {
 
     expect(routesByFile).toMatchObject(expected);
   });
+
+  it('maps dynamic params with hyphens', () => {
+    const pagesDir = join(workspaceRoot, 'src/app/pages');
+    for (const file of [
+      'shops/[shop-id]/items.[item-id].server.ts',
+      'docs-pages/[...page-slug].server.ts',
+    ]) {
+      const path = join(pagesDir, file);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, 'export const load = async () => ({});');
+    }
+
+    const endpointRoutes = getPageEndpoints(args()).map(({ route }) => route);
+    expect(endpointRoutes).toContain('/pages/shops/:shop-id/items/:item-id');
+    expect(endpointRoutes).toContain('/pages/docs-pages/**:page-slug');
+
+    // Nitro v3 param names can't contain hyphens.
+    const nitroRoutes = getPageHandlers(args()).map(({ route }) => route);
+    expect(nitroRoutes).toContain(
+      '/api/_analog/pages/shops/:shop_id/items/:item_id',
+    );
+    expect(nitroRoutes).toContain('/api/_analog/pages/docs-pages/**:page_slug');
+  });
 });

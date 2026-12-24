@@ -62,6 +62,6 @@ export function getPageEndpoints({
       // become `/-auth-/login`, otherwise the literal parens leak through
       // and the endpoint is mounted under an invalid path.
       .replace(/\/\(([^/]+)\)/g, '/-$1-')
-      .replace(/\[(\w+)\]/g, ':$1'),
+      .replace(/\[([\w-]+)\]/g, ':$1'),
   }));
 }
