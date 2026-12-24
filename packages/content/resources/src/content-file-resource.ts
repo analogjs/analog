@@ -19,6 +19,7 @@ import type {
   ContentFileModule,
 } from '../../src/lib/parse-content-file';
 import { injectContentFileLoader } from '../../src/lib/content-file-loader';
+import { normalizeContentFiles } from '../../src/lib/utils/normalize-content-files';
 
 export interface ContentFileResourceResult<
   Attributes extends Record<string, any> = Record<string, any>,
@@ -57,18 +58,9 @@ async function getContentFile<
   locale?: string | null,
   schema?: StandardSchemaV1,
 ): Promise<ContentFile<Attributes | Record<string, never>>> {
-  // Normalize file keys so both "/src/content/..." and "/<project>/src/content/..." resolve.
-  // This mirrors normalization used elsewhere in the content pipeline.
-  const normalizedFiles: Record<string, ContentFileLoader> = {};
+  const normalizedFiles = normalizeContentFiles(contentFiles);
   const stemToKey: Record<string, string> = {};
-  for (const [key, resolver] of Object.entries(contentFiles)) {
-    const normalizedKey = key
-      // replace any prefix up to the content directory with /src/content
-      // use a non-greedy match so nested paths containing "/content" are preserved
-      .replace(/^(?:.*?)\/content(?=\/)/, '/src/content')
-      // normalize duplicate slashes
-      .replace(/\/{2,}/g, '/');
-    normalizedFiles[normalizedKey] = resolver;
+  for (const normalizedKey of Object.keys(normalizedFiles)) {
     // Index by bare filename stem so slug-only lookups work
     const stem = normalizedKey
       .split('/')
