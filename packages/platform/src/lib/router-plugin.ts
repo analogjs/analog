@@ -175,7 +175,7 @@ export function routerPlugin(options?: Options): Plugin[] {
     const relToRoot = normalizePath(relative(root, module));
     // Use true path containment instead of a raw prefix check so siblings like
     // `/apps/my-app-tools/...` are not mistaken for files inside `/apps/my-app`.
-    const isInRoot = !relToRoot.startsWith('..') && !isAbsolute(relToRoot);
+    const isInRoot = !/^\.\.(?:\/|$)/.test(relToRoot) && !isAbsolute(relToRoot);
 
     if (isInRoot) {
       return `/${relToRoot}`;

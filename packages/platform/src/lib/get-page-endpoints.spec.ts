@@ -87,4 +87,44 @@ describe('getPageEndpoints', () => {
 
     expect(routesByFile).toMatchObject(expected);
   });
+
+  it('ignores directories above the app whose name starts with `pages`', () => {
+    const nestedRoot = join(workspaceRoot, 'pages-demo');
+    const nestedFiles = [
+      'src/app/pages/users/[id].server.ts',
+      'libs/shared/pages/about.server.ts',
+    ];
+    for (const file of nestedFiles) {
+      const path = join(nestedRoot, file);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, 'export const load = async () => ({});');
+    }
+
+    const routes = getPageEndpoints({
+      workspaceRoot: nestedRoot,
+      sourceRoot: 'src',
+      rootDir: '.',
+      additionalPagesDirs: ['/libs/shared/pages'],
+    }).map(({ route }) => route);
+
+    expect(routes.sort()).toEqual(['/pages/about', '/pages/users/:id']);
+  });
+
+  it('keeps the app as the base for directories whose name starts with `..`', () => {
+    const file = join(
+      workspaceRoot,
+      'pages-demo/app/..shared/pages/about.server.ts',
+    );
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, 'export const load = async () => ({});');
+
+    const routes = getPageEndpoints({
+      workspaceRoot,
+      sourceRoot: 'src',
+      rootDir: 'pages-demo/app',
+      additionalPagesDirs: ['/pages-demo/app/..shared/pages'],
+    }).map(({ route }) => route);
+
+    expect(routes).toEqual(['/pages/about']);
+  });
 });
