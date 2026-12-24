@@ -14,7 +14,19 @@ export function getPageHandlers(
 ): NitroEventHandler[] {
   return getPageEndpoints(args).map(({ file, route }) => ({
     handler: file,
-    route: `/api/_analog${route.replace(/:[\w-]+/g, (param) => param.replaceAll('-', '_'))}`,
+    route: `/api/_analog${replaceHyphensInParams(route, file)}`,
     lazy: true,
   }));
+}
+
+/**
+ * Reads the param names from the file path, because the route doesn't show
+ * where a name ends: `[id]-detail` and `[id-detail]` are both `:id-detail`.
+ */
+function replaceHyphensInParams(route: string, file: string): string {
+  return Array.from(file.matchAll(/\[(?:\.{3})?([\w-]+)\]/g)).reduce(
+    (result, [, name]) =>
+      result.replace(`:${name}`, `:${name.replaceAll('-', '_')}`),
+    route,
+  );
 }
