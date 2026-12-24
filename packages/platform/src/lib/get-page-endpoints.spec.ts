@@ -87,4 +87,26 @@ describe('getPageEndpoints', () => {
 
     expect(routesByFile).toMatchObject(expected);
   });
+
+  it('ignores directories above the app whose name starts with `pages`', () => {
+    const nestedRoot = join(workspaceRoot, 'pages-demo');
+    const nestedFiles = [
+      'src/app/pages/users/[id].server.ts',
+      'libs/shared/pages/about.server.ts',
+    ];
+    for (const file of nestedFiles) {
+      const path = join(nestedRoot, file);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, 'export const load = async () => ({});');
+    }
+
+    const routes = getPageEndpoints({
+      workspaceRoot: nestedRoot,
+      sourceRoot: 'src',
+      rootDir: '.',
+      additionalPagesDirs: ['/libs/shared/pages'],
+    }).map(({ route }) => route);
+
+    expect(routes.sort()).toEqual(['/pages/about', '/pages/users/:id']);
+  });
 });

@@ -85,10 +85,18 @@ export function getPageHandlers({
     { dot: true, absolute: true },
   );
 
+  // The router builds endpoint URLs from paths relative to the app, or to the
+  // workspace for files outside of it. Use the same base here, otherwise a
+  // parent directory like `/home/me/pages-demo` is taken for the pages directory.
+  const toRelativePath = (file: string) => {
+    const path = relative(root, file);
+    return `/${normalizePath(path.startsWith('..') ? relative(workspaceRoot, file) : path)}`;
+  };
+
   // Transform each discovered file into a Nitro event handler
   const handlers: NitroEventHandler[] = endpointFiles.map((endpointFile) => {
     // Convert file path to route pattern using Angular-style route syntax
-    const route = normalizePath(endpointFile)
+    const route = toRelativePath(endpointFile)
       .replace(/^(.*?)\/pages/, '/pages') // Remove everything before /pages
       .replace(/\.server\.ts$/, '') // Remove .server.ts extension
       .replace(/\[\.{3}(.+)\]/g, '**:$1') // Convert [...param] to **:param (catch-all routes)

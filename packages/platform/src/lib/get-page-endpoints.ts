@@ -1,4 +1,4 @@
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { globSync } from 'tinyglobby';
 import { normalizePath } from 'vite';
 import { serverGlob } from './route-file-discovery.js';
@@ -46,9 +46,17 @@ export function getPageEndpoints({
     { dot: true, absolute: true },
   );
 
+  // The router builds endpoint URLs from paths relative to the app, or to the
+  // workspace for files outside of it. Use the same base here, otherwise a
+  // parent directory like `/home/me/pages-demo` is taken for the pages directory.
+  const toRelativePath = (file: string) => {
+    const path = relative(root, file);
+    return `/${normalizePath(path.startsWith('..') ? relative(workspaceRoot, file) : path)}`;
+  };
+
   return endpointFiles.map((file) => ({
     file,
-    route: normalizePath(file)
+    route: toRelativePath(file)
       .replace(/^(.*?)\/pages/, '/pages')
       .replace(/\.server\.ts$/, '')
       .replace(/\[\.{3}(.+)\]/g, '**:$1')
