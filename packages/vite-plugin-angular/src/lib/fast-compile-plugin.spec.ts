@@ -191,6 +191,36 @@ export class App {
     expect(result.code).not.toContain('readonly');
   });
 
+  it('JIT path keeps inherited constructors in files without Angular decorators', async () => {
+    const plugin = fastCompilePlugin({
+      tsconfigGetter: () => 'tsconfig.json',
+      workspaceRoot: '/workspace',
+      inlineStylesExtension: 'css',
+      jit: true,
+      liveReload: false,
+      isTest: true,
+      isAstroIntegration: false,
+    });
+    const handler = getTransformHandler(plugin);
+
+    await handler.call(
+      { addWatchFile: () => undefined, resolve: async () => null },
+      `import { Base } from './base';
+export class Middle extends Base {
+  value = 1;
+}
+`,
+      '/src/app/middle.ts',
+    );
+
+    const oxcStripCall = mockTransformWithOxc.mock.calls.find(
+      ([, callId]) => callId === '/src/app/middle.ts',
+    );
+    expect(oxcStripCall![0]).toContain(
+      'constructor() { super(...arguments); }',
+    );
+  });
+
   it('JIT path falls back to esbuild when transformWithOxc is unavailable', async () => {
     // Vite 6-8 compatibility: the same regression coverage as the OXC test
     // above, but exercising the esbuild branch the plugin takes when

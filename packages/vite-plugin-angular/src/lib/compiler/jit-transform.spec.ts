@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { transformSync } from 'oxc-transform';
 import { jitTransform } from './jit-transform';
 
 function transform(code: string): string {
@@ -6,6 +7,65 @@ function transform(code: string): string {
 }
 
 describe('JIT Transform', () => {
+  describe('Inherited constructors', () => {
+    const delegate = 'constructor() { super(...arguments); }';
+
+    it.each([
+      ['a field', 'class A extends B { x = 1 }'],
+      ['a TypeScript private field', 'class A extends B { private x = 1 }'],
+      ['a computed field', 'class A extends B { [key] = 1 }'],
+      ['a class expression', 'const A = class extends B { x = 1 };'],
+      [
+        'a decorator right after the brace',
+        '@Directive()\nclass A extends B {@Input() x = 1}',
+      ],
+    ])('adds a delegating constructor to a subclass with %s', (_, code) => {
+      expect(transform(code)).toContain(delegate);
+    });
+
+    it.each([
+      ['has no superclass', 'class A { x = 1 }'],
+      [
+        'declares a constructor',
+        'class A extends B { x = 1; constructor() { super(); } }',
+      ],
+      ['has only static fields', 'class A extends B { static x = 1 }'],
+      [
+        'has no field initializer',
+        'class A extends B { x: string; declare y: string }',
+      ],
+      ['has only #private fields', 'class A extends B { #x = 1 }'],
+      ['is declared ambiently', 'declare class A extends B { readonly x = 1 }'],
+      [
+        'is in a declared namespace',
+        'declare namespace N { namespace O { class A extends B { readonly x = 1 } } }',
+      ],
+      [
+        'is in a global augmentation',
+        'declare global { class A extends B { readonly x = 1 } }',
+      ],
+    ])('leaves a class that %s unchanged', (_, code) => {
+      expect(transform(code)).toBe(code);
+    });
+
+    it.each([
+      [
+        'component providers',
+        '@Component({ providers: [{ provide: S, useClass: class extends S { x = 1 } }] })\nclass A {}',
+      ],
+      [
+        'an injectable factory',
+        '@Injectable({ useFactory: () => new (class extends B { x = 1 })() })\nclass A {}',
+      ],
+      [
+        'an input transform',
+        '@Directive()\nclass A { @Input({ transform: () => class extends B { x = 1 } }) y: unknown; }',
+      ],
+    ])('stays valid TypeScript with a class expression in %s', (_, code) => {
+      expect(transformSync('test.ts', transform(code)).errors).toEqual([]);
+    });
+  });
+
   describe('Decorator Conversion', () => {
     it('converts @Component to static decorators array', () => {
       const result = transform(`
