@@ -1,4 +1,5 @@
 import MagicString from 'magic-string';
+import { FIELD_DECORATORS } from './constants.js';
 
 /**
  * Lower instance class field initializers into constructor assignments.
@@ -15,6 +16,7 @@ import MagicString from 'magic-string';
  * Rules:
  * - Regular fields with initializers: remove declaration, add `this.field = value;`
  * - Private fields (`#field`) with initializers: keep `#field;` declaration, add `this.#field = value;`
+ * - Fields with a decorator that is not Angular's: keep `@Dec() declare field;`, add `this.field = value;`
  * - Static fields: not lowered
  * - Fields without initializers: not lowered
  * - `declare` fields: not lowered
@@ -124,6 +126,8 @@ function lowerClassFieldsForClass(
         field.node.value.start,
       );
       ms.remove(eqStart, field.node.value.end);
+    } else if (hasCustomDecorator(field.node)) {
+      keepDecoratedDeclaration(ms, sourceCode, field.node);
     } else {
       // Remove the field declaration. Include the trailing newline to avoid
       // leaving blank lines, BUT only if the character after the newline isn't
@@ -147,6 +151,38 @@ function lowerClassFieldsForClass(
       }
       ms.remove(field.node.start, end);
     }
+  }
+}
+
+function hasCustomDecorator(member: any): boolean {
+  return (member.decorators ?? []).some(
+    (dec: any) => !FIELD_DECORATORS.has(dec.expression?.callee?.name),
+  );
+}
+
+/**
+ * Reduce a lowered field to `@Dec() declare name;`. The decorator has to stay
+ * on a member for the TypeScript strip to apply it, and `declare` keeps the
+ * strip from emitting a native field next to the constructor assignment.
+ */
+function keepDecoratedDeclaration(
+  ms: MagicString,
+  sourceCode: string,
+  member: any,
+): void {
+  const decoratorsEnd: number = member.decorators.at(-1).end;
+  const nameStart = member.computed
+    ? sourceCode.lastIndexOf('[', member.key.start - 1)
+    : member.key.start;
+  const nameEnd = member.computed
+    ? sourceCode.indexOf(']', member.key.end) + 1
+    : member.key.end;
+
+  ms.remove(decoratorsEnd, nameStart);
+  ms.appendRight(nameStart, ' declare ');
+  ms.remove(nameEnd, member.value.end);
+  if (sourceCode[member.end - 1] !== ';') {
+    ms.appendLeft(member.end, ';');
   }
 }
 

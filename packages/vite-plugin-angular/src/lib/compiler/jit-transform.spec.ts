@@ -131,6 +131,25 @@ describe('JIT Transform', () => {
       expect(result).toContain('type: ViewChild');
       expect(result).toContain('type: ContentChild');
     });
+
+    it("keeps member decorators that are not Angular's", () => {
+      const result = transform(`
+        import { Component, HostListener, Input } from '@angular/core';
+        import { Confirm, Tagged } from './decorators';
+        @Component({ selector: 'x', template: '' })
+        export class X {
+          @Input() @Tagged() name = '';
+          @HostListener('click') @Confirm('sure?') remove() {}
+        }
+      `);
+
+      expect(result).toMatch(/@Tagged\(\)\s+name = ''/);
+      expect(result).toMatch(/@Confirm\('sure\?'\)\s+remove\(\)/);
+      expect(result).not.toMatch(/@Input|@HostListener/);
+      expect(result).toContain('type: Input');
+      expect(result).toContain('type: HostListener');
+      expect(result).not.toMatch(/type: (Tagged|Confirm)/);
+    });
   });
 
   describe('Constructor DI', () => {
