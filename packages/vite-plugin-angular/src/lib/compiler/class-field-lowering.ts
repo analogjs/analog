@@ -17,6 +17,7 @@ import { FIELD_DECORATORS } from './constants.js';
  * - Regular fields with initializers: remove declaration, add `this.field = value;`
  * - Private fields (`#field`) with initializers: keep `#field;` declaration, add `this.#field = value;`
  * - Fields with a decorator that is not Angular's: keep `@Dec() declare field;`, add `this.field = value;`
+ * - Computed fields with such a decorator: not lowered
  * - Static fields: not lowered
  * - Fields without initializers: not lowered
  * - `declare` fields: not lowered
@@ -171,16 +172,10 @@ function keepDecoratedDeclaration(
   member: any,
 ): void {
   const decoratorsEnd: number = member.decorators.at(-1).end;
-  const nameStart = member.computed
-    ? sourceCode.lastIndexOf('[', member.key.start - 1)
-    : member.key.start;
-  const nameEnd = member.computed
-    ? sourceCode.indexOf(']', member.key.end) + 1
-    : member.key.end;
 
-  ms.remove(decoratorsEnd, nameStart);
-  ms.appendRight(nameStart, ' declare ');
-  ms.remove(nameEnd, member.value.end);
+  ms.remove(decoratorsEnd, member.key.start);
+  ms.appendRight(member.key.start, ' declare ');
+  ms.remove(member.key.end, member.value.end);
   if (sourceCode[member.end - 1] !== ';') {
     ms.appendLeft(member.end, ';');
   }
@@ -194,6 +189,9 @@ function shouldLowerField(member: any): boolean {
   if (member.static) return false;
   // Don't lower declare fields
   if (member.declare) return false;
+  // The key must be evaluated once, for both the decorator and the field, and
+  // the strip drops the key of a `declare` field
+  if (member.computed && hasCustomDecorator(member)) return false;
 
   return true;
 }

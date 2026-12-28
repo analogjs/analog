@@ -60,12 +60,10 @@ describe('class field lowering (useDefineForClassFields: false)', () => {
     const result = compileWithLowering(`
       import { Component, Input } from '@angular/core';
       import { Tagged } from './tagged';
-      const key = 'computed';
       @Component({ selector: 'app-test', template: '<div></div>' })
       export class TestComponent {
         @Tagged() public readonly id: string = '1';
         @Input() @Tagged() name = 'a'
-        @Tagged() [key] = 2;
         @Input() label = 'b';
       }
     `);
@@ -73,13 +71,28 @@ describe('class field lowering (useDefineForClassFields: false)', () => {
     expectCompiles(result);
     expect(result).toMatch(/@Tagged\(\)\s+declare id;/);
     expect(result).toMatch(/@Tagged\(\)\s+declare name;/);
-    expect(result).toMatch(/@Tagged\(\)\s+declare \[key\];/);
     expect(result).toContain("this.id = '1'");
     expect(result).toContain("this.name = 'a'");
-    expect(result).toContain('this[key] = 2');
     expect(result).toContain("this.label = 'b'");
     expect(result).not.toMatch(/@Input\(\)/);
     expect(result).not.toContain('declare label');
+  });
+
+  it("leaves a computed field whose decorator is not Angular's in place", () => {
+    const result = compileWithLowering(`
+      import { Component } from '@angular/core';
+      import { key, Tagged } from './tagged';
+      @Component({ selector: 'app-test', template: '<div></div>' })
+      export class TestComponent {
+        @Tagged() [/* [ */ key() /* ] */] = 1;
+        [key()] = 2;
+      }
+    `);
+
+    expectCompiles(result);
+    expect(result).toContain('@Tagged() [/* [ */ key() /* ] */] = 1;');
+    expect(result).toContain('this[key()] = 2');
+    expect(result).not.toContain('declare');
   });
 
   it('inserts assignments after super() in subclasses', () => {
