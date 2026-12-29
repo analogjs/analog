@@ -271,6 +271,11 @@ export function getSidebar(): SidebarNode[] {
         },
         {
           kind: 'doc',
+          id: 'integrations/neon/index',
+          label: $localize`:@@sidebar.neon:Neon`,
+        },
+        {
+          kind: 'doc',
           id: 'integrations/nestjs/index',
           label: $localize`:@@sidebar.nestjs:NestJS`,
         },

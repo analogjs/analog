@@ -77,6 +77,8 @@ Follow the prompts to scaffold the project and start the development server.
   <a href="https://snyder.tech/" target="_blank"><picture><source media="(prefers-color-scheme: dark)" srcset="./apps/docs-analog/public/img/logos/snyder-logo.light.svg"><img src="./apps/docs-analog/public/img/logos/snyder-logo.dark.svg" height="40" align="middle" alt="Snyder Tech" /></picture></a>
   &nbsp;&nbsp;
   <a href="https://coderabbit.link/analogjs" target="_blank"><picture><source media="(prefers-color-scheme: dark)" srcset="./apps/docs-analog/public/img/logos/coderabbit.svg"><img src="./apps/docs-analog/public/img/logos/coderabbit.dark.svg" height="40" align="middle" alt="CodeRabbit" /></picture></a>
+  &nbsp;&nbsp;
+  <a href="https://neon.com" target="_blank"><picture><source media="(prefers-color-scheme: dark)" srcset="./apps/docs-analog/public/img/logos/neon-logo.light.svg"><img src="./apps/docs-analog/public/img/logos/neon-logo.dark.svg" height="40" align="middle" alt="Sponsored by Neon" /></picture></a>
 </p>
 
 ## Supporting Analog
