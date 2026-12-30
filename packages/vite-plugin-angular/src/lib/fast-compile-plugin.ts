@@ -524,7 +524,10 @@ export function fastCompilePlugin(
     id: string,
     resolveImport: ResolveImport,
   ): Promise<{ code: string; map: any } | undefined> {
-    if (!ANGULAR_DECORATOR_CALL_RE.test(code)) {
+    if (
+      !ANGULAR_DECORATOR_CALL_RE.test(code) &&
+      !(pluginOptions.jit && /\bextends\b/.test(code))
+    ) {
       // Non-Angular file — strip TS-only syntax ourselves so barrels
       // like `export { Foo, type Bar } from './x'` and other TS-only
       // forms don't leak unstripped to Rolldown. In rolldown-vite the
@@ -561,7 +564,7 @@ export function fastCompilePlugin(
       // composed with the original `.ts` source — without this, debug
       // stack traces and breakpoints land on the wrong lines once the
       // strip removes any TS-only token. `jitTransform` returns
-      // `map: null` for files with no Angular class (no edits made);
+      // `map: null` for files it leaves unedited;
       // passing that to OXC/esbuild as `inMap` throws, so coerce to
       // `undefined` in that case.
       const inMap = result.map ?? undefined;

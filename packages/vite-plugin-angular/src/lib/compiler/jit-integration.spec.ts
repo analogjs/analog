@@ -10,9 +10,13 @@ import { jitTransform } from './jit-transform';
 async function runJit(
   source: string,
   decorator: { legacy: boolean },
+  strip: Parameters<typeof transformSync>[2] = {},
 ): Promise<Record<string, any>> {
   const jit = jitTransform(source, 'runtime.service.ts').code;
-  const { code: js } = transformSync('runtime.service.ts', jit, { decorator });
+  const { code: js } = transformSync('runtime.service.ts', jit, {
+    ...strip,
+    decorator,
+  });
   const { code } = moduleRunnerTransformSync('runtime.service.js', js);
   const exports: Record<string, any> = {};
   await new Function(
@@ -162,6 +166,53 @@ describe('JIT transform applies @Injectable', () => {
 
     expect(instance.dep).toBeInstanceOf(Dep);
     expect(instance.config).toBe(config);
+  });
+
+  it('keeps inherited constructor DI when the strip moves fields into a constructor', async () => {
+    const exports = await runJit(
+      `
+      import { Injectable } from '@angular/core';
+
+      @Injectable()
+      export class Dep {}
+
+      @Injectable()
+      export class Base {
+        constructor(readonly dep: Dep) {}
+      }
+
+      export class Middle extends Base {
+        middle = 'middle';
+      }
+
+      @Injectable()
+      export class Child extends Base {
+        child = 'child';
+      }
+
+      @Injectable()
+      export class GrandChild extends Middle {}
+    `,
+      { legacy: true },
+      {
+        assumptions: { setPublicClassFields: true },
+        typescript: { removeClassFieldsWithoutInitializer: true },
+      },
+    );
+
+    const core = await import('@angular/core');
+    const { Dep, Child, GrandChild } = exports;
+    const injector = core.Injector.create({
+      providers: [Dep, Child, GrandChild],
+    });
+
+    const child = injector.get<any>(Child);
+    const grandChild = injector.get<any>(GrandChild);
+
+    expect(child.dep).toBeInstanceOf(Dep);
+    expect(child.child).toBe('child');
+    expect(grandChild.dep).toBeInstanceOf(Dep);
+    expect(grandChild.middle).toBe('middle');
   });
 
   it('resolves constructor params with default values at runtime', async () => {

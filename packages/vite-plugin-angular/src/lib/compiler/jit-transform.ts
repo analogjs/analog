@@ -30,6 +30,12 @@ function findAllClasses(node: any): any[] {
     }
     return result;
   }
+  if (
+    node.declare &&
+    (node.type === 'ClassDeclaration' || node.type === 'TSModuleDeclaration')
+  ) {
+    return result;
+  }
   if (node.type === 'ClassDeclaration' || node.type === 'ClassExpression') {
     result.push(node);
   }
@@ -45,6 +51,20 @@ function findAllClasses(node: any): any[] {
     result.push(...findAllClasses(node[key]));
   }
   return result;
+}
+
+function needsDelegatingConstructor(classNode: any): boolean {
+  return (
+    !!classNode.superClass &&
+    !findConstructor(classNode) &&
+    classNode.body.body.some(
+      (member: any) =>
+        member.type === 'PropertyDefinition' &&
+        !!member.value &&
+        !member.static &&
+        member.key.type !== 'PrivateIdentifier',
+    )
+  );
 }
 
 /**
@@ -164,6 +184,13 @@ export function jitTransform(
   let hasAngularClass = false;
 
   const allClasses = findAllClasses(program.body);
+  const delegatingClasses = allClasses.filter(needsDelegatingConstructor);
+  for (const node of delegatingClasses) {
+    ms.appendLeft(
+      node.body.start + 1,
+      ' constructor() { super(...arguments); }',
+    );
+  }
 
   // Accumulates every class's emitted statements so the post-loop import
   // detection (missing field-decorator imports) can scan all of them.
@@ -407,7 +434,7 @@ export function jitTransform(
     }
   }
 
-  if (!hasAngularClass) {
+  if (!hasAngularClass && delegatingClasses.length === 0) {
     return { code: sourceCode, map: null };
   }
 
