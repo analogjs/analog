@@ -103,6 +103,7 @@ describe('tanstack-angular-start vite plugin', () => {
 
       // Verify pre-existing targets still validate cleanly alongside angular
       expect(getConfig({ target: 'react' }, workDir).target).toBe('react');
+      expect(getConfig({ target: 'solid' }, workDir).target).toBe('solid');
       expect(getConfig({ target: 'vue' }, workDir).target).toBe('vue');
 
       const config = getConfig(
@@ -125,6 +126,13 @@ describe('tanstack-angular-start vite plugin', () => {
       );
       expect(output).toContain("'/posts/$postId':");
       expect(output).toContain('export const routeTree');
+
+      const transformedRoute = readFileSync(
+        join(routesDir, 'posts.$postId.ts'),
+        'utf-8',
+      );
+      expect(transformedRoute).toContain('@analogjs/tanstack-angular-router');
+      expect(transformedRoute).not.toContain('@tanstack/angular-router');
     } finally {
       rmSync(workDir, { recursive: true, force: true });
     }
