@@ -1,3 +1,10 @@
+## [3.2.2-beta.1](https://github.com/analogjs/analog/compare/v3.2.1...v3.2.2-beta.1) (2026-12-30)
+
+### Bug Fixes
+
+- **vite-plugin-angular:** keep inherited constructor DI under fastCompile JIT ([#3047](https://github.com/analogjs/analog/issues/3047)) ([7780f18](https://github.com/analogjs/analog/commit/7780f18c68cf2beaa260e5e7dbbe28d23a3a386f))
+- **vite-plugin-angular:** keep member decorators that are not Angular's in fastCompile ([#3045](https://github.com/analogjs/analog/issues/3045)) ([ea21ab9](https://github.com/analogjs/analog/commit/ea21ab9d625068f7acc549ced3a61ec653fae912))
+
 ## [3.2.1](https://github.com/analogjs/analog/compare/v3.2.0...v3.2.1) (2026-12-22)
 
 ### Bug Fixes
