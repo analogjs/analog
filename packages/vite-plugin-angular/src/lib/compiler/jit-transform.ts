@@ -400,11 +400,14 @@ export function jitTransform(
     }
 
     // 5. Remove member and parameter decorators from source now that
-    //    they have been extracted into static metadata above.
+    //    they have been extracted into static metadata above. Any other
+    //    member decorator is kept for the TypeScript strip to apply.
     const members: any[] = node.body?.body || [];
     for (const member of members) {
       for (const dec of member.decorators || []) {
-        removeDecorator(ms, sourceCode, dec);
+        if (FIELD_DECORATORS.has(dec.expression?.callee?.name)) {
+          removeDecorator(ms, sourceCode, dec);
+        }
       }
     }
     for (const dec of ctorParamDecorators(node)) {

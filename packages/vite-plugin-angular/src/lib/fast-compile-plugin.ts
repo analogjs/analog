@@ -149,6 +149,7 @@ export function fastCompilePlugin(
   const lastSources = new Map<string, string>();
   const emittedMaps = new Map<string, string>();
   let useDefineForClassFields = true;
+  let experimentalDecorators = false;
   let tsConfig: ReturnType<typeof compilerCli.readConfiguration>;
 
   function replaceSourceResources(
@@ -291,13 +292,14 @@ export function fastCompilePlugin(
 
   async function initFastCompile(): Promise<void> {
     emittedMaps.clear();
+    const resolvedTsConfigPath = resolveTsConfigPath();
+    tsConfig = compilerCli.readConfiguration(resolvedTsConfigPath);
+    experimentalDecorators = tsConfig.options?.experimentalDecorators ?? false;
     if (pluginOptions.jit) return; // JIT: no registry scan needed
 
     projectScan = undefined;
-    const resolvedTsConfigPath = resolveTsConfigPath();
     const projectRoot = dirname(resolvedTsConfigPath);
     scanner.reset(projectRoot);
-    tsConfig = compilerCli.readConfiguration(resolvedTsConfigPath);
     useDefineForClassFields = tsConfig.options?.useDefineForClassFields ?? true;
   }
 
@@ -540,7 +542,10 @@ export function fastCompilePlugin(
         ? await vite.transformWithOxc(code, id, {
             lang: 'ts',
             sourcemap: true,
-            decorator: { legacy: false, emitDecoratorMetadata: false },
+            decorator: {
+              legacy: experimentalDecorators,
+              emitDecoratorMetadata: false,
+            },
           })
         : await vite.transformWithEsbuild(code, id, {
             loader: 'ts',
@@ -575,7 +580,10 @@ export function fastCompilePlugin(
             {
               lang: 'ts',
               sourcemap: true,
-              decorator: { legacy: false, emitDecoratorMetadata: false },
+              decorator: {
+                legacy: experimentalDecorators,
+                emitDecoratorMetadata: false,
+              },
             },
             inMap,
           )
@@ -730,7 +738,10 @@ export function fastCompilePlugin(
           {
             lang: 'ts',
             sourcemap: true,
-            decorator: { legacy: false, emitDecoratorMetadata: false },
+            decorator: {
+              legacy: experimentalDecorators,
+              emitDecoratorMetadata: false,
+            },
           },
           result.map,
         )

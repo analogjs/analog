@@ -1,4 +1,5 @@
 import MagicString from 'magic-string';
+import { FIELD_DECORATORS } from './constants.js';
 
 /**
  * Lower instance class field initializers into constructor assignments.
@@ -15,6 +16,8 @@ import MagicString from 'magic-string';
  * Rules:
  * - Regular fields with initializers: remove declaration, add `this.field = value;`
  * - Private fields (`#field`) with initializers: keep `#field;` declaration, add `this.#field = value;`
+ * - Fields with a decorator that is not Angular's: keep `@Dec() declare field;`, add `this.field = value;`
+ * - Computed fields with such a decorator: not lowered
  * - Static fields: not lowered
  * - Fields without initializers: not lowered
  * - `declare` fields: not lowered
@@ -124,6 +127,8 @@ function lowerClassFieldsForClass(
         field.node.value.start,
       );
       ms.remove(eqStart, field.node.value.end);
+    } else if (hasCustomDecorator(field.node)) {
+      keepDecoratedDeclaration(ms, sourceCode, field.node);
     } else {
       // Remove the field declaration. Include the trailing newline to avoid
       // leaving blank lines, BUT only if the character after the newline isn't
@@ -150,6 +155,32 @@ function lowerClassFieldsForClass(
   }
 }
 
+function hasCustomDecorator(member: any): boolean {
+  return (member.decorators ?? []).some(
+    (dec: any) => !FIELD_DECORATORS.has(dec.expression?.callee?.name),
+  );
+}
+
+/**
+ * Reduce a lowered field to `@Dec() declare name;`. The decorator has to stay
+ * on a member for the TypeScript strip to apply it, and `declare` keeps the
+ * strip from emitting a native field next to the constructor assignment.
+ */
+function keepDecoratedDeclaration(
+  ms: MagicString,
+  sourceCode: string,
+  member: any,
+): void {
+  const decoratorsEnd: number = member.decorators.at(-1).end;
+
+  ms.remove(decoratorsEnd, member.key.start);
+  ms.appendRight(member.key.start, ' declare ');
+  ms.remove(member.key.end, member.value.end);
+  if (sourceCode[member.end - 1] !== ';') {
+    ms.appendLeft(member.end, ';');
+  }
+}
+
 function shouldLowerField(member: any): boolean {
   // Must be a PropertyDefinition with an initializer (value)
   if (member.type !== 'PropertyDefinition') return false;
@@ -158,6 +189,9 @@ function shouldLowerField(member: any): boolean {
   if (member.static) return false;
   // Don't lower declare fields
   if (member.declare) return false;
+  // The key must be evaluated once, for both the decorator and the field, and
+  // the strip drops the key of a `declare` field
+  if (member.computed && hasCustomDecorator(member)) return false;
 
   return true;
 }
