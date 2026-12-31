@@ -43,7 +43,10 @@ import {
   augmentHostWithModuleResolution,
   augmentHostWithResources,
   augmentProgramWithVersioning,
+  getFileVersion,
   mergeTransformers,
+  trackInput,
+  trackSystemInputs,
 } from './host.js';
 import { createHotUpdateBatcher } from './hot-update-batch.js';
 import type { EmitFileResult } from './models.js';
@@ -176,6 +179,15 @@ export function ngtscCompilePlugin(
   }
 
   const { jit, isTest } = ctx.options;
+  const isBuildWatch = (): boolean =>
+    !jit &&
+    !isTest &&
+    ctx.resolvedConfig?.command === 'build' &&
+    !!ctx.resolvedConfig.build?.watch;
+  // Version of each file the last `vite build --watch` compilation depends on,
+  // `undefined` for the ones it looked for and didn't find.
+  const buildInputs = new Map<string, string | undefined>();
+  const buildLinks = new Map<string, string>();
   let viteServer: ViteDevServer | undefined;
 
   const styleUrlsResolver = new StyleUrlsResolver();
@@ -210,6 +222,11 @@ export function ngtscCompilePlugin(
     realPaths.set(normalizedFile, realPath);
     return realPath;
   };
+
+  // TypeScript keeps the path of a relative import through a symlink, so a
+  // program can have the same file under both paths.
+  const getProgramPaths = (file: string): Set<string> =>
+    new Set([resolveProgramPath(file), normalizePath(file)]);
 
   const normalizeEmitterLookupId = (file: string): string => {
     const normalizedFile = normalizePath(file);
@@ -315,6 +332,8 @@ export function ngtscCompilePlugin(
     pendingChangedFiles.clear();
     pendingWatcherChangedFiles.clear();
     componentStyleDeps.clear();
+    buildInputs.clear();
+    buildLinks.clear();
     tsSourceFileCache.clear();
     sourceFileCache.clear();
     sourceFileCache.modifiedFiles.clear();
@@ -337,7 +356,101 @@ export function ngtscCompilePlugin(
       },
     );
     declarationFiles.length = 0;
+    // Vite closes the bundle after every `vite build --watch` rebuild.
+    if (!isBuildWatch()) {
+      releaseCompilation();
+    }
+  }
+
+  /**
+   * Starts the next compilation from scratch. Environments that are still
+   * building keep emitting from the previous program until it is replaced.
+   */
+  function resetCompilation(): void {
+    const emitFromPreviousProgram = outputFile;
     releaseCompilation();
+    outputFile = emitFromPreviousProgram;
+  }
+
+  /**
+   * Files to recompile since the last `vite build --watch` compilation, or
+   * `undefined` if its program can't be reused. Compares file versions
+   * because the bundler doesn't watch files outside its module graph, such as
+   * type-only imports.
+   */
+  function takeChangedBuildInputs(): string[] | undefined {
+    const program = nextProgram?.compiler.getCurrentProgram();
+    // A preprocessor can read files that aren't tracked.
+    if (!program || ctx.stylePreprocessor) {
+      return undefined;
+    }
+    for (const [path, target] of buildLinks) {
+      if (ts.sys.realpath?.(path) !== target) {
+        return undefined;
+      }
+    }
+
+    const changedFiles = new Set<string>();
+    for (const [file, previousVersion] of buildInputs) {
+      const version = getFileVersion(file);
+      if (version === previousVersion) {
+        continue;
+      }
+      const isAddedOrDeleted =
+        version === undefined || previousVersion === undefined;
+      if (isAddedOrDeleted) {
+        return undefined;
+      }
+      const styleOwners = [...componentStyleDeps]
+        .filter(([, deps]) =>
+          [...deps].some((dep) => dep === file || dirname(dep) === file),
+        )
+        .map(([owner]) => owner);
+      const isOnlyResource =
+        !program.getSourceFile(file) &&
+        (styleOwners.length > 0 || findCompilerResourceOwners(file).length > 0);
+      if (!isOnlyResource && !isSelfContainedModule(program, file)) {
+        return undefined;
+      }
+      changedFiles.add(file);
+      styleOwners.forEach((owner) => changedFiles.add(owner));
+    }
+    changedFiles.forEach((file) => buildInputs.delete(file));
+    return [...changedFiles];
+  }
+
+  /**
+   * Whether a source only affects the files that import it, both before and
+   * after its change. Scripts and `declare global` reach files that don't.
+   */
+  function isSelfContainedModule(program: ts.Program, file: string): boolean {
+    const previousSource = program.getSourceFile(file);
+    if (!previousSource || previousSource.isDeclarationFile) {
+      return false;
+    }
+    const source = ts.createSourceFile(
+      file,
+      ts.sys.readFile(file) ?? '',
+      ts.ScriptTarget.Latest,
+    );
+    return ![previousSource, source].some(mayDeclareGlobals);
+  }
+
+  /** Whether files that don't import a file can still see its declarations. */
+  function mayDeclareGlobals(sourceFile: ts.SourceFile): boolean {
+    return (
+      !ts.isExternalModule(sourceFile) ||
+      sourceFile.statements.some(ts.isModuleDeclaration)
+    );
+  }
+
+  /** An edit to an import can add or remove some of these without changing them. */
+  function getGlobalFiles(program: ts.Program): string {
+    return program
+      .getSourceFiles()
+      .filter(mayDeclareGlobals)
+      .map((sourceFile) => sourceFile.fileName)
+      .join('\n');
   }
 
   function normalizeSourceMapSources(map: string, id: string): string {
@@ -371,6 +484,11 @@ export function ngtscCompilePlugin(
       await previousLock;
       await ctx.refreshIntegrations(config);
       await _doPerformCompilation(config, ids, changedFiles);
+    } catch (error) {
+      if (isBuildWatch()) {
+        resetCompilation();
+      }
+      throw error;
     } finally {
       releaseLock!();
     }
@@ -387,6 +505,17 @@ export function ngtscCompilePlugin(
     changedFiles?: string[],
   ): Promise<void> {
     const isProd = isProdMode(config.mode);
+    const buildWatch = isBuildWatch();
+    const startTime = Date.now();
+    if (buildWatch) {
+      // A symlink can point somewhere else now.
+      realPaths.clear();
+      ctx.tsconfigResolver.invalidateAll();
+      changedFiles = takeChangedBuildInputs();
+      if (!changedFiles) {
+        resetCompilation();
+      }
+    }
     const previousProgram = nextProgram;
     const watcherChangedFiles =
       !changedFiles?.length && pendingWatcherChangedFiles.size > 0
@@ -402,12 +531,11 @@ export function ngtscCompilePlugin(
     if (previousProgram && actualChangedFiles.length > 0) {
       const prevTsProgram = previousProgram.compiler.getCurrentProgram();
       for (const file of actualChangedFiles) {
-        const programFile = resolveProgramPath(file);
-        const staleSource =
-          prevTsProgram.getSourceFile(programFile) ??
-          prevTsProgram.getSourceFile(normalizePath(file));
-        if (staleSource) {
-          staleSourceFiles.set(programFile, staleSource);
+        for (const programFile of getProgramPaths(file)) {
+          const staleSource = prevTsProgram.getSourceFile(programFile);
+          if (staleSource) {
+            staleSourceFiles.set(programFile, staleSource);
+          }
         }
       }
     }
@@ -493,13 +621,23 @@ export function ngtscCompilePlugin(
         ).map(resolveProgramPath),
       ),
     ];
-    const hostKey = JSON.stringify(tsCompilerOptions);
+    const hostKey = JSON.stringify(
+      buildWatch ? [tsCompilerOptions, rootNames] : tsCompilerOptions,
+    );
     let host: ts.CompilerHost;
+
+    if (buildWatch && nextProgram) {
+      if (cachedHostKey !== hostKey) {
+        resetCompilation();
+      } else if (!changedFiles?.length) {
+        return;
+      }
+    }
 
     if (cachedHost && cachedHostKey === hostKey) {
       host = cachedHost;
     } else {
-      host = ts.createIncrementalCompilerHost(tsCompilerOptions, {
+      const cachedSystem: ts.System = {
         ...ts.sys,
         readFile(path: string, encoding?: string) {
           const normalized = normalizePath(path);
@@ -515,7 +653,15 @@ export function ngtscCompilePlugin(
 
           return file;
         },
-      });
+      };
+      host = ts.createIncrementalCompilerHost(
+        tsCompilerOptions,
+        // `fileTransformMap` holds what the previous build passed to
+        // `transform`, so a rebuild has to read from disk.
+        buildWatch
+          ? trackSystemInputs(ts.sys, buildInputs, buildLinks)
+          : cachedSystem,
+      );
       augmentHostWithModuleResolution(host, tsCompilerOptions);
       if (ctx.shouldEnableLiveReload() && !host.useCaseSensitiveFileNames()) {
         ctx.hmr.getCanonicalFileName = host.getCanonicalFileName.bind(host);
@@ -524,7 +670,7 @@ export function ngtscCompilePlugin(
       cachedHostKey = hostKey;
 
       // Only store cache if in watch mode
-      if (ctx.watchMode) {
+      if (ctx.watchMode || buildWatch) {
         augmentHostWithCaching(host, tsSourceFileCache);
       }
     }
@@ -557,6 +703,11 @@ export function ngtscCompilePlugin(
           }
           for (const dep of deps) {
             tracked.add(normalizePath(dep));
+            if (buildWatch) {
+              trackInput(buildInputs, dep, startTime);
+              // Vite expands a glob dependency to the files that match now.
+              trackInput(buildInputs, dirname(dep), startTime);
+            }
           }
         },
       });
@@ -608,7 +759,7 @@ export function ngtscCompilePlugin(
       typeScriptProgram = builder.getProgram();
     }
 
-    if (!ctx.watchMode) {
+    if (!ctx.watchMode && !buildWatch) {
       // When not in watch mode, the startup cost of the incremental analysis can be avoided by
       // using an abstract builder that only wraps a TypeScript program.
       builder = ts.createAbstractBuilder(typeScriptProgram, host, oldBuilder);
@@ -617,6 +768,16 @@ export function ngtscCompilePlugin(
 
     if (angularCompiler) {
       await angularCompiler.analyzeAsync();
+
+      if (buildWatch) {
+        // ngtsc only hands its analysis to the next program once template
+        // diagnostics were requested, which never happens without type checking:
+        // https://github.com/angular/angular/blob/v22.0.0/packages/compiler-cli/src/ngtsc/core/src/compiler.ts
+        angularCompiler.incrementalStrategy?.setIncrementalState?.(
+          angularCompiler.incrementalCompilation.state,
+          typeScriptProgram,
+        );
+      }
 
       if (!ctx.options.disableTypeChecking) {
         // TypeScript builds the program diagnostics lazily and records why each
@@ -813,6 +974,19 @@ export function ngtscCompilePlugin(
         return;
       }
 
+      // Library builds need every declaration file written again.
+      const reusableOutput =
+        buildWatch && !tsCompilerOptions['declaration']
+          ? outputFiles.get(normalizePath(sourceFile.fileName))
+          : undefined;
+      if (reusableOutput) {
+        if (!ctx.options.disableTypeChecking) {
+          // Another file can change these diagnostics without changing the emit.
+          Object.assign(reusableOutput, fileMetadata(sourceFile.fileName));
+        }
+        return;
+      }
+
       let content = '';
       let map: string | undefined;
       let mapFilename: string | undefined;
@@ -889,6 +1063,75 @@ export function ngtscCompilePlugin(
           )
         ) {
           /* empty */
+        }
+      }
+    }
+
+    if (buildWatch && angularCompiler) {
+      if (
+        previousProgram &&
+        getGlobalFiles(typeScriptProgram) !==
+          getGlobalFiles(previousProgram.compiler.getCurrentProgram())
+      ) {
+        outputFiles.clear();
+      }
+      const changedSources = new Set<string>();
+      // Other files only see a file's declarations.
+      const changedDeclarations = new Set<string>();
+      const changedPaths = new Set(
+        actualChangedFiles.flatMap((file) => [...getProgramPaths(file)]),
+      );
+      for (const programFile of changedPaths) {
+        const sourceFile = builder.getSourceFile(programFile);
+        const staleSourceFile = staleSourceFiles.get(programFile);
+        if (!sourceFile || sourceFile.text === staleSourceFile?.text) {
+          continue;
+        }
+        changedSources.add(sourceFile.fileName);
+        if (
+          !staleSourceFile ||
+          !previousProgram ||
+          getDeclarations(typeScriptProgram, sourceFile) !==
+            getDeclarations(
+              previousProgram.compiler.getCurrentProgram(),
+              staleSourceFile,
+            )
+        ) {
+          changedDeclarations.add(sourceFile.fileName);
+        }
+      }
+      // The dependencies are transitive, so when none of them changed, none of
+      // those files is affected either.
+      const unaffected = new Set<string>();
+      const isAffected = (sourceFile: ts.SourceFile): boolean => {
+        if (changedSources.has(sourceFile.fileName)) {
+          return true;
+        }
+        if (
+          changedDeclarations.size === 0 ||
+          unaffected.has(sourceFile.fileName)
+        ) {
+          return false;
+        }
+        const dependencies = builder.getAllDependencies(sourceFile);
+        if (dependencies.some((file) => changedDeclarations.has(file))) {
+          return true;
+        }
+        dependencies.forEach((file) => unaffected.add(file));
+        return false;
+      };
+      for (const file of outputFiles.keys()) {
+        const sourceFile = builder.getSourceFile(file);
+        // `safeToSkipEmit` covers Angular semantics. TypeScript also inlines
+        // `const enum` values and elides imports based on other files.
+        if (
+          !sourceFile ||
+          !angularCompiler.incrementalCompilation.safeToSkipEmit?.(
+            sourceFile,
+          ) ||
+          isAffected(sourceFile)
+        ) {
+          outputFiles.delete(file);
         }
       }
     }
@@ -1052,7 +1295,7 @@ export function ngtscCompilePlugin(
       if (activeBuilds === 0) {
         if (closeRequested) {
           await closeCompilation();
-        } else if (!ctx.watchMode) {
+        } else if (!ctx.watchMode && !isBuildWatch()) {
           releaseCompilation();
         }
       }
@@ -1651,6 +1894,9 @@ export function ngtscCompilePlugin(
         };
       },
     },
+    closeWatcher() {
+      releaseCompilation();
+    },
     async closeBundle(): Promise<void> {
       closeRequested = true;
       if (activeBuilds === 0) {
@@ -1658,6 +1904,28 @@ export function ngtscCompilePlugin(
       }
     },
   };
+}
+
+/** What other files can see of a file: its declarations, and the errors in them. */
+function getDeclarations(program: ts.Program, sourceFile: ts.SourceFile) {
+  let declarations = '';
+  // The last parameter is internal. It emits without the `declaration` option,
+  // which is how TypeScript's own builder finds out what a change affects.
+  const emit = program.emit as (
+    ...args: [...Parameters<ts.Program['emit']>, forceDtsEmit: boolean]
+  ) => ts.EmitResult;
+  const { diagnostics } = emit(
+    sourceFile,
+    (_, text) => (declarations += text),
+    undefined /* cancellationToken */,
+    true /* emitOnlyDtsFiles */,
+    undefined /* customTransformers */,
+    true /* forceDtsEmit */,
+  );
+  return JSON.stringify([
+    declarations,
+    diagnostics.map(({ messageText }) => messageText),
+  ]);
 }
 
 /**
