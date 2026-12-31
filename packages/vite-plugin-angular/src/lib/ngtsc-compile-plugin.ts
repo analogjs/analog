@@ -478,6 +478,12 @@ export function ngtscCompilePlugin(
       tsCompilerOptions['supportTestBed'] = true;
     }
 
+    if (ctx.options.disableTypeChecking && !tsCompilerOptions['declaration']) {
+      // TypeScript otherwise checks each file it emits. Declarations are left
+      // alone, because their emit reports errors of its own.
+      tsCompilerOptions['noCheck'] = true;
+    }
+
     const replacements = ctx.options.fileReplacements.map((rp) =>
       join(
         ctx.options.workspaceRoot,
