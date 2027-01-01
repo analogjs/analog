@@ -4,7 +4,7 @@ import { normalizePath, type Logger } from 'vite';
 import * as ts from 'typescript';
 
 import { createHash } from 'node:crypto';
-import { realpathSync } from 'node:fs';
+import { realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import {
   normalizeStylesheetDependencies,
@@ -293,6 +293,78 @@ export function augmentProgramWithVersioning(program: ts.Program): void {
     }
 
     return files;
+  };
+}
+
+/**
+ * Identifies the current content of a file. `undefined` if it doesn't exist or
+ * can't be accessed, which TypeScript treats the same. The modification time
+ * alone misses a symlink whose new target was written at the same time as the
+ * old one.
+ */
+export function getFileVersion(file: string): string | undefined {
+  try {
+    const stats = statSync(file, { throwIfNoEntry: false });
+    return stats && `${stats.mtimeMs}:${stats.ino}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Pass `readAfter` for a file that was read before this call. If it was
+ * modified since then, it counts as changed in the next rebuild, because the
+ * compiler may have read the old content.
+ */
+export function trackInput(
+  inputs: Map<string, string | undefined>,
+  path: string,
+  readAfter = Infinity,
+): void {
+  const file = normalizePath(path);
+  if (!inputs.has(file)) {
+    const version = getFileVersion(file);
+    const isStale = version !== undefined && parseFloat(version) >= readAfter;
+    inputs.set(file, isStale ? 'stale' : version);
+  }
+}
+
+/**
+ * Tracks every path the compiler reads or lists, and the ones it looks for and
+ * doesn't find: creating one can change how an import resolves. `links` gets
+ * the target of every symlink it resolves.
+ */
+export function trackSystemInputs(
+  system: ts.System,
+  inputs: Map<string, string | undefined>,
+  links: Map<string, string>,
+): ts.System {
+  const trackMissing = (exists: boolean, path: string) => {
+    if (!exists) {
+      trackInput(inputs, path);
+    }
+    return exists;
+  };
+
+  return {
+    ...system,
+    readFile(path, encoding) {
+      trackInput(inputs, path);
+      return system.readFile(path, encoding);
+    },
+    fileExists: (path) => trackMissing(system.fileExists(path), path),
+    directoryExists: (path) => trackMissing(system.directoryExists(path), path),
+    getDirectories(path) {
+      trackInput(inputs, path);
+      return system.getDirectories(path);
+    },
+    realpath(path) {
+      const target = system.realpath?.(path) ?? path;
+      if (target !== path) {
+        links.set(path, target);
+      }
+      return target;
+    },
   };
 }
 
