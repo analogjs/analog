@@ -1,3 +1,10 @@
+## [3.2.2-beta.2](https://github.com/analogjs/analog/compare/v3.2.2-beta.1...v3.2.2-beta.2) (2027-01-01)
+
+### Performance Improvements
+
+- **vite-plugin-angular:** reuse the compilation across vite build --watch rebuilds ([#3048](https://github.com/analogjs/analog/issues/3048)) ([7d8422c](https://github.com/analogjs/analog/commit/7d8422c9fcedd899b358d96d7a8b23361a296a16))
+- **vite-plugin-angular:** skip TypeScript's check on emit when type checking is off ([#3050](https://github.com/analogjs/analog/issues/3050)) ([bcb4eeb](https://github.com/analogjs/analog/commit/bcb4eeba429e26619b3a0734bed4ba261e69a726))
+
 ## [3.2.2-beta.1](https://github.com/analogjs/analog/compare/v3.2.1...v3.2.2-beta.1) (2026-12-30)
 
 ### Bug Fixes
