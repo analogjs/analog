@@ -2823,6 +2823,80 @@ export class AppComponent {}
     );
   }, 60_000);
 
+  it.each([{ jit: false }, { jit: true }])(
+    'emits the same code without the type check TypeScript does on emit (jit: $jit)',
+    async ({ jit }) => {
+      const write = (file: string, code: string) =>
+        realFs.writeFileSync(path.join(fixtureDir, 'src', file), code);
+      write('size.ts', 'export const enum Size { Small = 41, Large }');
+      write(
+        'types.ts',
+        'export interface Shape { size: number; }\nexport class Unused {}',
+      );
+      write(
+        'service.ts',
+        "import { Injectable } from '@angular/core'; @Injectable() export class Service {}",
+      );
+      const code = `
+      import { Component, Input } from '@angular/core';
+      import { Size } from './size';
+      import { Shape, Unused } from './types';
+      import { Service } from './service';
+      @Component({ standalone: true, template: '', providers: [Service] })
+      export class AppComponent {
+        @Input() service?: Service;
+        size = Size.Large;
+        shape?: Shape;
+        constructor(service: Service, unused?: Unused) {}
+      }
+    `;
+      realFs.writeFileSync(componentPath, code);
+      const tsconfig = path.join(fixtureDir, 'tsconfig.json');
+      const config = JSON.parse(realFs.readFileSync(tsconfig, 'utf8'));
+      config.compilerOptions.emitDecoratorMetadata = true;
+      realFs.writeFileSync(tsconfig, JSON.stringify(config));
+
+      const compile = async (disableTypeChecking: boolean) => {
+        vi.mocked(NgtscProgram).mockClear();
+        const mainPlugin = createAppBuildPlugin({ disableTypeChecking, jit });
+        await mainPlugin.config({ root: fixtureDir }, { command: 'build' });
+        const resolvedConfig = await resolveConfig(
+          { configFile: false, root: fixtureDir, mode: 'production' },
+          'build',
+        );
+        mainPlugin.configResolved(resolvedConfig);
+        const ctx = {
+          environment: { config: resolvedConfig },
+          warn: vi.fn(),
+          error: vi.fn(),
+          addWatchFile: vi.fn(),
+        };
+        await mainPlugin.buildStart.call(ctx);
+        const result = await mainPlugin.transform.handler.call(
+          ctx,
+          code,
+          componentPath,
+        );
+        expect(ctx.error).not.toHaveBeenCalled();
+        return {
+          code: result.code,
+          noCheck: vi.mocked(NgtscProgram).mock.calls[0]?.[1]['noCheck'],
+        };
+      };
+
+      const checked = await compile(false);
+      const unchecked = await compile(true);
+      expect(unchecked.code).toBe(checked.code);
+      expect(unchecked.code).toContain('42');
+      expect(unchecked.code).toContain('./service');
+      if (!jit) {
+        expect(checked.noCheck).toBeUndefined();
+        expect(unchecked.noCheck).toBe(true);
+      }
+    },
+    60_000,
+  );
+
   it('evicts deleted source files before recompiling a recreated file', async () => {
     const mainPlugin = createAppBuildPlugin();
     const source = (value: string) => `
